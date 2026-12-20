@@ -1,6 +1,6 @@
 # Boundless
 
-[简体中文](README.md) · [MIT](LICENSE) · [Security](SECURITY.md)
+[▶ Watch the 48-second demo](#48-second-demo) · [简体中文](README.md) · [MIT](LICENSE) · [Security](SECURITY.md)
 
 Boundless is an open-source, self-hosted alternative to Notion with large file uploads and MCP support. Each database record opens as an editable page. Tables, boards, lists, galleries, calendars, timelines, charts and forms share the same data. Write in blocks, paste a spreadsheet range, attach media or use a local AI client to edit individual blocks.
 
@@ -34,6 +34,12 @@ or changing DNS, firewall rules or shared services.
 ```
 
 With a domain, sign in over HTTPS after the initial setup. Without a domain, keep the SSH connection open while using the notebook. See the [deployment guide](docs/deploy.md).
+
+## 48-second demo
+
+Follow a sample coastal photo diary from a to-do list to a board and gallery. See MCP add two recording tasks to the same workspace.
+
+https://github.com/user-attachments/assets/4b312213-721c-4d10-8266-5de602e42027
 
 ## Run the private notebook
 

@@ -1,6 +1,6 @@
 # 无界笔记 · Boundless
 
-[English](README.en.md) · [使用指南](docs/guide.md) · [部署与备份](docs/deploy.md) · [AI 工具](docs/agents.md) · [MIT 许可证](LICENSE)
+[▶ 48 秒演示](#48-秒看懂无界笔记) · [English](README.en.md) · [使用指南](docs/guide.md) · [部署与备份](docs/deploy.md) · [AI 工具](docs/agents.md) · [MIT 许可证](LICENSE)
 
 无界笔记是一个可以自己部署的开源 Notion 替代品，支持大文件上传和 MCP。页面由可以拖动的内容块组成。数据库中的每条记录也是一个页面，可以写长文、做清单、放图片和视频。
 
@@ -31,6 +31,12 @@
 有域名时，首次设置密码后就能通过 HTTPS 登录。没有域名时，使用笔记期间需要保持 SSH 转发连接。[查看部署与备份指南](docs/deploy.md)
 
 服务端使用 Python 标准库和 SQLite。前端使用原生 JavaScript、HTML 和 CSS。运行时不需要 npm、pip、外部数据库、账号或付费 API。
+
+## 48 秒看懂无界笔记
+
+跟着虚构的「海岸手记」写待办、切换看板和画廊，再通过 MCP 把补录清单写进笔记。
+
+https://github.com/user-attachments/assets/4b312213-721c-4d10-8266-5de602e42027
 
 ## 在本机打开
 
