@@ -4,7 +4,36 @@
 
 Boundless is an open-source, self-hosted alternative to Notion with large file uploads and MCP support. Each database record opens as an editable page. Tables, boards, lists, galleries, calendars, timelines, charts and forms share the same data. Write in blocks, paste a spreadsheet range, attach media or use a local AI client to edit individual blocks.
 
-For remote browser access, enable the optional single-owner HTTPS endpoint described in the [deployment guide](docs/deploy.md). Set the initial password from the private endpoint. Only proxy the authenticated port (18645 by default). Keep the private port on loopback.
+## Copy this prompt to deploy with an AI agent
+
+Give the entire prompt to an agent that can run terminal commands and connect to your server over SSH. It will ask for any missing details. **Keep passwords and private keys out of chat.**
+
+```text
+Deploy Boundless on my Linux server. Run the commands and verify the result.
+Repository https://github.com/somethingforheheda/boundless-notes
+
+I want the same notes on every computer, with notes and attachments stored on the server.
+Use my existing SSH connection. If needed, ask for my SSH alias or user@host and whether I have a subdomain.
+Never ask for passwords or private keys. Explain and get my approval before installing software
+or changing DNS, firewall rules or shared services.
+
+1. Clone the repository into a separate local directory. Read docs/deploy.md and SECURITY.md.
+   Check Python 3.9+, SQLite, systemd, permissions, disk space, ports and existing deployments.
+   If notes already exist, locate and back them up first. Keep the old configuration and a rollback version.
+   Leave other projects untouched and do not reboot the host.
+2. Follow section 3 of the deployment guide to deploy private mode to /opt/boundless-notes.
+   Follow section 4 to enable and verify startup at boot.
+   Keep the data in /opt/boundless-notes/data/. Keep port 18644 on loopback only. Never expose it publicly.
+3. With a domain, follow section 7 for HTTPS, certificate renewal and single-owner login.
+   Proxy only 127.0.0.1:18645. For first setup, forward port 18644 over SSH and open
+   http://127.0.0.1:18644/setup so I can set my own password of at least 12 characters.
+   Without a domain, finish the private deployment, start local SSH forwarding and give me the local URL and reconnect command.
+4. Verify the running service and data directory. For HTTPS, check that unauthenticated requests to
+   /api/state return 401 and public requests to /setup return 404.
+   Report the URL, deployed revision, data path, backup and upgrade commands, and anything still unverified.
+```
+
+With a domain, sign in over HTTPS after the initial setup. Without a domain, keep the SSH connection open while using the notebook. See the [deployment guide](docs/deploy.md).
 
 ## Run the private notebook
 

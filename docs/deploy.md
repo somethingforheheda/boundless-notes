@@ -112,6 +112,32 @@ docker compose ps
 
 `ops/boundless-private.service` 和 `ops/boundless-browser.service` 是供主机管理员审阅的模板。默认假设源码直接位于 `/opt/boundless-notes`，私有服务需要可写的 `data` 子目录。使用版本化发布目录时，先把执行路径改为 `/opt/boundless-notes/current/server.py`。模板只用于手动配置的长期部署，`ops/deploy.py` 不会安装它们。
 
+### 让第 3 节的私有服务开机自启
+
+适用于已经用 `ops/deploy.py` 部署到 `/opt/boundless-notes` 的服务器。部署脚本只上传运行文件，请从本地克隆的源码中取出 [systemd 模板](../ops/boundless-notes-private.service)。不要把整份源码或笔记备份放进系统配置目录。
+
+1. 先核对服务器上的 `current/server.py`、`data/`、Python 路径和服务用户。确认运行用户能读写自己的数据目录。保留模板中的 `Description` 和 `WorkingDirectory`，部署脚本用它们识别服务。
+2. 有域名时把模板中的 `notes.example.com` 替换为实际主机名，按第 7 节配置 HTTPS。只使用 SSH 时，从 `ExecStart` 移除 `--web-host notes.example.com --web-port 18645`，保留其余参数。
+3. 在服务器执行 `systemctl show boundless-notes-private.service -p FragmentPath -p WorkingDirectory -p Description`。若已有正式服务，先核对并备份配置，复用原服务。若是本项目的临时服务，先在项目目录执行 `python3 -B current/ops/linux.py stop private`。遇到其他服务占用同名或同端口时停止操作。
+4. 经授权后，将调整好的模板安装到 `/etc/systemd/system/boundless-notes-private.service`。在服务器上以有相应权限的账户执行以下命令。已经运行的正式服务如变更了启动参数，还需重启该服务。
+
+```sh
+cd /opt/boundless-notes
+systemctl daemon-reload
+systemctl enable --now boundless-notes-private.service
+systemctl is-enabled boundless-notes-private.service
+systemctl is-active boundless-notes-private.service
+python3 -B current/ops/linux.py status private
+```
+
+确认结果包含 `enabled`、`active` 和 `"healthy": true`。在自己的电脑上执行下面的命令，将 `user@your-server` 替换为已有 SSH 目标。保持转发窗口打开。
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18644:127.0.0.1:18644 user@your-server
+```
+
+只使用 SSH 时打开[私有工作区](http://127.0.0.1:18644/)。启用 HTTPS 时从[首次设置页](http://127.0.0.1:18644/setup)设置密码。确认能通过域名登录后，浏览器日常使用就可以断开 SSH 转发。
+
 ## 5. 容量和配置
 
 | 环境变量 | 默认值 | 作用 |
@@ -172,7 +198,7 @@ python3 -B server.py backup --data ./data
 
 ## 7. 从其他设备直接访问私有笔记
 
-将域名的 A 记录指向服务器。给该域名签发证书并配置自动续期。在服务器使用下面的命令启动一个进程，同时提供本机与受保护的网页入口。把示例域名改为你的实际域名。
+将域名的 A 记录指向服务器。给该域名签发证书并配置自动续期。如果已经按第 4 节配置了带域名的常驻服务，跳过下面的启动命令。手动运行时，在源码目录使用下面的命令同时提供本机与受保护的网页入口。把示例域名改为你的实际域名。
 
 ```sh
 python3 -B server.py private --data ./data --web-host notes.example.com --web-port 18645
