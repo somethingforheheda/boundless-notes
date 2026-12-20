@@ -1,0 +1,40 @@
+name: boundless-notes
+services:
+  private:
+    image: boundless-notes:1.3.1
+    build: .
+    # Linux only. The private application binds to host loopback exclusively.
+    network_mode: host
+    command: ["private", "--port", "18644"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    environment:
+      INK_MAX_FILE_BYTES: "${INK_MAX_FILE_BYTES:-0}"
+      INK_MAX_WORKSPACE_BYTES: "${INK_MAX_WORKSPACE_BYTES:-67108864}"
+      INK_DISK_RESERVE_BYTES: "${INK_DISK_RESERVE_BYTES:-134217728}"
+    volumes:
+      - notebook:/srv/boundless/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:18644/mode.json', timeout=4).read()"]
+      interval: 40s
+      timeout: 6s
+      retries: 3
+  browser:
+    image: boundless-notes:1.3.1
+    build: .
+    profiles: ["browser"]
+    command: ["browser", "--port", "18643", "--public-bind", "0.0.0.0"]
+    ports:
+      - "${INK_BROWSER_BIND:-127.0.0.1}:${INK_BROWSER_PORT:-18643}:18643"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:18643/mode.json', timeout=4).read()"]
+      interval: 40s
+      timeout: 6s
+      retries: 3
+volumes:
+  notebook:
+

@@ -1,0 +1,24 @@
+[Unit]
+Description=Boundless | private | /opt/boundless-notes
+After=network.target
+[Service]
+Type=exec
+WorkingDirectory=/opt/boundless-notes
+User=nobody
+Group=nogroup
+ExecStart=/usr/bin/python3 -B -u /opt/boundless-notes/current/server.py private --port 18644 --data /opt/boundless-notes/data --web-host notes.example.com --web-port 18645
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/boundless-notes/data
+RestrictAddressFamilies=AF_UNIX AF_INET
+CPUQuota=60%
+TasksMax=56
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,21 @@
+[Unit]
+Description=Boundless private notebook
+After=network.target
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/boundless-notes
+User=nobody
+ExecStart=/usr/bin/python3 -B -u /opt/boundless-notes/server.py private --data /opt/boundless-notes/data --port 18644
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/boundless-notes/data
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

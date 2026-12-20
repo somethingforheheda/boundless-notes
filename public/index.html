@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#191919">
+  <title>无界笔记 · Boundless</title>
+  <link rel="icon" href="/boundless.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./base.css">
+  <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./database.css">
+</head>
+<body>
+  <div id="boot"><img width="44" height="44" src="boundless.svg" alt="无界笔记"><span>正在打开工作区…</span></div>
+  <div id="workspace" hidden>
+    <aside id="sidebar"></aside>
+    <button id="shade" aria-label="Close sidebar"></button>
+    <main id="main"><header id="bar"></header><div id="scroll" class="scroller"></div></main>
+  </div>
+  <div id="peek"></div><div id="dialog"></div><div id="pop"></div><div id="format"></div>
+  <div id="toast" role="status" aria-live="polite"></div><div id="tooltip" role="tooltip" hidden></div>
+  <noscript>请启用 JavaScript 后打开无界笔记。</noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

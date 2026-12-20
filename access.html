@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="%%STATE%%">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>无界笔记 · Boundless</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#30302e;font:15px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif;display:grid;min-height:100svh;place-items:center}
+main{width:min(356px,calc(100vw - 48px));padding:60px 0 11vh}
+header{display:flex;align-items:center;gap:10px;font-weight:630;font-size:18px;margin-bottom:42px}
+.mark{display:grid;place-items:center;font:800 23px/1 system-ui;width:34px;height:34px;background:#242422;color:white;border-radius:9px}header small{font-size:15px;opacity:.65;font-weight:500}
+h1{font-size:28px;line-height:1.3;letter-spacing:-.03em;margin:0 0 10px}
+p{margin:0 0 26px;opacity:.75}
+label{display:block;font-size:14px;font-weight:500}
+input[type=password]{display:block;width:100%;border:1px solid #8886;background:transparent;color:inherit;border-radius:7px;min-height:43px;font:inherit;padding:8px 11px;margin:7px 0 17px}
+input:focus-visible{outline:3px solid #2985e545;border-color:#2985e5}
+.remember{display:flex;gap:8px;align-items:center;font-weight:400}
+input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#2383e2}
+button,a{display:block;color:white;text-decoration:none;background:#1977ce;border:0;border-radius:7px;width:100%;padding:10px;font:600 15px/1.5 system-ui;cursor:pointer;text-align:center;margin-top:24px}
+button:hover,a:hover{background:#1768b3}button:disabled{opacity:.65}
+#message{color:#d25242;min-height:24px;margin:8px 0}
+[data-mode=setup] .login,[data-mode=login] .setup,[data-mode=pending] form,[data-mode=configured] form,main>section{display:none}
+[data-mode=pending] .pending,[data-mode=configured] .configured{display:block}
+@media(prefers-color-scheme:dark){.mark{background:#f1f0ed;color:#202020}body{color:#f0efed;background:#191919}button,a{background:#2377cd}#message{color:#ff9890}}
+</style></head>
+<body><main>
+<header><span class="mark" aria-hidden="true">B</span>无界笔记 <small>Boundless</small></header>
+<section class="pending"><h1>工作区尚未开放</h1><p>管理员完成首次设置后，即可在这里登录。</p></section>
+<section class="configured"><h1>已设置访问密码</h1><p>以后可直接在浏览器打开下面的网址。</p><a href="https://%%HOST%%/">%%HOST%% ↗</a></section>
+<form method="post">
+<div class="setup"><h1>设置访问密码</h1><p>为 %%HOST%% 设置独立密码。请使用至少 %%MIN%% 个字符，在密码管理器里保存一份。</p></div>
+<div class="login"><h1>登录私有工作区</h1><p>%%HOST%%</p></div>
+<label>访问密码<input id="password" type="password" autocomplete="current-password" minlength="%%MIN%%" maxlength="256" required autofocus></label>
+<label class="setup">确认密码<input id="repeat" type="password" autocomplete="new-password" minlength="%%MIN%%" maxlength="256"></label>
+<label class="remember login"><input id="remember" type="checkbox">在这台私人设备上保持登录 30 天</label>
+<button type="submit"><span class="login">登录</span><span class="setup">保存密码</span></button>
+<div id="message" role="alert"></div>
+</form>
+</main><script src="/access.js"></script></body></html>
