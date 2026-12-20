@@ -36,7 +36,7 @@
 
 跟着虚构的「海岸手记」写待办、切换看板和画廊，再通过 MCP 把补录清单写进笔记。
 
-https://github.com/user-attachments/assets/6191060d-b191-4054-9f55-5e17c6530456
+https://github.com/user-attachments/assets/4c6359f5-b74e-4349-b694-646b334515a5
 
 ## 在本机打开
 
