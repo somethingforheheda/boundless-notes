@@ -39,7 +39,7 @@ With a domain, sign in over HTTPS after the initial setup. Without a domain, kee
 
 Follow a sample coastal photo diary from a to-do list to a board and gallery. See MCP add two recording tasks to the same workspace.
 
-https://github.com/user-attachments/assets/4b312213-721c-4d10-8266-5de602e42027
+https://github.com/user-attachments/assets/6191060d-b191-4054-9f55-5e17c6530456
 
 ## Run the private notebook
 
