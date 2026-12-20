@@ -12,7 +12,7 @@ import sys
 
 from notebook_api import READS, GUARDED, SPEC, tools, openapi
 
-VERSION='1.3.1'
+VERSION='1.4.0'
 MODERN='2026-07-28'
 LEGACY=('2025-11-25','2025-06-18','2025-03-26','2024-11-05')
 IDENTITY={'name':'boundless-notes','version':VERSION}

@@ -9,6 +9,7 @@ import {caret} from './rich.js'
 import {recordTree,setRecordParent,ancestors} from './model.js'
 import {input} from './ui.js'
 
+import {viewBefore,viewAfter,touchMove} from './motion.js'
 const contexts=new Map()
 let rangeDrag=null,ignoreNextClick=false,pinFrame=0
 function pinHeaders(){
@@ -125,7 +126,7 @@ function rowMenu(ctx,p,r){
     !ctx.locked?[line(),item('plus',L('在下方插入','Insert below'),()=>ctx.add({after:p,inline:true})),
       subitemTools(ctx,p,r),
       item('duplicate',L('创建副本','Duplicate'),()=>duplicateRows(ctx,selection)),
-      !p.locked?item('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,selection),null,'danger'):null]:null],{width:230})
+      !p.locked?item('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,selection),null,'danger'):null]:null],{width:230,sheet:true})
 }
 export function addRow(ctx,options={}){
   if(!ctx?.db||ctx.locked)return
@@ -330,6 +331,7 @@ function freeze(ctx,x,el){
 }
 function dragRow(ctx,p,grip,el){
   grip.draggable=true
+  if(el)touchMove(grip,el,'row',()=>S.drag={type:'dbrow',db:ctx.db.id,row:p.id},()=>S.drag=null,'.db-row')
   grip.ondragstart=e=>{
     e.stopPropagation()
     S.drag={type:'dbrow',db:ctx.db.id,row:p.id}
@@ -552,10 +554,12 @@ export function refreshDatabase(id){
     const x=$('.db-canvas',root).scrollLeft,tabs=$('.db-tabs',root).scrollLeft
     const current=S.doc.pages[ctx.p.id],b=current?.blocks.find(x=>x.id===ctx.b.id)
     if(!b)continue
+    const previous=viewBefore(root)
     const next=renderDatabase(current,b,ctx.expanded)
     root.replaceWith(next)
     if($('.db-canvas',next))$('.db-canvas',next).scrollLeft=x
     if($('.db-tabs',next))$('.db-tabs',next).scrollLeft=tabs
+    viewAfter(previous,next)
   }
   for(const group of $$('.row-props[data-props="'+id+'"]')){
     const p=S.doc.pages[group.dataset.record]

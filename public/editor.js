@@ -8,6 +8,7 @@ import {setupSelection} from './blocks.js'
 import {importedCaption} from './model.js'
 import {mediaBlock,mediaPicker,pickBlockMedia,previewNode,insertMedia,mediaKind,linkMedia,embedURL} from './media.js'
 
+import {touchMove,moving} from './motion.js'
 const blockTypes={
   text:['paragraph','文本','Text','普通段落','plain paragraph'],
   h1:['h1','一级标题','Heading 1','大标题','h1 #'],
@@ -170,7 +171,7 @@ function blockMenu(p,b,target){
     b.columns?item('text',L('取消分栏','Remove columns'),()=>change(title(p),()=>{for(const x of p.blocks)if(x.columns===b.columns)delete x.columns},true,p)):null,
     item('trash',L('删除','Delete'),()=>removeBlock(p,b),null,'danger'),
     b.html?[line(),note([...plain(b.html)].length+L(' 个字符',' characters'))]:null
-  ],{width:218,align:'right'})
+  ],{width:218,align:'right',sheet:true})
 }
 function putBlock(p,b,next,opts={}){
   const replace=opts.replace||b.type==='text'&&!plain(b.html)&&!opts.below
@@ -295,7 +296,7 @@ function slashMenu(p,b,target,filter='',fromTyping=false){
     lookup.oninput=()=>populate(matches.filter(([id,m])=>(id+' '+m.join(' ')).toLowerCase().includes(lookup.value.toLowerCase())))
   }
   nodes.push(list)
-  const box=pop(r,nodes,{cls:'slash-menu',width:294,focus:lookup,arrows:!fromTyping,close:()=>{slash=null}})
+  const box=pop(r,nodes,{sheet:!fromTyping,cls:'slash-menu',width:294,focus:lookup,arrows:!fromTyping,close:()=>{slash=null}})
   if(fromTyping)slash={el:target,box}
 }
 function mention(p,b,el,match){
@@ -562,6 +563,7 @@ function renderRich(p,b,i,num){
 function dragBlock(p,b,el,grip){
   if(grip){
     grip.draggable=true
+    touchMove(grip,el,'block',()=>{dismiss();S.drag={type:'block',page:p.id,id:b.id}},()=>S.drag=null,'.block[data-bid]')
     grip.ondragstart=e=>{
       e.stopPropagation();dismiss()
       S.drag={type:'block',page:p.id,id:b.id}
@@ -588,7 +590,7 @@ function dragBlock(p,b,el,grip){
   el.ondrop=e=>{
     const before=el.classList.contains('drop-before'),side=el.classList.contains('drop-left')?'left':el.classList.contains('drop-right')?'right':''
     clear()
-    if(e.dataTransfer.files.length){
+    if(e.dataTransfer?.files.length){
       stop(e);insertMedia(p,p.blocks.indexOf(b),[...e.dataTransfer.files],{before});return
     }
     if(S.drag?.type!=='block'||p.id!==S.drag.page)return
@@ -686,7 +688,7 @@ export function jumpTo(p,id){
     S.render();target=element(p,id)
   }
   if(!target)return
-  target.scrollIntoView({behavior:'smooth',block:'center'})
+  target.scrollIntoView({behavior:moving()?'smooth':'instant',block:'center'})
   target.classList.add('flash')
   setTimeout(()=>target.classList.remove('flash'),1600)
 }
@@ -873,7 +875,7 @@ export function documentView(p,peek=false){
   append(root,coverView(p),content,end)
   if(!p.locked&&!p.database){
     root.ondragover=e=>{if(e.dataTransfer.types.includes('Files')){stop(e);e.dataTransfer.dropEffect='copy'}}
-    root.ondrop=e=>{if(e.dataTransfer.files.length){stop(e);insertMedia(p,p.blocks.length-1,[...e.dataTransfer.files])}}
+    root.ondrop=e=>{if(e.dataTransfer?.files.length){stop(e);insertMedia(p,p.blocks.length-1,[...e.dataTransfer.files])}}
   }
   return root
 }

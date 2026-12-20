@@ -8,6 +8,7 @@ import {caret} from './rich.js'
 import {setupTransfer} from './transfer.js'
 import {reconcileUploads} from './media.js'
 
+import {peekIn,peekOut,reveal,editorPositions,editorMove,setupBack} from './motion.js'
 const small=()=>matchMedia('(max-width:760px)').matches
 function route(){
   const [id,params]=location.hash.replace(/^#\/?/,'').split('?')
@@ -23,7 +24,9 @@ function currentHome(){
   const active=S.doc.pages[S.doc.home]
   return trashed(S.doc,active)?pages(S.doc,false)[0]:active
 }
+let peekRevision=0,peekOrigin=null
 function navigate(p,opts={}){
+  clearTimeout(S.hoverTimer)
   S.releaseBlocks?.()
   if(S.pageId!==p?.id)S.store.release()
   dismiss()
@@ -36,7 +39,7 @@ function navigate(p,opts={}){
     if(!p.template&&opts.history!==false){
       const hash=locationFor(p,opts.block?{block:opts.block}:{})
       if(opts.replace)history.replaceState(null,'',hash)
-      else if(location.hash!==hash)history.pushState(null,'',hash)
+      else if(location.hash!==hash)history.pushState({boundlessBack:true},'',hash)
     }
     if(opts.expanded)S.expanded=p.blocks.find(b=>b.id===opts.expanded&&b.type==='database')
   }
@@ -50,19 +53,24 @@ function expandDB(p,b){
   if(S.expanded){navigate(p,{block:b.id});return}
   if(S.peekId)S.peekId=null
   S.pageId=p.id;S.expanded=b;S.cell=null
-  history.pushState(null,'',locationFor(p,{db:b.id}))
+  history.pushState({boundlessBack:true},'',locationFor(p,{db:b.id}))
   S.render('reset')
 }
 function closePeek(){
+  if(!S.peekId)return
   dismiss()
   S.peekId=null;S.peekFrom=null;S.cell=null
-  $('#peek').replaceChildren()
-  render()
+  peekOut($('#peek'))
+  if(peekRevision!==S.editSerial)render()
+  else $$('.db-cell.focused,.db-cell.in-range').forEach(el=>el.classList.remove('focused','in-range'))
+  if(peekOrigin?.isConnected)peekOrigin.focus({preventScroll:true})
+  peekOrigin=null
 }
 function openRow(p,opts={}){
   if(!p||trashed(S.doc,p))return
   dismiss()
   if(opts.mode==='full'||p.id===S.pageId||!p.db)return navigate(p,opts)
+  if(!S.peekId){peekRevision=S.editSerial;peekOrigin=document.activeElement}
   S.peekId=p.id
   S.peekMode=opts.mode||S.peekMode||'side'
   S.peekFrom=opts.ctx?.b.id||null
@@ -79,7 +87,9 @@ function stepPeek(n){
 }
 function renderPeek(){
   const root=$('#peek'),p=S.doc.pages[S.peekId]
-  if(!p||trashed(S.doc,p)){S.peekId=null;root.replaceChildren();return}
+  if(!p||trashed(S.doc,p)){S.peekId=null;peekOut(root);return}
+  const previous=$('.peek-scroll',root)
+  const prevTop=previous?.querySelector('[data-doc]')?.dataset.doc===p.id?previous.scrollTop:0
   const center=S.peekMode==='center'
   const bar=div('peek-bar',
     ib(center?'x':'expand',tip(L('关闭','Close'),'Esc'),closePeek),
@@ -95,6 +105,8 @@ function renderPeek(){
   const panel=div('peek-panel',center?null:resize,bar,div('scroller peek-scroll',documentView(p,true)))
   const overlay=h('div',{class:'peek-overlay'+(center?' center':''),onpointerdown:e=>{if(e.target===overlay){e.preventDefault();closePeek()}}},panel)
   root.replaceChildren(overlay)
+  if(prevTop)$('#peek .peek-scroll').scrollTop=prevTop
+  peekIn(overlay,center,p.id,closePeek)
 }
 function render(mode=true){
   if(!S.doc)return
@@ -111,7 +123,9 @@ function render(mode=true){
   }
   S.releaseBlocks?.()
   const scroll=$('#scroll')
-  const top=mode==='reset'?0:scroll.scrollTop,prev=mode==='reset'?0:$('.peek-scroll')?.scrollTop||0
+  const top=mode==='reset'?0:scroll.scrollTop,prev=mode==='reset'?0:$('#peek .peek-scroll')?.scrollTop||0
+  const before=mode==='reset'?null:editorPositions(scroll)
+  const beforePeek=S.peekId&&mode!=='reset'?editorPositions($('#peek')):null
   const offsets=new Map($$('[data-scroll-key]').map(x=>[x.dataset.scrollKey,x.scrollLeft]))
   S.clearContexts()
   if(!p){
@@ -126,7 +140,15 @@ function render(mode=true){
   renderPeek()
   if(mode!=='reset')for(const el of $$('[data-scroll-key]'))el.scrollLeft=offsets.get(el.dataset.scrollKey)||0
   scroll.scrollTop=top
-  if($('.peek-scroll'))$('.peek-scroll').scrollTop=prev
+  if(S.peekId&&$('#peek .peek-scroll'))$('#peek .peek-scroll').scrollTop=prev
+  if(mode==='reset'){
+    scroll.style.translate=''
+    reveal(scroll.firstElementChild,small()?12:0,small()?0:7,225)
+  }
+  else{
+    editorMove(before,scroll)
+    if(beforePeek)editorMove(beforePeek,$('#peek'))
+  }
 }
 function keys(e){
   if(!S.doc||e.defaultPrevented||e.isComposing||e.keyCode===229)return
@@ -154,13 +176,21 @@ async function start(){
   Object.assign(S,{render,navigate,openRow,expandDB,closePeek})
   await initialize()
   setupNav();setupDB();setupEditor();setupTransfer()
+  setupBack(()=>history.state?.boundlessBack&&!S.peekId&&!hasPop()&&!isModal(),()=>history.back())
   $('#workspace').hidden=false
   route()
   $('#boot').hidden=true
   window.addEventListener('popstate',route)
   document.addEventListener('keydown',keys)
-  window.addEventListener('unhandledrejection',e=>fail(e.reason))
-  window.addEventListener('error',e=>{if(e.error)fail(e.error)})
+  // Some page-injected extensions reject their own requests. Do not
+  // mislabel those as notebook errors. Preserve network and save errors.
+  function report(err){
+    const trace=String(err?.stack||'')
+    if(/(?:chrome|moz|safari-web)-extension:\/\//.test(trace)&&!trace.includes(location.origin+'/'))return
+    fail(err)
+  }
+  window.addEventListener('unhandledrejection',e=>report(e.reason))
+  window.addEventListener('error',e=>{if(e.error)report(e.error)})
 }
 start().catch(err=>{
   console.error(err)

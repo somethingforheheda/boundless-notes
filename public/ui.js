@@ -1,3 +1,4 @@
+import {initMotion,retire,cancelRetired,menuIn,modalIn,bindSheet,reveal} from './motion.js'
 import {icon} from './icons.js'
 import {clamp,safeURL,colors} from './model.js'
 export {icon}
@@ -95,22 +96,26 @@ let onDismiss=null,anchor=null,initialFocus=null
 export function dismiss(reason='close'){
   const cb=onDismiss
   onDismiss=null;anchor=null
-  $('#pop').replaceChildren()
+  if(reason==='replace'||reason==='scroll')$('#pop').replaceChildren()
+  else retire($('#pop'),'menu')
   hideTip()
   cb?.(reason)
 }
 export function pop(target,children,opts={}){
   const r=pos(target)
-  dismiss('replace')
+  const replacing=$('#pop').firstElementChild
+  const continuing=replacing&&(replacing.className==='popover '+(opts.cls||'')||replacing.classList.contains('motion-sheet'))
+  dismiss('replace');cancelRetired('menu')
   $('#format')?.replaceChildren()
   anchor=target
   const box=div('popover '+(opts.cls||''),children)
   box.setAttribute('role',opts.role||'dialog')
   if(opts.width)box.style.width=opts.width+'px'
+  if(opts.sheet)bindSheet(box,dismiss)
   $('#pop').replaceChildren(box)
   onDismiss=opts.close
   const place=()=>{
-    const pad=8,b=box.getBoundingClientRect(),gap=opts.gap??5
+    const pad=8,b={width:box.offsetWidth,height:box.offsetHeight},gap=opts.gap??5
     let left=opts.align==='right'?r.right-b.width:opts.align==='center'?r.left+(r.width-b.width)/2:r.left
     let top=opts.over?r.top:r.bottom+gap
     if(opts.side){
@@ -122,6 +127,7 @@ export function pop(target,children,opts={}){
     Object.assign(box.style,{left:Math.round(left)+'px',top:Math.round(top)+'px'})
   }
   place()
+  if(!continuing)menuIn(box,r)
   if(opts.focus)focusSoon(opts.focus===true?$('input,textarea,[contenteditable]',box):opts.focus,opts.select)
   if(opts.arrows!==false)menuKeys(box,!!opts.active)
   box.reposition=place
@@ -154,7 +160,7 @@ let afterModal=null
 export function closeModal(){
   dismiss()
   const cb=afterModal;afterModal=null
-  $('#dialog').replaceChildren()
+  retire($('#dialog'),'modal')
   if(initialFocus?.isConnected)initialFocus.focus({preventScroll:true})
   initialFocus=null
   cb?.()
@@ -167,7 +173,10 @@ export function modal(children,opts={}){
   const box=h('div',{class:'modal '+(opts.cls||''),role:'dialog','aria-modal':'true','aria-label':opts.title||L('工作区','Workspace'),tabindex:-1},children)
   if(opts.width)box.style.width=opts.width+'px'
   const dim=h('div',{class:'dim',onpointerdown:e=>{if(e.target===dim&&!opts.strict)closeModal()}},box)
+  cancelRetired('modal')
+  if(!opts.strict&&!opts.focus&&!opts.cls&&!box.querySelector('input,textarea'))bindSheet(box,closeModal)
   $('#dialog').replaceChildren(dim)
+  modalIn(dim,box)
   afterModal=opts.close
   const dest=opts.focus===false?box:opts.focus||$('input,textarea',box)||box
   focusSoon(dest,opts.select)
@@ -193,8 +202,9 @@ let toastTimer
 export function toast(text,action,fn,duration=3200){
   clearTimeout(toastTimer)
   const root=$('#toast')
-  const close=()=>{root.replaceChildren();clearTimeout(toastTimer)}
+  const close=()=>{retire(root,'toast');clearTimeout(toastTimer)}
   root.replaceChildren(div('toast',span('',text),action&&btn(null,action,()=>{close();fn?.()},'btn toast-link'),ib('x',L('关闭','Close'),close,'',15)))
+  cancelRetired('toast');reveal(root.firstElementChild,0,8)
   toastTimer=setTimeout(close,duration)
 }
 export function fail(err){
@@ -265,11 +275,13 @@ export function sizeText(n){
 let tipTimer,tipNode
 function hideTip(){clearTimeout(tipTimer);$('#tooltip').hidden=true;tipNode=null}
 export function initUI(){
+  initMotion(pref)
   preferences()
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change',preferences)
   window.addEventListener('resize',()=>{if(hasPop())$('#pop').firstChild.reposition?.()})
   document.addEventListener('pointerdown',e=>{
     hideTip()
+    if(hasPop()&&e.target===$('#pop')){stop(e);dismiss('outside');return}
     if(!e.target.closest('#pop,#format')&&hasPop())dismiss('outside')
   },true)
   document.addEventListener('scroll',e=>{

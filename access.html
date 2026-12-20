@@ -20,6 +20,13 @@ button:hover,a:hover{background:#1768b3}button:disabled{opacity:.65}
 [data-mode=setup] .login,[data-mode=login] .setup,[data-mode=pending] form,[data-mode=configured] form,main>section{display:none}
 [data-mode=pending] .pending,[data-mode=configured] .configured{display:block}
 @media(prefers-color-scheme:dark){.mark{background:#f1f0ed;color:#202020}body{color:#f0efed;background:#191919}button,a{background:#2377cd}#message{color:#ff9890}}
+@media(prefers-reduced-motion:no-preference){
+main{animation:enter .28s cubic-bezier(.2,.8,.2,1)}
+button,a,input{transition:background-color .16s,box-shadow .17s,border-color .17s,scale .23s cubic-bezier(.25,.88,.3,1.2)}
+button:active,a:active{scale:.98;transition-duration:.07s}
+#message:not(:empty){animation:enter .18s ease-out}
+@keyframes enter{from{opacity:0;translate:0 7px}}
+}
 </style></head>
 <body><main>
 <header><span class="mark" aria-hidden="true">B</span>无界笔记 <small>Boundless</small></header>

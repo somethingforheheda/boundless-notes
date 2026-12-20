@@ -3,6 +3,7 @@ import {safeURL,clamp,importedCaption} from './model.js'
 import {placeUploads,uploadEntry,findUploads} from './uploads.js'
 import {$,$$,h,div,span,btn,ib,item,label,note,line,grow,icon,field,input,select,pop,pos,modal,modalHead,dismiss,closeModal,promptText,copyText,toast,fail,L,stop,download,pickFiles,dragResize,sizeText,focusSoon} from './ui.js'
 
+import {zoomImage,reveal,animateUI} from './motion.js'
 const types={image:['图片','Image','image/*'],video:['视频','Video','video/*'],audio:['音频','Audio','audio/*'],file:['文件','File','']}
 const fileIcon=k=>k==='file'?'clip':k
 const kindName=k=>L(...types[k])
@@ -190,7 +191,7 @@ export function previewNode(m,kind=mediaKind(m),options={}){
   load()
   return node
 }
-export function lightbox(media,index=0,kind){
+export function lightbox(media,index=0,kind,origin=null){
   const items=Array.isArray(media)?media:[media]
   const m=items[index],type=kind||mediaKind(m)
   const content=previewNode(m,type,{eager:true})
@@ -221,6 +222,7 @@ export function lightbox(media,index=0,kind){
       ib('x',L('关闭','Close'),closeModal)),stage,
     items.length>1?[ib('left',L('上一个','Previous'),()=>navigate(-1),'prev'),ib('right',L('下一个','Next'),()=>navigate(1),'next')]:null
   ],{cls:'lightbox',width:innerWidth,focus:false,title:m.name})
+  if(type==='image')zoomImage(box,content,origin)
   box.onkeydown=e=>{
     if(type==='image'&&['+','=','-'].includes(e.key))zoomBy(e.key==='-'?-.25:.25)
     if(items.length>1&&['ArrowLeft','ArrowRight'].includes(e.key))navigate(e.key==='ArrowLeft'?-1:1)
@@ -230,7 +232,7 @@ export function fileList(media,changeList){
   const files=media||[]
   return div('file-list',files.map((m,i)=>{
     const kind=mediaKind(m)
-    return div('file-row',btn(null,[kind==='image'?previewNode(m,kind,{thumb:true}):icon(fileIcon(kind),18),span('truncate',m.name)],()=>lightbox(files,i),'file-name'),grow(),
+    return div('file-row',btn(null,[kind==='image'?previewNode(m,kind,{thumb:true}):icon(fileIcon(kind),18),span('truncate',m.name)],(e,t)=>lightbox(files,i,kind,$('img',t)),'file-name'),grow(),
       ib(m.url?'external':'download',L('下载','Download'),()=>saveMedia(m).catch(fail),'tiny',16),
       changeList?ib('x',L('移除','Remove'),()=>changeList(files.filter((_,j)=>i!==j)),'tiny',16):null)
   }))
@@ -271,7 +273,7 @@ export function mediaBlock(p,b,locked){
       !locked&&['image','video'].includes(kind)?[div('choices',...['Left','Center','Right'].map((x,i)=>btn('align'+x,[L('靠左','Left'),L('居中','Center'),L('靠右','Right')][i],()=>{
         dismiss();change(title(p),()=>b.align=x.toLowerCase(),true,p)
       },'btn '+((b.align||'center')===x.toLowerCase()?'active':'')))),line()]:null,
-      item('maximize',L('查看原件','View original'),()=>lightbox(m,0,kind)),
+      item('maximize',L('查看原件','View original'),()=>lightbox(m,0,kind,$('img',figure))),
       item(m.url?'external':'download',m.url?L('打开链接','Open link'):L('下载','Download'),()=>saveMedia(m).catch(fail)),
       !locked?[item('refresh',L('替换','Replace'),()=>replace(pos(figure))),
         item('text',L('添加说明','Caption'),()=>{
@@ -290,7 +292,7 @@ export function mediaBlock(p,b,locked){
     if(kind==='image')obj.onclick=e=>{
       e.stopPropagation()
       if(safeURL(b.href))window.open(safeURL(b.href),'_blank','noopener,noreferrer')
-      else lightbox(m,0,kind)
+      else lightbox(m,0,kind,obj)
     }
     figure.append(obj)
     if(!locked&&kind!=='audio')for(const side of [-1,1]){
@@ -307,7 +309,7 @@ export function mediaBlock(p,b,locked){
       figure.append(handle)
     }
   }
-  const actions=div('media-tools',kind!=='file'?ib('maximize',L('查看','View'),()=>lightbox(m,0,kind),'',16):null,
+  const actions=div('media-tools',kind!=='file'?ib('maximize',L('查看','View'),()=>lightbox(m,0,kind,$('img',figure)),'',16):null,
     ib(m.url?'external':'download',L('打开原文件','Open original'),()=>saveMedia(m).catch(fail),'',16),
     ib('more',L('更多','More'),(e,t)=>menu(t),'',16))
   figure.append(actions,caption);view.append(figure)
@@ -318,7 +320,7 @@ const jobs=new Map()
 function releaseJob(job,completed=false){
   jobs.delete(job.marker.id)
   if(!completed)job.controller.abort()
-  job.dock?.remove()
+  if(!completed)job.dock?.remove()
   if(job.url)URL.revokeObjectURL(job.url)
 }
 export function reconcileUploads(){
@@ -360,7 +362,11 @@ function refreshSlot(p,b,id){
     if(el?.dataset.bid!==b.id||el.closest('[data-doc]')?.dataset.doc!==p.id)continue
     el.classList.remove('b-video','b-image','b-audio','b-file')
     el.classList.add('b-'+b.type)
-    slot.replaceWith(mediaBlock(p,b,p.locked))
+    const next=mediaBlock(p,b,p.locked)
+    slot.replaceWith(next)
+    const media=next.querySelector('video,img,audio')
+    if(!media)reveal(next,0,4)
+    else media.addEventListener(media.tagName==='IMG'?'load':'loadedmetadata',()=>reveal(media,0,3,270),{once:true})
   }
 }
 function cancelSlot(p,b){
@@ -466,8 +472,11 @@ async function runUpload(job){
     for(const {p,b} of findUploads(S.doc))if(b.upload.id===id)refreshSlot(p,b,id)
   }finally{
     document.removeEventListener('scroll',onScroll,true)
-    dock.remove();job.dock=null;S.uploads--
-    if(!holder.childElementCount)holder.remove()
+    job.dock=null;S.uploads--
+    dock.inert=true
+    animateUI(dock,[{opacity:1},{translate:'0 8px',opacity:0}],145,'ease-in',()=>{
+      dock.remove();if(!holder.childElementCount)holder.remove()
+    })
   }
   for(const {p,b} of updated||[])refreshSlot(p,b,id)
 }

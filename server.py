@@ -537,7 +537,7 @@ def make_server(mode, port, data, public_bind='127.0.0.1', *, shared=None, gate=
     server.gate = gate
     server.setup = None
     server.store = (shared or Store(data)) if private else None
-    server.settings={'app':'boundless-notes','mode':mode,'version':'1.3.1',
+    server.settings={'app':'boundless-notes','mode':mode,'version':'1.4.0',
                      'maxFile':MAX_FILE if private else 0,'maxDocument':MAX_DOCUMENT if private else 0,
                      'partBytes':PART if private else 0,'delta':private}
     if gate:

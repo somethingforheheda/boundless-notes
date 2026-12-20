@@ -45,7 +45,7 @@ def link(settings=None):
             raise ValueError('Unsupported import or export in '+name)
         if name=='storage.js':
             config=settings or {'app':'boundless-notes','mode':'browser','maxFile':0,'maxDocument':0,
-                                'partBytes':0,'delta':False,'version':'1.3.1'}
+                                'partBytes':0,'delta':False,'version':'1.4.0'}
             line="const config=await fetch('/mode.json',{cache:'no-store'}).then(r=>r.json())"
             if src.count(line)!=1:
                 raise ValueError('Mode configuration changed')

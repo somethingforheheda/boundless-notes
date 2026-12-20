@@ -1,0 +1,538 @@
+// Motion never gates an edit, navigation, or a save. CSS handles local press
+// feedback. These helpers coordinate transitions across DOM replacements.
+const ease='cubic-bezier(.2,.78,.22,1)'
+const active=new Set(),drivers=new Set(),outgoing=new Map()
+let reduced=false
+export function moving(){
+  return !reduced&&!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+export function motionPreference(value){
+  reduced=!!value
+  const off=!moving()
+  document.documentElement.toggleAttribute('data-still',off)
+  if(off){
+    for(const driver of [...drivers])driver.finish()
+    for(const a of [...active])a.cancel()
+    for(const node of outgoing.values())node.remove()
+    outgoing.clear()
+  }
+}
+export function animateUI(el,frames,duration=190,curve=ease,done){
+  if(!el?.animate||!moving()||!el.isConnected){done?.();return}
+  const a=el.animate(frames,{duration,easing:curve})
+  active.add(a)
+  a.oncancel=a.onfinish=()=>{
+    a.oncancel=a.onfinish=null
+    active.delete(a);done?.()
+  }
+  return a
+}
+// Closed form of a critically damped spring. No per-frame lerp or fixed refresh
+// rate. Changing the target preserves instantaneous position and velocity.
+export function springStep(x,v,target,dt,rate=29){
+  const d=x-target,b=v+rate*d,k=Math.exp(-rate*dt)
+  return [target+(d+b*dt)*k,(v-rate*b*dt)*k]
+}
+export function spring(initial,paint,rate=29){
+  let x=initial,v=0,target=x,frame=0,last=0,complete
+  function stop(){
+    if(frame)cancelAnimationFrame(frame)
+    frame=0;drivers.delete(api)
+  }
+  function finish(){
+    stop();x=target;v=0
+    const cb=complete;complete=null
+    paint(x);cb?.()
+  }
+  function tick(now){
+    const dt=Math.max(0,(now-last)/1000)
+    last=now
+    ;[x,v]=springStep(x,v,target,dt,rate)
+    if(!moving()||Math.abs(target-x)<.002&&Math.abs(v)<.08)return finish()
+    paint(x);frame=requestAnimationFrame(tick)
+  }
+  const api={finish,stop,
+    set(value,speed=0){stop();complete=null;x=target=value;v=speed;paint(x)},
+    to(value,cb){
+      target=value;complete=cb
+      if(!moving()||x===target&&!v)return finish()
+      if(!frame){last=performance.now();drivers.add(api);frame=requestAnimationFrame(tick)}
+    },get value(){return x}}
+  return api
+}
+export function pulse(el,star=false){
+  if(!el||!moving())return
+  if(el.matches('.tick'))el.classList.toggle('tick-acted',el.checked)
+  animateUI(el,star?[{transform:'scale(.78) rotate(-12deg)'},{transform:'scale(1.12) rotate(4deg)',offset:.45},{transform:'none'}]:
+    [{scale:'.89'},{scale:'1.055',offset:.54},{scale:'1'}],star?310:220)
+}
+export function reveal(el,x=0,y=5,duration=205){
+  animateUI(el,[{opacity:.28,translate:x+'px '+y+'px'},{opacity:1,translate:'0 0'}],duration)
+}
+export function menuIn(box,rect){
+  const sheet=box.classList.contains('motion-sheet')
+  const above=box.offsetTop+box.offsetHeight<=rect.top+1
+  const left=Math.min(box.offsetWidth,Math.max(0,rect.left+rect.width/2-box.offsetLeft))
+  box.style.transformOrigin=sheet?'50% 100%':left+'px '+(above?'100%':'0%')
+  box.style.setProperty('--lift',above?'5px':'-5px')
+  animateUI(box,[{opacity:.15,transform:sheet?'translateY(65%)':'translateY(var(--lift)) scale(.96)'},{opacity:1,transform:'none'}],sheet?300:165)
+}
+// The logical close happens synchronously. Retiring surfaces are never
+// interactive or part of the next dialog's focus order.
+export function retire(root,kind){
+  const el=root.firstElementChild
+  if(!el)return
+  const previous=outgoing.get(kind)
+  if(previous){previous.remove();outgoing.delete(kind)}
+  if(!moving()||el.querySelector('iframe,video,audio')||root.id==='toast'&&!el.offsetHeight){
+    el.remove();return
+  }
+  const box=kind==='modal'?el.querySelector('.modal'):el
+  const sheet=box?.classList.contains('motion-sheet')
+  const pos=el.getBoundingClientRect()
+  const cs=getComputedStyle(box),transform=cs.transform,opacity=getComputedStyle(el).opacity
+  const end=sheet?'translateY(102%)':kind==='menu'?'translateY(var(--lift,0px)) scale(.97)':
+    kind==='toast'?'translateY(6px)':'translateY(7px) scale(.982)'
+  el.inert=true;el.setAttribute('aria-hidden','true');el.classList.add('leaving')
+  if(kind==='toast')Object.assign(el.style,{position:'fixed',left:pos.left+'px',top:pos.top+'px',width:pos.width+'px',zIndex:'110'})
+  el.getAnimations({subtree:true}).forEach(a=>a.cancel())
+  document.body.append(el);outgoing.set(kind,el)
+  const zoom=box.returnImage?.()
+  const endTime=zoom?235:sheet?220:kind==='modal'?155:120
+  if(!box.classList.contains('lightbox'))animateUI(box,[{transform},{transform:end}],endTime,'cubic-bezier(.45,0,.75,.55)')
+  animateUI(el,[{opacity},{opacity:0}],endTime,'ease-in',()=>{
+    el.remove()
+    if(outgoing.get(kind)===el)outgoing.delete(kind)
+  })
+}
+export function cancelRetired(kind){
+  outgoing.get(kind)?.remove();outgoing.delete(kind)
+}
+export function modalIn(dim,box){
+  animateUI(dim,[{opacity:0},{opacity:1}],180)
+  if(box.classList.contains('lightbox'))return
+  animateUI(box,[{transform:box.classList.contains('motion-sheet')?'translateY(65%)':'translateY(12px) scale(.965)'},{transform:'none'}],270)
+}
+export function bindSheet(el,close){
+  if(!matchMedia('(max-width:680px)').matches)return
+  el.classList.add('motion-sheet')
+  const grip=document.createElement('div')
+  grip.className='sheet-handle';grip.setAttribute('aria-hidden','true')
+  el.prepend(grip)
+  dragAxis(grip,'y',()=>true,(pixels,velocity,final)=>{
+    const delta=moving()?Math.max(0,pixels):0
+    el.style.translate='0 '+delta+'px'
+    if(!final)return
+    if(final==='end'&&(pixels>Math.min(95,el.offsetHeight*.24)||pixels>16&&velocity>.55))return close()
+    el.style.translate=''
+    animateUI(el,[{translate:'0 '+delta+'px'},{translate:'0 0'}],235)
+  })
+}
+// A gesture owns only its dedicated edge or handle. Scroll, media, drag
+// selection and IME interaction retain their native pointer paths.
+export function dragAxis(el,axis,allow,move){
+  let drag
+  const at=e=>axis==='x'?e.clientX:e.clientY
+  el.addEventListener('pointerdown',e=>{
+    if(drag||!e.isPrimary||e.button!==0||!allow(e))return
+    drag={id:e.pointerId,start:at(e),last:at(e),time:e.timeStamp,v:0}
+    if(e.isTrusted)e.target.setPointerCapture(e.pointerId)
+  })
+  el.addEventListener('pointermove',e=>{
+    if(drag?.id!==e.pointerId)return
+    const now=at(e),dt=e.timeStamp-drag.time
+    if(!drag.moved&&Math.abs(now-drag.start)<5)return
+    drag.moved=true
+    if(dt>0){drag.v=(now-drag.last)/dt;drag.time=e.timeStamp;drag.last=now}
+    move(now-drag.start,drag.v,null)
+  })
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(type,e=>{
+    if(drag?.id!==e.pointerId)return
+    const d=drag;drag=null
+    if(!d.moved)return
+    if(type==='pointerup'&&Math.abs(at(e)-d.start)>9){
+      const guard=ev=>{ev.preventDefault();ev.stopImmediatePropagation()}
+      el.addEventListener('click',guard,{capture:true,once:true})
+      setTimeout(()=>el.removeEventListener('click',guard,true),260)
+    }
+    move((type==='pointerup'?at(e):d.last)-d.start,e.timeStamp-d.time>90?0:d.v,type==='pointerup'?'end':'cancel')
+  })
+}
+export function initMotion(pref){
+  const sync=()=>motionPreference(pref.reduceMotion)
+  sync()
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',sync)
+  document.addEventListener('visibilitychange',sync)
+  document.addEventListener('change',e=>{
+    if(e.target.matches('input.tick'))pulse(e.target)
+  },true)
+  document.addEventListener('click',e=>{
+    if(e.detail===0&&e.target.closest('button'))pulse(e.target.closest('button'))
+  },true)
+  let source
+  function reset(){
+    source?.classList.remove('motion-drag');source=null
+    document.querySelectorAll('.drop-before,.drop-after,.drop-over,.drop-left,.drop-right').forEach(el=>el.classList.remove('drop-before','drop-after','drop-over','drop-left','drop-right'))
+  }
+  document.addEventListener('dragstart',e=>{
+    source=e.target.closest('.db-row,.record-card,.record-list,.side-page,.block,.view-tab')
+    requestAnimationFrame(()=>source?.classList.add('motion-drag'))
+  },true)
+  document.addEventListener('dragend',reset,true)
+  // Native drops still need the insertion markers in their target handler.
+  document.addEventListener('drop',()=>setTimeout(reset,0),true)
+  window.addEventListener('blur',()=>{if(source)reset()})
+}
+
+// Measure only a bounded set of mounted items. Use stable record/block IDs,
+// never compare unrelated notes or turn a large table into hundreds of layers.
+export function positions(root,selector,key){
+  if(!root||!moving()||!root.getClientRects().length)return null
+  const items=root.querySelectorAll(selector)
+  if(items.length>650)return null
+  const result=new Map()
+  for(const el of items){
+    const id=el.dataset[key]
+    if(!id)continue
+    const r=el.getBoundingClientRect()
+    if(r.bottom<-120||r.top>innerHeight+120||r.right<0||r.left>innerWidth||!r.height)continue
+    if(result.size>=90)break
+    result.set(id,{el,r})
+  }
+  return result
+}
+export function reorder(before,root,selector,key,duration=270){
+  if(!before?.size)return
+  const after=positions(root,selector,key)
+  if(!after)return
+  const tasks=[]
+  for(const [id,{el,r}] of after){
+    const last=before.get(id)
+    if(!last){tasks.push(()=>reveal(el,0,5,190));continue}
+    if(key==='row'&&el.matches('.db-row')){
+      const a=last.el.querySelectorAll('.type-status,.type-select,.type-multi,.type-check')
+      const b=el.querySelectorAll('.type-status,.type-select,.type-multi,.type-check')
+      b.forEach((cell,i)=>{if(a[i]&&a[i].getAttribute('aria-label')!==cell.getAttribute('aria-label'))tasks.push(()=>pulse(cell.querySelector('.tick,.tag')))})
+    }
+    const x=last.r.left-r.left,y=last.r.top-r.top
+    if(Math.abs(x)+Math.abs(y)<1)continue
+    if(Math.abs(y)>innerHeight*.85||Math.abs(x)>innerWidth*.82)tasks.push(()=>reveal(el))
+    else tasks.push(()=>animateUI(el,[{translate:x+'px '+y+'px'},{translate:'0 0'}],duration))
+  }
+  tasks.slice(0,48).forEach(run=>run())
+}
+export function editorPositions(root){
+  const doc=root?.querySelector('.doc')
+  if(!doc)return null
+  return {page:doc.dataset.doc,blocks:positions(doc,'.block[data-bid]','bid')}
+}
+export function editorMove(before,root){
+  const doc=root?.querySelector('.doc')
+  if(!doc||before?.page!==doc.dataset.doc||!before?.blocks)return
+  reorder(before.blocks,doc,'.block[data-bid]','bid',212)
+  // Retain only a removed, non-media text block for the short exit.
+  const ids=new Set([...doc.querySelectorAll('.block[data-bid]')].map(el=>el.dataset.bid))
+  for(const [id,{el,r}] of before.blocks){
+    if(ids.has(id)||el.isConnected||!el.querySelector('.rich')||!el.textContent||el.querySelector('img,video,iframe,input:focus'))continue
+    const ghost=document.createElement('div')
+    ghost.className='block-exit';ghost.inert=true
+    ghost.textContent=el.querySelector('.rich').textContent
+    Object.assign(ghost.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px'})
+    document.body.append(ghost)
+    animateUI(ghost,[{opacity:.6},{opacity:0,translate:'0 -4px'}],110,'ease-out',()=>ghost.remove())
+    break
+  }
+}
+const indicators=new WeakMap()
+export function viewBefore(root){
+  const tabs=root.querySelector('.db-tabs'),tab=tabs?.querySelector('.active')
+  if(!tab||!moving())return null
+  const dot=indicators.get(tabs)
+  return {id:tab.dataset.view,left:dot?.x.value??tab.offsetLeft,width:dot?.w.value??tab.offsetWidth,dot,
+    layout:root.className,rows:positions(root,'[data-row]','row'),search:!!root.querySelector('.db-search')}
+}
+export function viewAfter(previous,root){
+  const tabs=root.querySelector('.db-tabs'),tab=tabs?.querySelector('.active')
+  if(!previous||!tab||!moving())return
+  const switched=previous.id!==tab.dataset.view
+  if(switched||previous.dot){
+    const x=tab.offsetLeft,w=tab.offsetWidth
+    if(switched){
+      if(x<tabs.scrollLeft)tabs.scrollLeft=x
+      if(x+w>tabs.scrollLeft+tabs.clientWidth)tabs.scrollLeft=x+w-tabs.clientWidth
+    }
+    const marker=document.createElement('span')
+    marker.className='view-marker';marker.setAttribute('aria-hidden','true')
+    let pair=previous.dot
+    if(!pair){
+      pair={marker}
+      const paint=()=>{pair.marker.style.transform='translateX('+pair.x.value+'px) scaleX('+Math.max(.01,pair.w.value/100)+')'}
+      pair.x=spring(previous.left,paint,32)
+      pair.w=spring(previous.width,paint,32)
+    }
+    pair.marker=marker
+    indicators.set(tabs,pair);tabs.classList.add('in-transit');tabs.append(marker)
+    let pending=2
+    const settle=()=>{
+      if(--pending)return
+      marker.remove();tabs.classList.remove('in-transit');indicators.delete(tabs)
+    }
+    pair.x.to(x,settle);pair.w.to(w,settle)
+    if(marker.isConnected)marker.style.transform='translateX('+pair.x.value+'px) scaleX('+pair.w.value/100+')'
+  }
+  if(switched||root.className!==previous.layout){
+    reveal(root.querySelector('.db-canvas'),tab.offsetLeft<previous.left?-8:8,0,200)
+  }else{
+    reorder(previous.rows,root,'[data-row]','row')
+    if(!previous.search)reveal(root.querySelector('.db-search'),6,0)
+  }
+}
+
+
+// The panel's spring outlives individual records. A second interaction
+// can reverse the slide without replaying the entrance on every render.
+let peekSurface=null
+const peekDrive=spring(0,v=>{
+  if(!peekSurface)return
+  const {panel,overlay,center}=peekSurface
+  const p=Math.max(0,Math.min(1,v))
+  const distance=matchMedia('(max-width:680px)').matches?100:18
+  overlay.style.opacity=center||distance<100?String(p):'1'
+  panel.style.transform=center?'translateY('+(1-p)*15+'px) scale('+(.96+.04*p)+')':'translateX('+distance*(1-p)+'%)'
+},26)
+export function peekIn(overlay,center,id,close){
+  const panel=overlay.querySelector('.peek-panel')
+  const prior=peekSurface
+  const first=!prior||prior.closing
+  const rect=prior&&prior.center!==center&&!first?prior.rect:null
+  if(prior?.closing)prior.overlay.remove()
+  peekSurface={panel,overlay,center,id,rect:panel.getBoundingClientRect()}
+  if(first||peekDrive.value!==1){
+    const v=Math.max(0,Math.min(1,peekDrive.value))
+    overlay.style.opacity=String(v)
+    if(!center)panel.style.transform='translateX('+((1-v)*(matchMedia('(max-width:680px)').matches?100:18))+'%)'
+    peekDrive.to(1,()=>{panel.style.transform='';overlay.style.opacity=''})
+  }else if(rect){
+    const now=peekSurface.rect
+    animateUI(panel,[{transform:'translate('+(rect.left-now.left)+'px,'+(rect.top-now.top)+'px) scale('+rect.width/now.width+','+rect.height/now.height+')',transformOrigin:'0 0',opacity:.7},{transform:'none',transformOrigin:'0 0',opacity:1}],280)
+  }else if(prior.id!==id)reveal(panel.querySelector('.peek-scroll'),0,9,215)
+  const handle=panel.querySelector('.peek-bar')
+  const edge=document.createElement('div')
+  edge.className='peek-edge';panel.append(edge)
+  for(const el of [handle,edge])dragAxis(el,'x',e=>matchMedia('(max-width:680px)').matches&&!e.target.closest('button'),(dx,speed,final)=>{
+    if(peekSurface?.panel!==panel)return
+    const width=panel.clientWidth||1
+    if(moving())peekDrive.set(1-Math.min(1,Math.max(0,dx/width)),-Math.max(-4,Math.min(4,speed*1000/width)))
+    if(!final)return
+    if(final==='end'&&(dx>width*.32||dx>32&&speed>.48))close()
+    else peekDrive.to(1,()=>{panel.style.transform='';overlay.style.opacity=''})
+  })
+}
+export function peekOut(root,instant=false){
+  const current=peekSurface
+  if(!current){root.replaceChildren();return}
+  if(current.closing&&!instant)return
+  current.closing=true
+  const {overlay,panel}=current
+  overlay.inert=true;overlay.classList.add('leaving')
+  for(const media of overlay.querySelectorAll('video,audio'))media.pause()
+  const finish=()=>{
+    if(peekSurface===current)peekSurface=null
+    overlay.remove()
+  }
+  if(instant||panel.querySelector('iframe')){peekDrive.set(0);finish()}
+  else peekDrive.to(0,finish)
+}
+let sideProgress,desktopOffset,sideMobile
+export function setupSideMotion(closeSide){
+  const root=document.querySelector('#workspace'),side=document.querySelector('#sidebar')
+  const main=document.querySelector('#main'),shade=document.querySelector('#shade')
+  sideProgress=spring(root.classList.contains('closed')?0:1,v=>{
+    side.style.transform='translateX('+((v-1)*100)+'%)'
+    if(sideMobile)shade.style.opacity=String(v)
+  },27)
+  desktopOffset=spring(0,x=>{main.style.translate=x+'px 0'},27)
+  dragAxis(side,'x',e=>matchMedia('(max-width:760px)').matches&&e.pointerType==='touch'&&!e.target.closest('input,textarea,select'),(dx,speed,final)=>{
+    sideMobile=true
+    const w=side.clientWidth||1
+    if(dx>-7&&sideProgress.value===1)return
+    if(moving())sideProgress.set(Math.max(0,Math.min(1,1+dx/w)),Math.min(4,Math.max(-4,speed*1000/w)))
+    if(!final)return
+    if(final==='end'&&(dx<-w*.3||dx<-30&&speed<-.52))closeSide()
+    else sideProgress.to(1,()=>{side.style.transform='';shade.style.opacity=''})
+  })
+}
+export function slideSidebar(closed,small,instant=false){
+  const root=document.querySelector('#workspace'),side=document.querySelector('#sidebar')
+  const main=document.querySelector('#main'),shade=document.querySelector('#shade')
+  const was=root.classList.contains('closed'),floating=root.classList.contains('float')
+  root.classList.remove('float')
+  if(was===closed&&!instant)return
+  const left=main.getBoundingClientRect().left
+  sideMobile=small
+  if(floating)sideProgress?.set(1)
+  root.classList.toggle('closed',closed)
+  side.inert=false
+  function clean(){
+    root.classList.remove('side-moving')
+    side.style.transform='';shade.style.opacity=''
+    side.inert=false
+  }
+  if(!sideProgress||instant||!moving()){
+    sideProgress?.set(closed?0:1);desktopOffset?.set(0);main.style.translate=''
+    clean();return
+  }
+  root.classList.add('side-moving')
+  side.inert=closed
+  const value=sideProgress.value
+  side.style.transform='translateX('+((value-1)*100)+'%)'
+  if(small)shade.style.opacity=String(value)
+  sideProgress.to(closed?0:1,clean)
+  if(!small){
+    const dx=left-main.offsetLeft
+    desktopOffset.set(dx)
+    desktopOffset.to(0,()=>{main.style.translate=''})
+  }
+}
+
+
+// Animate on a separate CSS property from the user's zoom/rotation transform.
+export function zoomImage(box,img,origin){
+  if(!origin||!moving())return
+  const from=origin.getBoundingClientRect()
+  if(!from.width||!from.height)return
+  function target(r){
+    const b=img.getBoundingClientRect()
+    if(!b.width||!b.height)return null
+    return {translate:(r.left-b.left+(r.width-b.width)/2)+'px '+(r.top-b.top+(r.height-b.height)/2)+'px',
+      scale:String(Math.min(r.width/b.width,r.height/b.height)),opacity:.6}
+  }
+  const show=()=>{
+    if(!img.isConnected||box.closest('.leaving'))return
+    const start=target(from)
+    if(start)animateUI(img,[start,{scale:'1',translate:'0 0',opacity:1}],355)
+  }
+  if(img.complete&&img.naturalWidth)show()
+  else img.addEventListener('load',show,{once:true})
+  box.returnImage=()=>{
+    if(!origin.isConnected||!moving()||!img.naturalWidth||img.style.transform)return false
+    const end=target(origin.getBoundingClientRect())
+    if(!end)return false
+    animateUI(img,[{scale:'1',translate:'0 0',opacity:1},end],220,'cubic-bezier(.32,0,.52,1)')
+    return true
+  }
+}
+// Only explicit handles use manual touch dragging. Preserve the existing
+// drop handlers (including validation, undo, and locked page checks).
+export function touchMove(handle,source,kind,start,stop,selector){
+  let down,mark,last,ghost,dragged=false,dragTime=0
+  const clear=()=>{
+    mark?.classList.remove('drop-before','drop-after','drop-over','drop-left','drop-right')
+    mark=null
+  }
+  const finish=()=>{
+    clear();ghost?.remove();ghost=null;last=null;down=null
+    if(dragged){dragTime=performance.now();source.classList.remove('motion-drag');stop()}
+  }
+  handle.classList.add('touch-grip')
+  handle.addEventListener('click',e=>{
+    if(dragged&&e.detail&&performance.now()-dragTime<350){dragged=false;e.stopImmediatePropagation();e.preventDefault()}
+  },true)
+  handle.addEventListener('pointerdown',e=>{
+    if(down||!e.isPrimary||e.button!==0)return
+    dragged=false
+    if(e.pointerType==='mouse')return
+    down={x:e.clientX,y:e.clientY,id:e.pointerId}
+    if(e.isTrusted)handle.setPointerCapture(e.pointerId)
+  })
+  handle.addEventListener('pointermove',e=>{
+    if(!down||e.pointerId!==down.id)return
+    if(!dragged){
+      if(Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return
+      dragged=true;start();source.classList.add('motion-drag')
+      ghost=document.createElement('div');ghost.className='move-preview';ghost.inert=true
+      ghost.textContent=(source.querySelector('.card-name,.row-name,.rich')?.textContent||handle.ariaLabel||'⋮⋮').slice(0,56)
+      document.body.append(ghost)
+      reveal(ghost,0,6,140)
+    }
+    ghost.style.transform='translate3d('+Math.min(innerWidth-ghost.offsetWidth-6,Math.max(6,e.clientX-30))+'px,'+Math.max(8,e.clientY-54)+'px,0)'
+    const hit=document.elementFromPoint(e.clientX,e.clientY)
+    const next=hit?.closest(selector)
+    if(mark!==next)clear()
+    last=hit
+    if(!next||next===source||!next.isConnected||next.closest('.leaving'))return
+    if(kind==='simple'&&next.closest('.simple-table')!==source)return
+    if(kind==='block'&&next.closest('[data-doc]')!==source.closest('[data-doc]'))return
+    if(kind!=='block'&&next.closest('.database')!==source.closest('.database'))return
+    mark=next
+    const canvas=next.closest('.db-canvas'),scroll=next.closest('.scroller')
+    if(canvas){
+      const r=canvas.getBoundingClientRect()
+      if(e.clientX>r.right-32)canvas.scrollLeft+=12
+      if(e.clientX<r.left+32)canvas.scrollLeft-=12
+    }
+    if(scroll){
+      const r=scroll.getBoundingClientRect()
+      if(e.clientY>r.bottom-45)scroll.scrollTop+=12
+      if(e.clientY<r.top+45)scroll.scrollTop-=12
+    }
+    if(kind==='card'||kind==='simple')mark.classList.add('drop-over')
+    else{
+      const r=mark.getBoundingClientRect()
+      const before=e.clientY<r.top+r.height/2
+      mark.classList.toggle('drop-before',before);mark.classList.toggle('drop-after',!before)
+    }
+  })
+  handle.addEventListener('pointerup',e=>{
+    if(!down||e.pointerId!==down.id)return
+    try{
+      if(!dragged||!mark?.isConnected||!source.isConnected)return
+      const destination=kind==='card'?(last.closest('.record-card,.record-list')||mark):mark
+      destination.dispatchEvent(new DragEvent('drop',{bubbles:kind==='card',cancelable:true,clientX:e.clientX,clientY:e.clientY}))
+    }finally{finish()}
+  })
+  for(const event of ['pointercancel','lostpointercapture'])handle.addEventListener(event,e=>{if(down?.id===e.pointerId)finish()})
+}
+
+
+// A simple table has positional cells, not persistent database IDs. Re-map
+// the affected axis for one operation only, including inserts before a span.
+export function tableEdit(root,axis,action,index,from,apply){
+  const area=root.closest('[data-doc]')
+  if(!area||!moving())return apply()
+  const host=root.closest('[data-bid]'),id=host?.dataset.bid
+  const container=area.closest('.scroller')
+  if(!id||!container||root.querySelectorAll('td').length>500)return apply()
+  const cells=positions(root,'td[data-at]','at')
+  apply()
+  const target=[...container.querySelectorAll('.block[data-bid]')].find(el=>el.dataset.bid===id)
+  if(!target||!cells)return
+  const mapped=new Map()
+  for(const [key,data] of cells){
+    let [y,x]=key.split(':').map(Number)
+    let i=axis==='row'?y:x
+    if(action==='delete'&&i===index)continue
+    if(action==='insert'&&i>=index)i++
+    else if(action==='delete'&&i>index)i--
+    else if(action==='move'){
+      if(i===from)i=index
+      else if(i>from&&i<=index)i--
+      else if(i>=index&&i<from)i++
+    }
+    mapped.set(axis==='row'?i+':'+x:y+':'+i,data)
+  }
+  reorder(mapped,target,'td[data-at]','at',235)
+}
+
+export function setupBack(canGo,go){
+  const bar=document.querySelector('#bar'),scroll=document.querySelector('#scroll')
+  dragAxis(bar,'x',e=>matchMedia('(max-width:760px)').matches&&canGo()&&!e.target.closest('button'),(dx,v,final)=>{
+    if(!canGo()){scroll.style.translate='';return}
+    const distance=moving()?Math.max(0,Math.min(dx,innerWidth))*.44:0
+    if(!final){scroll.style.translate=distance+'px 0';return}
+    scroll.style.translate=''
+    if(final==='end'&&(dx>innerWidth*.3||dx>30&&v>.5))go()
+    else if(distance)animateUI(scroll,[{translate:distance+'px 0'},{translate:'0 0'}],215)
+  })
+}
+

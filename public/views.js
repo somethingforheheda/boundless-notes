@@ -209,7 +209,7 @@ function layoutsMenu(ctx,target,adding=false){
   }
   pop(r,[head(adding?L('添加视图','New view'):L('布局','Layout'),adding?null:()=>settings(ctx,r)),
     div('layout-choices',Object.keys(layouts).map(k=>btn(k,layoutName(k),()=>{dismiss();choose(k)},'layout-choice '+(!adding&&v.layout===k?'selected':''),'',23))),
-    !adding?[line(),layoutOptions(ctx)]:null],{width:309,align:'right'})
+    !adding?[line(),layoutOptions(ctx)]:null],{width:309,sheet:true,align:'right'})
 }
 function copyLink(ctx){
   const {b,v,p}=ctx
@@ -233,7 +233,7 @@ function viewOptions(ctx,target){
       L('记录会保留在其他视图中。','Records will stay available in other views.'),()=>viewChange(ctx,()=>{
         b.views=b.views.filter(x=>x.id!==v.id);pref.views[b.id]=b.views[0].id;preferences()
       }),L('删除','Delete'),true),null,'danger')]:null
-  ],{width:220})
+  ],{width:220,sheet:true})
 }
 function subitems(ctx,r){
   const {db,v}=ctx
@@ -270,7 +270,7 @@ export function settings(ctx,target){
     !ctx.locked&&!S.doc.pages[db.page]?.locked?toggle(L('锁定数据库','Lock database'),db.locked,x=>{dismiss();viewChange(ctx,()=>db.locked=x)},'lock'):null,
     line(),!ctx.configLocked?item('upload',L('合并 CSV','Merge with CSV'),()=>S.mergeCSV(ctx)):null,
     item('download',L('导出 CSV','Export CSV'),()=>S.exportCSV(ctx))
-  ],{width:293,align:'right',close:reason=>{if(!ctx.configLocked&&reason!=='escape'&&name.value.trim()&&name.value.trim()!==v.name)viewChange(ctx,()=>v.name=name.value.trim())}})
+  ],{width:293,sheet:true,align:'right',close:reason=>{if(!ctx.configLocked&&reason!=='escape'&&name.value.trim()&&name.value.trim()!==v.name)viewChange(ctx,()=>v.name=name.value.trim())}})
 }
 export function newOptions(ctx,target){
   const {db}=ctx,r=pos(target)
@@ -289,7 +289,7 @@ export function newOptions(ctx,target){
       let p
       viewChange(ctx,()=>p=row(S.doc,db,'',{}, {template:true}))
       ctx.open(p,{focus:true})
-    }):null],{width:265,align:'right'})
+    }):null],{width:265,sheet:true,align:'right'})
 }
 export function toolbar(ctx){
   const {p,b,v,db}=ctx
@@ -360,7 +360,7 @@ export function toolbar(ctx){
   }
   queueMicrotask(()=>{
     const active=$('.active',tabs)
-    if(active&&active.offsetLeft+active.offsetWidth>tabs.clientWidth)tabs.scrollLeft=Math.max(0,active.offsetLeft-5)
+    if(active&&(active.offsetLeft<tabs.scrollLeft||active.offsetLeft+active.offsetWidth>tabs.scrollLeft+tabs.clientWidth))tabs.scrollLeft=Math.max(0,active.offsetLeft-5)
   })
   return bar
 }

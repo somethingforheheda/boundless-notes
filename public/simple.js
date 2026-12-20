@@ -3,6 +3,7 @@ import {col,createDB,row,parseDelimited,delimited,clamp,colors} from './model.js
 import {$,$$,h,div,ib,item,line,toggle,pop,label,L,stop,pos,dragResize,confirmAction,copyText,dismiss} from './ui.js'
 import {cleanHTML,fillRich,plain,caret,textHTML,colorList} from './rich.js'
 import {cellKey,rectangle,multipleCells,intersects,eachCell,spanIndex,includeSpans,mergeCells,unmergeCells,colorCells,transformAxis} from './cells.js'
+import {tableEdit,touchMove} from './motion.js'
 export function simpleData(rows=3,cols=3){
   return {cells:Array.from({length:rows},()=>Array(cols).fill('')),widths:Array(cols).fill(Math.floor(690/cols)),header:false,first:false}
 }
@@ -37,12 +38,12 @@ export function simpleTable(p,b,locked){
     queueMicrotask(()=>caret($('.block[data-bid="'+b.id+'"] [data-coord="'+y+'-'+x+'"]'),where))
   }
   function insert(axis,index,copy=-1){
-    change(title(p),()=>transformAxis(b,axis,'insert',index,copy),true,p)
+    tableEdit(root,axis,'insert',index,copy,()=>change(title(p),()=>transformAxis(b,axis,'insert',index,copy),true,p))
     focus(axis==='row'?index:0,axis==='col'?index:0)
   }
   function remove(axis,index){
     if((axis==='row'?m:n)===1)return S.removeBlock(p,b)
-    change(title(p),()=>transformAxis(b,axis,'delete',index),true,p)
+    tableEdit(root,axis,'delete',index,-1,()=>change(title(p),()=>transformAxis(b,axis,'delete',index),true,p))
   }
   let selection=null,start=null,end=null
   function clearHighlight(){
@@ -137,6 +138,7 @@ export function simpleTable(p,b,locked){
   function handle(axis,i){
     const el=ib('grip',axis==='row'?L('行操作','Row actions'):L('列操作','Column actions'),(e,t)=>axisMenu(t,axis,i),'simple-grip '+axis,14)
     el.draggable=true
+    touchMove(el,root,'simple',()=>S.drag={type:'simple',id:b.id,axis,index:i},()=>S.drag=null,'td[data-at]')
     el.ondragstart=e=>{e.stopPropagation();S.drag={type:'simple',id:b.id,axis,index:i};e.dataTransfer.setData('text/plain',String(i))}
     el.ondragend=()=>{S.drag=null}
     return el
@@ -243,7 +245,8 @@ export function simpleTable(p,b,locked){
           const d=S.drag
           if(d?.type!=='simple'||d.id!==b.id)return
           stop(e);S.drag=null
-          change(title(p),()=>transformAxis(b,d.axis,'move',d.axis==='row'?y:x,d.index),true,p)
+          const dest=d.axis==='row'?y:x
+          if(d.index!==dest)tableEdit(root,d.axis,'move',dest,d.index,()=>change(title(p),()=>transformAxis(b,d.axis,'move',dest,d.index),true,p))
         }
       }
       tr.append(td)

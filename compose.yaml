@@ -1,7 +1,7 @@
 name: boundless-notes
 services:
   private:
-    image: boundless-notes:1.3.1
+    image: boundless-notes:1.4.0
     build: .
     # Linux only. The private application binds to host loopback exclusively.
     network_mode: host
@@ -21,7 +21,7 @@ services:
       timeout: 6s
       retries: 3
   browser:
-    image: boundless-notes:1.3.1
+    image: boundless-notes:1.4.0
     build: .
     profiles: ["browser"]
     command: ["browser", "--port", "18643", "--public-bind", "0.0.0.0"]

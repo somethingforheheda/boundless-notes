@@ -22,7 +22,7 @@ export function moveRecent(list,id){
   if(index<=0)return
   const item=rows[index],affected=rows.slice(0,index+1)
   const animate=typeof item.animate==='function'&&!document.hidden&&
-    !matchMedia('(prefers-reduced-motion: reduce)').matches&&item.getClientRects().length>0
+    !document.documentElement?.hasAttribute('data-still')&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&item.getClientRects().length>0
   const positions=animate?affected.map(row=>row.getBoundingClientRect().top):[]
   const focused=document.activeElement
   const scroller=list.closest('.side-list'),top=scroller?.scrollTop

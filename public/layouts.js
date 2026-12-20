@@ -33,6 +33,7 @@ function preview(ctx,p){
   }else if(p.cover)append(area,S.coverView(p,true))
   return area
 }
+import {touchMove} from './motion.js'
 function card(ctx,p,kind='card'){
   const list=kind==='list',banner=kind==='calendar'
   const color=ctx.v.colors?.find(f=>matches(S.doc,p,column(ctx.db,f.col),f))
@@ -53,6 +54,11 @@ function card(ctx,p,kind='card'){
   else append(node,preview(ctx,p),div('card-content',name,props),tools)
   if(!ctx.locked&&!p.locked){
     ctx.drag(p,node)
+    if(ctx.v.layout==='board'&&ctx.v.group){
+      const grip=ib('grip',L('拖动卡片','Drag card'),null,'tiny card-grip',16)
+      tools.prepend(grip)
+      touchMove(grip,node,'card',()=>S.drag={type:'dbrow',db:ctx.db.id,row:p.id},()=>S.drag=null,'.card-section')
+    }
     const file=ctx.db.columns.find(c=>c.type==='file'&&c.id===ctx.v.preview)||ctx.db.columns.find(c=>c.type==='file')
     if(file)fileDrop(node,ctx,p,file)
   }

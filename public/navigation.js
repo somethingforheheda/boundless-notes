@@ -4,6 +4,7 @@ import {recentTracker,moveRecent} from './recents.js'
 import {workspaceName,pages,ancestors,children,trashed,trashPage,restorePage,restoreDatabase,purgePage,movePage,copyPage,newPage,block,createDB,display,dayKey} from './model.js'
 import {$,$$,h,div,span,btn,ib,grow,line,icon,pageIcon,tag,tip,toggle,field,input,select,item,label,note,L,pref,preferences,pop,dismiss,toast,fail,modal,modalHead,closeModal,confirmAction,promptText,copyText,dragResize,prettyTime,stop,pos,append,focusSoon} from './ui.js'
 
+import {setupSideMotion,slideSidebar,pulse,positions,reorder,motionPreference,reveal} from './motion.js'
 const small=()=>matchMedia('(max-width:760px)').matches
 const recent=()=>pref.recent.map(id=>S.doc.pages[id]).filter(p=>p&&!p.template&&!trashed(S.doc,p))
 export const recordVisit=recentTracker(pref,
@@ -18,6 +19,7 @@ function favorite(p){
     if(fav(p))S.doc.favorites=S.doc.favorites.filter(x=>x!==p.id)
     else S.doc.favorites.push(p.id)
   },'nav',null)
+  pulse($(S.peekId===p.id?'#peek .favorite-action .ic':'#bar .favorite-action .ic'),true)
 }
 function newNote(parent=null,database=false,kind=''){
   let p
@@ -99,7 +101,7 @@ function pageMenu(p,target,short=false){
     !short?item('upload',L('导入','Import'),()=>S.importFiles(p)):null,
     !short?item('monitor',L('打印或另存为 PDF','Print or save as PDF'),()=>window.print()):null,
     line(),note(L('上次编辑于 ','Last edited ')+prettyTime(p.updated,true))
-  ],{align:'right',width:250})
+  ],{align:'right',width:250,sheet:true})
 }
 async function signOut(){
   try{
@@ -122,13 +124,14 @@ function workspaceMenu(target){
     line(),label(L('外观','Appearance')),div('choices',...[
       ['sun','light',L('浅色','Light')],['moon','dark',L('深色','Dark')],['monitor','system',L('系统','System')]
     ].map(([ic,mode,txt])=>btn(ic,txt,()=>{pref.theme=mode;preferences();workspaceMenu(r)},'btn '+(pref.theme===mode?'active':'')))),
+    toggle(L('减少动态效果','Reduce motion'),!!pref.reduceMotion,on=>{pref.reduceMotion=on;preferences();motionPreference(on)}),
     item('language',L('界面语言','Language'),()=>{pref.lang=pref.lang==='zh'?'en':'zh';preferences();S.render()},L('English','简体中文')),
     line(),item('upload',L('导入文件或备份','Import files or backup'),()=>S.importFiles(page())),
     item('archive',L('导出 Markdown 和附件','Export Markdown & media'),()=>S.exportReadable()),
     item('download',L('导出完整备份','Back up workspace'),()=>exportAll().catch(fail)),
     item('code',L('AI 工具与 Markdown','AI tools & Markdown'),()=>S.aiTools(editing())),
     item('history',L('工作区历史版本','Version history'),showHistory),item('trash',L('回收站','Trash'),trashView)
-  ],{width:281,above:true})
+  ],{width:281,above:true,sheet:true})
 }
 function sidebarMore(target){
   pop(target,[
@@ -243,7 +246,7 @@ function sidePage(p,section,depth=0){
     preferences();renderSidebar()
   },'side-ico',tree?L('展开或收起','Toggle'):title(p))
   const row=h('div',{class:'side-page'+(S.pageId===p.id&&!S.expanded?' active':'')+(tree?' tree':''),style:{paddingLeft:(8+depth*18)+'px'},
-    draggable:!p.db&&!p.locked,'data-page':p.id,oncontextmenu:e=>{stop(e);pageMenu(p,e,true)},onclick:go,
+    draggable:!p.db&&!p.locked,'data-page':p.id,'data-motion-id':section+':'+p.id,oncontextmenu:e=>{stop(e);pageMenu(p,e,true)},onclick:go,
     ondragstart:e=>{S.drag={type:'page',id:p.id};e.dataTransfer.setData('text/plain',pageURL(p));e.dataTransfer.effectAllowed='move'},
     ondragend:()=>{S.drag=null},
     ondragover:e=>{
@@ -276,14 +279,15 @@ function section(id,text,items,actions=[]){
   const shut=pref.sections[id]
   return div('side-section',div('side-section-head',btn(null,text,()=>{pref.sections[id]=!shut;preferences();renderSidebar()},'section-text'),shut?icon('right',12):null,grow(),actions),shut?null:items)
 }
-export function sidebarClosed(value){
-  $('#workspace').classList.remove('float')
-  $('#workspace').classList.toggle('closed',value)
+export function sidebarClosed(value,instant=false){
+  clearTimeout(S.hoverTimer)
+  slideSidebar(value,small(),instant)
   if(!small()){pref.collapsed=value;preferences()}
   renderBar()
 }
 export function renderSidebar(){
   const root=$('#sidebar'),scroll=$('.side-list',root)?.scrollTop||0
+  const oldRows=positions(root,'.side-page','motionId')
   const size=div('sidebar-resize')
   size.onpointerdown=e=>{
     const start=pref.sidebar
@@ -309,12 +313,13 @@ export function renderSidebar(){
     div('side-bottom',btn(null,[span('workspace-logo','B'),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size)
   list.scrollTop=scroll
+  reorder(oldRows,root,'.side-page','motionId',245)
 }
 export function topActions(p){
   if(!p)return []
   return [p.locked?ib('lock',L('解锁页面','Unlock page'),()=>change(title(p),()=>p.locked=false,true,p)):null,
     ib('comment',L('评论','Comments'),()=>S.comments(p),'desktop'),ib('link',L('复制链接','Copy link'),()=>copyText(pageURL(p))),
-    ib('star',fav(p)?L('取消收藏','Unfavorite'):L('收藏','Favorite'),()=>favorite(p),fav(p)?'fav':'',19),
+    ib('star',fav(p)?L('取消收藏','Unfavorite'):L('收藏','Favorite'),()=>favorite(p),'favorite-action'+(fav(p)?' fav':''),19),
     ib('more',L('更多操作','Actions'),(e,b)=>pageMenu(p,b),'',19)]
 }
 export function renderBar(){
@@ -331,11 +336,12 @@ export function renderBar(){
   if(db)crumbs.append(span('sep','/'),btn('table',db.title||L('数据库','Database'),()=>S.navigate(p),'btn crumb'))
   const toggle=ib('panel',tip(L('打开侧边栏','Open sidebar'),'⌘ \\'),()=>sidebarClosed(false),'',19)
   toggle.onpointerenter=()=>{
-    if(!small()&&$('#workspace').classList.contains('closed'))S.hoverTimer=setTimeout(()=>$('#workspace').classList.add('float'),270)
+    if(!small()&&$('#workspace').classList.contains('closed'))S.hoverTimer=setTimeout(()=>{if(toggle.isConnected&&!$('#workspace').classList.contains('side-moving'))$('#workspace').classList.add('float')},270)
   }
   toggle.onpointerleave=()=>clearTimeout(S.hoverTimer)
   const indicator=div('save-indicator')
-  $('#bar').replaceChildren(...[$('#workspace').classList.contains('closed')?toggle:null,crumbs,grow(),indicator,...topActions(p)].filter(Boolean))
+  const back=history.state?.boundlessBack?ib('left',L('返回','Back'),()=>history.back(),'mobile-back'):null
+  $('#bar').replaceChildren(...[back,$('#workspace').classList.contains('closed')?toggle:null,crumbs,grow(),indicator,...topActions(p)].filter(Boolean))
   updateStatus()
   document.title=title(p)+' · '+workspaceName(S.doc)
 }
@@ -345,18 +351,21 @@ function updateStatus(){
   const p=page()
   const warn=S.disconnected||['offline','conflict'].includes(S.status)
   const name=!warn&&S.status==='saved'&&p?L('已编辑于 ','Edited ')+prettyTime(p.updated):statusText()
+  const hadWarning=!!root.querySelector('.warn')
   const status=btn(null,name,(e,b)=>pop(b,[label(statusText()),S.error?note(S.error):null,
     S.disconnected&&S.store.config.authenticated?note(L('请检查网络或重新登录。','Check the connection or sign in again.')):
     S.disconnected?note(L('请检查 SSH 连接。连接恢复后会自动重试加载附件。','Check the SSH tunnel. Attachments retry on reconnect.')):note(S.store.private?L('仅此私有入口访问服务器数据。','Your workspace is saved through SSH.'):L('仅保存在当前浏览器。请定期导出备份。','Stored in this browser. Back up regularly.')),line(),
     warn?item('refresh',L('立即重试','Retry now'),()=>{checkConnection();flush()}):null,item('download',L('导出备份','Back up'),()=>exportAll().catch(fail)),item('history',L('历史版本','Version history'),showHistory)],{align:'right'}),'btn edit-state'+(warn?' warn':''),statusText())
   root.replaceChildren(status)
+  if(hadWarning!==warn)reveal(status,0,-3,155)
 }
 export function setupNav(){
   Object.assign(S,{search,newPage:newNote,trash,duplicate,pageMenu,rename,favorite,shortcuts:shortcutHelp,workspaceMenu,
     pickPage:(headline,pick,allow,root=false)=>search('',{title:headline,pick,allow,root})})
   $('#workspace').classList.toggle('closed',pref.collapsed||small())
+  setupSideMotion(()=>sidebarClosed(true))
   $('#shade').onclick=()=>sidebarClosed(true)
   $('#sidebar').onpointerleave=()=>$('#workspace').classList.remove('float')
   document.addEventListener('ink:status',updateStatus)
-  matchMedia('(max-width:760px)').addEventListener('change',()=>sidebarClosed(small()||pref.collapsed))
+  matchMedia('(max-width:760px)').addEventListener('change',()=>sidebarClosed(small()||pref.collapsed,true))
 }

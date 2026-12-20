@@ -155,7 +155,7 @@ def openapi():
                          '409':{'description':'Revision or idempotency conflict'},
                          '422':{'description':'Incorrect arguments'},
                          '423':{'description':'Page or database is locked'}}}}
-    return {'openapi':'3.1.0','info':{'title':'Boundless (loopback)','version':'1.3.1'},
+    return {'openapi':'3.1.0','info':{'title':'Boundless (loopback)','version':'1.4.0'},
             'servers':[{'url':'http://127.0.0.1:18644'}],'paths':paths}
 
 

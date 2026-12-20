@@ -5,7 +5,7 @@ import {applyUploads} from './uploads.js'
 import {L,pref,preferences,toast,modal,closeModal,isModal,hasPop,dismiss,btn,div,span,label,item,fail,modalHead,download,prettyTime,$,h} from './ui.js'
 
 export const S={
-  doc:null,store:null,rev:0,base:null,pageId:null,peekId:null,peekMode:'side',peekFrom:null,expanded:null,
+  doc:null,store:null,editSerial:0,rev:0,base:null,pageId:null,peekId:null,peekMode:'side',peekFrom:null,expanded:null,
   render:()=>{},navigate:()=>{},openRow:()=>{},newPage:()=>{},search:()=>{},emoji:()=>{},media:()=>{},export:()=>{},
   status:'opening',query:{},rows:new Map(),cell:null,drag:null,month:{},limits:{},showFilters:new Set(),
   collapsed:new Set(),pageLocked:false
@@ -65,7 +65,7 @@ function checkpoint(group){
   groupKey=group;groupTime=now;redoStack=[]
 }
 function schedule(label){
-  serial++;reason=label||title(editing())
+  serial++;S.editSerial=serial;reason=label||title(editing())
   if(paused)return
   setStatus('saving')
   clearTimeout(saveTimer)

@@ -22,6 +22,9 @@ def main():
         editor=folder/'upload-check.html'
         editor.write_text((HERE.parent/'public/index.html').read_text().replace('</body>',
             '<script type="module" src="/browser-uploads.js"></script></body>'))
+        motion=folder/'motion-check.html'
+        motion.write_text((HERE.parent/'public/index.html').read_text().replace('</body>',
+            '<script type="module" src="/browser-motion.js"></script></body>'))
         check.write_text("""<!doctype html><html lang="en"><meta charset="utf-8">
         <title>Boundless storage tests</title><body><h1>Storage adapter check</h1>
         <p>This is an isolated developer instance. The browser tests create a sample workspace on this test origin.</p>
@@ -31,10 +34,12 @@ def main():
             service=stack.enter_context(make_server(mode,port,folder/'data'))
             service.web.update({'/check.html':check,'/browser-storage.js':HERE/'browser-storage.js'})
             service.web.update({'/upload-check.html':editor,'/browser-uploads.js':HERE/'browser-uploads.js'})
+            service.web.update({'/motion-check.html':motion,'/browser-motion.js':HERE/'browser-motion.js'})
             runner=threading.Thread(target=service.serve_forever,daemon=True)
             runner.start()
             stack.callback(service.shutdown)
             print(mode, 'http://127.0.0.1:%d/check.html'%port,flush=True)
+            print('Motion','http://127.0.0.1:%d/motion-check.html'%port,flush=True)
             print('Editor','http://127.0.0.1:%d/upload-check.html#/jot'%port,flush=True)
         try:
             threading.Event().wait()

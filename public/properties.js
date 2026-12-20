@@ -68,7 +68,7 @@ export function cellContent(ctx,p,c,options={}){
     return v.map((m,i)=>{
       const kind=mediaKind(m)
       const content=kind==='image'?previewNode(m,'image',{thumb:true}):[icon(kind==='file'?'clip':kind,15),span('truncate',m.name)]
-      return btn(null,content,()=>lightbox(v,i),'file-chip',m.name)
+      return btn(null,content,(e,t)=>lightbox(v,i,kind,$('img',t)),'file-chip',m.name)
     })
   }
   if(c.type==='relation'){
@@ -265,7 +265,7 @@ export function fileDrop(el,ctx,p,c){
   })
   el.addEventListener('dragleave',()=>el.classList.remove('drop-over'))
   el.addEventListener('drop',e=>{
-    if(!e.dataTransfer.files.length)return
+    if(!e.dataTransfer?.files.length)return
     stop(e);el.classList.remove('drop-over')
     sendFiles([...e.dataTransfer.files],files=>commit(ctx,[p],c,[...cell(S.doc,p,c),...files]))
   })
