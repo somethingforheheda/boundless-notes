@@ -563,7 +563,7 @@ function renderRich(p,b,i,num){
 function dragBlock(p,b,el,grip){
   if(grip){
     grip.draggable=true
-    touchMove(grip,el,'block',()=>{dismiss();S.drag={type:'block',page:p.id,id:b.id}},()=>S.drag=null,'.block[data-bid]')
+    touchMove(grip,el,'block',()=>{dismiss();S.drag={type:'block',page:p.id,id:b.id}},()=>S.drag=null,'.block[data-bid]',t=>blockMenu(p,b,t))
     grip.ondragstart=e=>{
       e.stopPropagation();dismiss()
       S.drag={type:'block',page:p.id,id:b.id}
@@ -776,6 +776,17 @@ function backlinks(p){
     return S.doc.dbs[other.db]?.columns.some(c=>c.type==='relation'&&other.props[c.id]?.includes(p.id))
   })
 }
+function mobilePageActions(p,r){
+  const back=backlinks(p)
+  return [
+    back.length?item('arrowUpRight',back.length+L(' 个反向链接',' backlinks'),()=>pop(r,[
+      label(L('链接到此页面','Links to this page')),
+      back.map(dest=>item(pageIcon(dest),title(dest),()=>S.navigate(dest)))
+    ],{sheet:true})):null,
+    !p.locked&&!p.cover?item('image',L('添加封面','Add cover'),()=>coverMenu(p,r)):null,
+    item('comment',L('添加评论','Add comment'),()=>comments(p))
+  ]
+}
 export function pageHeader(p,options={}){
   const root=div('page-header')
   if(p.icon)root.append(btn(null,p.icon,(e,t)=>emoji(p,t),'page-emoji',L('更换图标','Change icon')))
@@ -882,7 +893,7 @@ export function documentView(p,peek=false){
 export function setupEditor(){
   setupRich()
   setupSelection()
-  Object.assign(S,{convert,insertKind,removeBlock,duplicateBlock,cloneBlocks,handleDelete,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView})
+  Object.assign(S,{convert,insertKind,removeBlock,duplicateBlock,cloneBlocks,handleDelete,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions})
   document.addEventListener('paste',e=>{
     if(e.defaultPrevented||e.target.closest('input,textarea,[contenteditable],#dialog,#pop,.db-cell')||!e.clipboardData?.files?.length)return
     const p=editing()

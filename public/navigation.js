@@ -85,6 +85,7 @@ function pageMenu(p,target,short=false){
     !short&&!p.database&&!locked?[fontRow,line(),toggle(L('小号文本','Small text'),p.small,v=>change(title(p),()=>p.small=v,true,p),'paragraph'),
       toggle(L('全宽','Full width'),p.full,v=>change(title(p),()=>p.full=v,true,p),'maximize'),line()]:null,
     item('star',fav(p)?L('取消收藏','Remove from favorites'):L('添加到收藏','Add to favorites'),()=>favorite(p)),
+    !short&&matchMedia('(max-width:680px)').matches?S.mobilePageActions(p,r):null,
     !p.db&&S.doc.home!==p.id?item('home',L('设为主页','Set as home'),()=>change(title(p),()=>S.doc.home=p.id,'nav',null)):null,
     item('link',L('复制链接','Copy link'),()=>copyText(pageURL(p)),'⌘ ⇧ L'),
     !short?item('code',L('复制为 Markdown','Copy as Markdown'),()=>S.copyMarkdown(p)):null,

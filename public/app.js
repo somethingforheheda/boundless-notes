@@ -108,6 +108,18 @@ function renderPeek(){
   if(prevTop)$('#peek .peek-scroll').scrollTop=prevTop
   peekIn(overlay,center,p.id,closePeek)
 }
+let titleObserver
+function followTitle(scroll){
+  titleObserver?.disconnect()
+  const title=scroll.querySelector('.page-title')
+  const bar=$('#bar')
+  bar.classList.toggle('past-title',!title||scroll.scrollTop>0)
+  if(!title)return
+  titleObserver=new IntersectionObserver(([entry])=>{
+    if(entry.target.isConnected)bar.classList.toggle('past-title',entry.boundingClientRect.bottom<=scroll.getBoundingClientRect().top)
+  },{root:scroll})
+  titleObserver.observe(title)
+}
 function render(mode=true){
   if(!S.doc)return
   reconcileUploads()
@@ -140,6 +152,7 @@ function render(mode=true){
   renderPeek()
   if(mode!=='reset')for(const el of $$('[data-scroll-key]'))el.scrollLeft=offsets.get(el.dataset.scrollKey)||0
   scroll.scrollTop=top
+  followTitle(scroll)
   if(S.peekId&&$('#peek .peek-scroll'))$('#peek .peek-scroll').scrollTop=prev
   if(mode==='reset'){
     scroll.style.translate=''

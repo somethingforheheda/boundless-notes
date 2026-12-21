@@ -291,14 +291,27 @@ export function newOptions(ctx,target){
       ctx.open(p,{focus:true})
     }):null],{width:265,sheet:true,align:'right'})
 }
+function selectView(ctx,view){
+  pref.views[ctx.b.id]=view.id;preferences();S.cell=null;S.rows.delete(ctx.b.id)
+  S.render('db:'+ctx.db.id)
+}
+function mobileViews(ctx,target){
+  const {b,v,p}=ctx,r=pos(target)
+  pop(r,[
+    label(L('切换视图','Switch view')),
+    b.views.map(view=>item(view.layout,view.name,()=>{
+      if(view.id!==v.id)selectView(ctx,view)
+    },view.id===v.id?icon('check',18):null)),
+    !ctx.configLocked?item('plus',L('添加视图','Add view'),()=>layoutsMenu(ctx,r,true)):null,
+    line(),item('more',L('当前视图选项','Current view options'),()=>viewOptions(ctx,r)),
+    !p.database?item(ctx.expanded?'minimize':'maximize',ctx.expanded?L('返回页面','Back to page'):L('展开为整页','Expand as full page'),()=>S.expandDB(p,b)):null
+  ],{width:268,sheet:true})
+}
 export function toolbar(ctx){
   const {p,b,v,db}=ctx
   const tabs=div('db-tabs')
   for(const view of b.views){
-    const changeView=()=>{
-      pref.views[b.id]=view.id;preferences();S.cell=null;S.rows.delete(b.id)
-      S.render('db:'+db.id)
-    }
+    const changeView=()=>selectView(ctx,view)
     const t=btn(view.layout,view.name,(e,t)=>view.id===v.id?viewOptions(ctx,t):changeView(),'view-tab'+(view.id===v.id?' active':''),'',16)
     t.dataset.view=view.id;t.setAttribute('role','tab');t.setAttribute('aria-selected',view.id===v.id)
     t.oncontextmenu=e=>{stop(e);if(view.id!==v.id)changeView();viewOptions({...ctx,v:view},e)}
@@ -319,7 +332,7 @@ export function toolbar(ctx){
   }
   if(!ctx.configLocked)tabs.append(ib('plus',L('添加视图','Add view'),(e,t)=>layoutsMenu(ctx,t,true),'add-view',17))
   const actions=div('db-actions')
-  const search=ib('search',L('搜索','Search'),()=>{S.query[b.id]='';S.render('db:'+db.id);queueMicrotask(()=>$('.database[data-block="'+b.id+'"] .db-search input')?.focus())})
+  const search=ib('search',L('搜索','Search'),()=>{S.query[b.id]='';S.render('db:'+db.id);queueMicrotask(()=>$('.database[data-block="'+b.id+'"] .db-search input')?.focus())},'search-action')
   if(S.query[b.id]!=null){
     const close=()=>{delete S.query[b.id];S.render('db:'+db.id)}
     const field=input(S.query[b.id],L('搜索…','Search…'),txt=>{
@@ -330,15 +343,19 @@ export function toolbar(ctx){
   }
   if(!ctx.configLocked){
     append(actions,ib('filter',L('筛选','Filter'),(e,t)=>filters(ctx,t),v.filters.length?'blue':'',17),
-      ib('sort',L('排序','Sort'),(e,t)=>sorts(ctx,t),v.sorts.length?'blue':'',17))
+      ib('sort',L('排序','Sort'),(e,t)=>sorts(ctx,t),'sort-action'+(v.sorts.length?' blue':''),17))
   }
   if(S.query[b.id]==null)actions.append(search)
-  if(!p.database)actions.append(ib(ctx.expanded?'minimize':'maximize',ctx.expanded?L('返回页面','Back to page'):L('展开为整页','Expand as full page'),()=>S.expandDB(p,b),null,17))
+  if(!p.database)actions.append(ib(ctx.expanded?'minimize':'maximize',ctx.expanded?L('返回页面','Back to page'):L('展开为整页','Expand as full page'),()=>S.expandDB(p,b),'expand-action',17))
   actions.append(ib(ctx.configLocked?'lock':'settings',L('视图设置','View settings'),(e,t)=>settings(ctx,t),'',18))
   if(!ctx.locked&&v.layout!=='form'){
-    actions.append(div('new-split',btn(null,L('新建','New'),()=>ctx.add(),'new-record'),ib('down',L('更多新建选项','More add options'),(e,t)=>newOptions(ctx,t),'new-arrow',15)))
+    actions.append(div('new-split',btn('plus',L('新建','New'),()=>ctx.add(),'new-record'),ib('down',L('更多新建选项','More add options'),(e,t)=>newOptions(ctx,t),'new-arrow',15)))
   }
-  const row=div('toolbar',tabs,actions)
+  const picker=btn(v.layout,v.name,(e,t)=>mobileViews(ctx,t),'mobile-view')
+  picker.append(icon('down',15))
+  picker.setAttribute('aria-haspopup','dialog')
+  picker.setAttribute('aria-label',L('切换视图，当前为','Switch view, current view ')+v.name)
+  const row=div('toolbar',tabs,picker,actions)
   const bar=div('db-toolbar',row)
   if(S.showFilters.has(b.id)||v.showRules){
     const chips=div('rule-chips')

@@ -255,7 +255,8 @@ export function viewAfter(previous,root){
   const tabs=root.querySelector('.db-tabs'),tab=tabs?.querySelector('.active')
   if(!previous||!tab||!moving())return
   const switched=previous.id!==tab.dataset.view
-  if(switched||previous.dot){
+  if(switched&&!tab.offsetWidth)reveal(root.querySelector('.mobile-view'),0,2,160)
+  if(tab.offsetWidth&&(switched||previous.dot)){
     const x=tab.offsetLeft,w=tab.offsetWidth
     if(switched){
       if(x<tabs.scrollLeft)tabs.scrollLeft=x
@@ -422,15 +423,72 @@ export function zoomImage(box,img,origin){
     return true
   }
 }
-// Only explicit handles use manual touch dragging. Preserve the existing
-// drop handlers (including validation, undo, and locked page checks).
-export function touchMove(handle,source,kind,start,stop,selector){
-  let down,mark,last,ghost,dragged=false,dragTime=0
+// Native scrolling owns the gesture until a stationary finger has held the
+// source. Pointer capture alone cannot prevent Safari cancelling a touch pan.
+function holdToMove(source,kind,begin,move,release,cancel,menu){
+  source.addEventListener('touchstart',event=>{
+    const target=event.target
+    if(event.touches.length!==1||target.closest('a,input,select,textarea,video,audio,.touch-grip,.col-resize,.media-tools,.media-handle,.card-prop,.simple-table'))return
+    if(target.closest('button:not(.row-icon,.page-link)')||target.closest('.selecting-rows'))return
+    if(kind==='block'&&(target.closest('.database,.code-block')||target.isContentEditable&&source.contains(document.activeElement)))return
+    if(!getSelection()?.isCollapsed)return
+    const finger=event.touches[0],x=finger.clientX,y=finger.clientY
+    const controller=new AbortController(),signal=controller.signal
+    let held=false,moved=false
+    const cleanup=()=>{
+      clearTimeout(timer);controller.abort()
+      source.classList.remove('hold-ready')
+    }
+    const abort=()=>{cleanup();if(held)cancel()}
+    const timer=setTimeout(()=>{
+      if(!source.isConnected||!getSelection()?.isCollapsed||!begin(finger))return abort()
+      held=true;source.classList.add('hold-ready')
+    },420)
+    const listen=(type,fn,passive=true)=>window.addEventListener(type,fn,{capture:true,passive,signal})
+    listen('touchstart',abort)
+    listen('touchcancel',abort)
+    listen('visibilitychange',abort)
+    listen('blur',abort)
+    listen('scroll',()=>{if(!held)abort()})
+    listen('contextmenu',e=>{
+      if(!source.contains(e.target))return
+      if(!held&&target.isContentEditable)return abort()
+      e.preventDefault();e.stopPropagation()
+    },false)
+    listen('touchmove',e=>{
+      const t=e.touches[0]
+      if(e.touches.length!==1||t.identifier!==finger.identifier||!source.isConnected)return abort()
+      if(!held){
+        if(Math.hypot(t.clientX-x,t.clientY-y)>8)abort()
+        return
+      }
+      if(!e.cancelable)return abort()
+      e.preventDefault()
+      moved=move(t)||moved
+    },false)
+    listen('dragstart',e=>{
+      if(source.contains(e.target))e.preventDefault()
+    },false)
+    listen('touchend',e=>{
+      cleanup()
+      if(!held)return
+      if(e.cancelable)e.preventDefault()
+      const t=e.changedTouches[0]
+      if(!source.isConnected||!t||t.identifier!==finger.identifier)return cancel()
+      if(moved)release(t)
+      else{cancel();menu(t)}
+    },false)
+  },{passive:true})
+}
+// Both direct holds and the explicit handles reuse the normal drop handlers.
+export function touchMove(handle,source,kind,start,stop,selector,menu){
+  let down,mark,last,ghost,dragged=false,dragTime=0,frame=0,pan
   const clear=()=>{
     mark?.classList.remove('drop-before','drop-after','drop-over','drop-left','drop-right')
     mark=null
   }
   const finish=()=>{
+    cancelAnimationFrame(frame);frame=0;pan=null
     clear();ghost?.remove();ghost=null;last=null;down=null
     if(dragged){dragTime=performance.now();source.classList.remove('motion-drag');stop()}
   }
@@ -445,17 +503,40 @@ export function touchMove(handle,source,kind,start,stop,selector){
     down={x:e.clientX,y:e.clientY,id:e.pointerId}
     if(e.isTrusted)handle.setPointerCapture(e.pointerId)
   })
-  handle.addEventListener('pointermove',e=>{
-    if(!down||e.pointerId!==down.id)return
+  function move(e){
     if(!dragged){
       if(Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return
       dragged=true;start();source.classList.add('motion-drag')
       ghost=document.createElement('div');ghost.className='move-preview';ghost.inert=true
-      ghost.textContent=(source.querySelector('.card-name,.row-name,.rich')?.textContent||handle.ariaLabel||'⋮⋮').slice(0,56)
+      ghost.textContent=(source.querySelector('.card-name,.row-name,.rich,.page-link-name,.db-title')?.textContent||handle.ariaLabel||'⋮⋮').slice(0,56)
       document.body.append(ghost)
       reveal(ghost,0,6,140)
     }
     ghost.style.transform='translate3d('+Math.min(innerWidth-ghost.offsetWidth-6,Math.max(6,e.clientX-30))+'px,'+Math.max(8,e.clientY-54)+'px,0)'
+    locate(e)
+    const canvas=kind==='card'?source.closest('.db-canvas'):null
+    const scroll=source.closest('.scroller')
+    const edge=(x,lo,hi)=>x<lo+36?Math.max(-1,(x-lo-36)/36):Math.min(1,Math.max(0,(x-hi+36)/36))
+    const horizontal=canvas?.getBoundingClientRect(),vertical=scroll?.getBoundingClientRect()
+    const dx=canvas?edge(e.clientX,horizontal.left,horizontal.right):0
+    const dy=scroll?edge(e.clientY,vertical.top,vertical.bottom):0
+    if(!dx&&!dy){cancelAnimationFrame(frame);frame=0;pan=null;return}
+    pan={canvas,scroll,dx,dy,point:e,time:frame?pan.time:performance.now()}
+    if(!frame)frame=requestAnimationFrame(advance)
+  }
+  function advance(now){
+    if(!ghost||!source.isConnected)return finish()
+    const {canvas,scroll,dx,dy,point,time}=pan
+    const step=Math.max(0,Math.min(32,now-time))*.55
+    pan.time=now
+    const x=canvas?.scrollLeft,y=scroll?.scrollTop
+    if(dx)canvas.scrollLeft+=Math.sign(dx)*Math.ceil(Math.abs(dx)*step)
+    if(dy)scroll.scrollTop+=Math.sign(dy)*Math.ceil(Math.abs(dy)*step)
+    if(x===canvas?.scrollLeft&&y===scroll?.scrollTop&&step>0){frame=0;return}
+    locate(point)
+    frame=requestAnimationFrame(advance)
+  }
+  function locate(e){
     const hit=document.elementFromPoint(e.clientX,e.clientY)
     const next=hit?.closest(selector)
     if(mark!==next)clear()
@@ -465,33 +546,30 @@ export function touchMove(handle,source,kind,start,stop,selector){
     if(kind==='block'&&next.closest('[data-doc]')!==source.closest('[data-doc]'))return
     if(kind!=='block'&&next.closest('.database')!==source.closest('.database'))return
     mark=next
-    const canvas=next.closest('.db-canvas'),scroll=next.closest('.scroller')
-    if(canvas){
-      const r=canvas.getBoundingClientRect()
-      if(e.clientX>r.right-32)canvas.scrollLeft+=12
-      if(e.clientX<r.left+32)canvas.scrollLeft-=12
-    }
-    if(scroll){
-      const r=scroll.getBoundingClientRect()
-      if(e.clientY>r.bottom-45)scroll.scrollTop+=12
-      if(e.clientY<r.top+45)scroll.scrollTop-=12
-    }
     if(kind==='card'||kind==='simple')mark.classList.add('drop-over')
     else{
       const r=mark.getBoundingClientRect()
       const before=e.clientY<r.top+r.height/2
       mark.classList.toggle('drop-before',before);mark.classList.toggle('drop-after',!before)
     }
-  })
-  handle.addEventListener('pointerup',e=>{
-    if(!down||e.pointerId!==down.id)return
+  }
+  function release(e){
     try{
+      if(dragged)locate(e)
       if(!dragged||!mark?.isConnected||!source.isConnected)return
       const destination=kind==='card'?(last.closest('.record-card,.record-list')||mark):mark
-      destination.dispatchEvent(new DragEvent('drop',{bubbles:kind==='card',cancelable:true,clientX:e.clientX,clientY:e.clientY}))
+      destination.dispatchEvent(new MouseEvent('drop',{bubbles:kind==='card',cancelable:true,clientX:e.clientX,clientY:e.clientY}))
     }finally{finish()}
-  })
+  }
+  handle.addEventListener('pointermove',e=>{if(down?.id===e.pointerId)move(e)})
+  handle.addEventListener('pointerup',e=>{if(down?.id===e.pointerId)release(e)})
   for(const event of ['pointercancel','lostpointercapture'])handle.addEventListener(event,e=>{if(down?.id===e.pointerId)finish()})
+  if(menu)holdToMove(source,kind,t=>{
+    if(down)return false
+    dragged=false
+    down={x:t.clientX,y:t.clientY,id:null}
+    return true
+  },t=>{move(t);return dragged},release,finish,menu)
 }
 
 

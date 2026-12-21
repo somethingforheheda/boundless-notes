@@ -6,6 +6,7 @@
 .db-title{font-size:24px;letter-spacing:-.02em;font-weight:670;line-height:1.3;min-height:31px;position:relative;min-width:4px;max-width:100%}
 .db-title:empty{min-width:190px}
 .db-name-more{opacity:0}.db-title-row:hover .db-name-more,.db-name-more:focus{opacity:1}
+.db-name-more .i-down,.new-record .i-plus,.mobile-view{display:none}
 .db-toolbar{position:relative;user-select:none}
 .toolbar{height:36px;display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px}
 .db-tabs,.db-actions,.new-split,.db-search,.rule-chips{display:flex;align-items:center;min-width:0}

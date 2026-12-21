@@ -22,6 +22,44 @@ const delay=n=>new Promise(r=>setTimeout(r,n))
 function pointer(el,type,x,y){
   el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',pointerId:33,isPrimary:true,button:0,clientX:x,clientY:y}))
 }
+function touch(el,type,x=66,y=130){
+  const event=new Event('touch'+type,{bubbles:true,cancelable:true})
+  const point={identifier:1,clientX:x,clientY:y}
+  Object.assign(event,{touches:type==='end'||type==='cancel'?[]:[point],changedTouches:[point]})
+  el.dispatchEvent(event)
+  return event.defaultPrevented
+}
+async function phoneTable(){
+  const library=S.doc.pages.library
+  const old=library.notionLayout
+  library.notionLayout=true
+  try{
+    S.navigate(library);await delay(330)
+    const box=selector=>$(selector).getBoundingClientRect()
+    const left=box('.page-title').left
+    check(['.b-text .rich','.db-title','.mobile-view','.db-head'].every(s=>Math.abs(box(s).left-left)<1),'aligned text, view and grid')
+    check(!$('.row-tools').offsetWidth&&!$('.doc-options').offsetHeight&&getComputedStyle($('.block-handle')).opacity==='0','quiet reading mode')
+    check(Math.abs(box('.mobile-view').top-box('.new-split').top)<5&&box('.new-split').right<=innerWidth,'one-line toolbar')
+    click('.mobile-view')
+    const views=$$('#pop .item');views[1].click()
+    check($('.view-tab.active').dataset.view==='unread','mobile view picker')
+    click('.mobile-view');click('#pop .item')
+    click('.search-action')
+    check(box('.db-search').width>100&&box('.db-actions').right<=innerWidth,'search fits')
+    click('.db-search .icon-btn')
+    await delay(300)
+    const field=$('.b-text .rich')
+    field.focus()
+    const a=box('.block-handle .grip'),b=box('.b-text .rich')
+    check(Math.abs((a.top+a.bottom)/2-b.top-parseFloat(getComputedStyle(field).lineHeight)/2)<1,'centered edit handle')
+    touch(field,'start');await delay(480);touch(field,'end')
+    check(!hasPop()&&!S.drag,'editing keeps native selection')
+    field.blur()
+  }finally{
+    if(old===undefined)delete library.notionLayout
+    else library.notionLayout=old
+  }
+}
 const check=(ok,label)=>{
   if(!ok)throw Error(label)
   report.textContent+='PASS '+label+'\n'
@@ -32,7 +70,7 @@ function click(sel){
   el.click()
 }
 go.onclick=async()=>{
-  go.disabled=true;report.textContent=''
+  go.disabled=true;report.textContent='';ui.style.pointerEvents='none'
   const collapsed=pref.collapsed,narrow=matchMedia('(max-width:760px)').matches
   try{
     if(!S.doc?.pages?.tasks||!S.doc?.pages?.jot||S.doc.pages.tasks.title!=='项目与任务')throw Error('Use a fresh temporary sample')
@@ -42,6 +80,7 @@ go.onclick=async()=>{
     await delay(510)
     check(!$('#workspace').classList.contains('closed')&&!$('#sidebar').inert&&!$('.side-moving'),'reverse drawer')
     sidebarClosed(true)
+    if(innerWidth<=680)await phoneTable()
     S.navigate(S.doc.pages.tasks);await delay(430)
     const tabs=()=>$$('#scroll .view-tab')
     check(tabs().length===5,'all views')
@@ -60,6 +99,33 @@ go.onclick=async()=>{
     }else S.closePeek()
     await delay(460)
     check(!$('#peek').childElementCount,'peek cleanup')
+    if(innerWidth<=680){
+      const sections=()=>$$('.board .card-section')
+      const key=cards[0].dataset.row,from=$('.card-name',cards[0])
+      const target=$('.record-card',sections()[1])
+      const r=target.getBoundingClientRect()
+      const x=Math.min(innerWidth-33,r.left+17),y=r.top+12
+      const canvas=from.closest('.db-canvas')
+      if(canvas.scrollWidth>canvas.clientWidth){
+        touch(from,'start',96,y);await delay(470)
+        touch(from,'move',canvas.getBoundingClientRect().right-4,y);await delay(180)
+        touch(from,'cancel')
+        const stopped=canvas.scrollLeft
+        await delay(100)
+        check(stopped>0&&canvas.scrollLeft===stopped&&!S.drag,'edge scroll follows drag and stops on cancel')
+        // Finish the scroll reset before starting a new hold. A scroll
+        // during the hold delay correctly cancels the pending gesture.
+        await new Promise(resolve=>{
+          canvas.addEventListener('scroll',resolve,{once:true})
+          canvas.scrollLeft=0
+        })
+      }
+      touch(from,'start',96,y)
+      await delay(470)
+      touch(from,'move',x,y);touch(from,'end',x,y)
+      check(!S.drag&&$$('.record-card',sections()[1]).some(c=>c.dataset.row===key),'hold to move card across columns')
+      undo();await delay(350)
+    }
     const dragTo=(handle,target)=>{
       const r=target.getBoundingClientRect()
       const x=Math.min(innerWidth-15,r.left+68),y=r.bottom-7
@@ -78,6 +144,29 @@ go.onclick=async()=>{
     tabs()[1].click();await delay(345)
     const rows=()=>$$('.db-row[data-row]')
     const firstRow=rows()[0].dataset.row
+    if(innerWidth<=680){
+      const target=$('.row-name',rows()[0])
+      touch(target,'start')
+      const blocked=touch(target,'move',66,170)
+      await delay(450);touch(target,'end')
+      check(!blocked&&!S.drag&&!hasPop()&&!$('.hold-ready'),'scroll cancels hold')
+      touch(target,'start');await delay(470);touch(target,'end')
+      const pick=$$('#pop .item').find(b=>['选择记录','Select row'].includes(b.textContent))
+      check(!!pick,'hold then release opens row menu')
+      pick.click()
+      check($('.row-selector input').checked&&$('.row-tools').offsetWidth>0,'selection exposes checkboxes')
+      click('.bulk-bar button:last-child')
+      await delay(180)
+      touch(target,'start');await delay(470)
+      const r=rows()[1].getBoundingClientRect(),y=r.bottom-7
+      const captured=touch(target,'move',72,y)
+      touch(target,'cancel')
+      check(captured&&!S.drag&&!$('.move-preview')&&rows()[0].dataset.row===firstRow,'cancel drag keeps row order')
+      touch(target,'start');await delay(470)
+      touch(target,'move',72,y);touch(target,'end',72,y)
+      check(!S.drag&&rows()[1].dataset.row===firstRow,'hold to reorder row')
+      undo();await delay(340)
+    }
     dragTo($('.row-grip',rows()[0]),rows()[1])
     check(!S.drag&&rows()[1].dataset.row===firstRow,'touch row reorder')
     undo();await delay(310)
@@ -94,6 +183,15 @@ go.onclick=async()=>{
     await delay(340)
     check(!hasPop()&&!$('.leaving')&&!$('#dialog').childElementCount,'overlay cleanup')
     S.navigate(S.doc.pages.jot)
+    if(innerWidth<=680){
+      await delay(260)
+      const first=page().blocks[0].id,source=$('#scroll .block .rich')
+      const r=$$('#scroll .block')[1].getBoundingClientRect()
+      touch(source,'start',62,r.top-30);await delay(480)
+      touch(source,'move',72,r.bottom-4);touch(source,'end',72,r.bottom-4)
+      check(!S.drag&&page().blocks[1].id===first,'hold to move a paragraph')
+      undo();await delay(260)
+    }
     const field=$$('#scroll .rich').at(-1)
     field.focus()
     click('#bar .favorite-action');click('#bar .favorite-action')
@@ -137,5 +235,5 @@ go.onclick=async()=>{
     check(S.status==='saved'&&Object.keys(S.doc.pages).length===Object.keys(sample.pages).length,'persistence and page count')
     report.textContent+='COMPLETE'
   }catch(e){report.textContent+='FAIL '+e.message+'\n'+e.stack;console.error(e)}
-  finally{motionPreference(!!pref.reduceMotion);sidebarClosed(narrow||collapsed,true);go.disabled=false}
+  finally{motionPreference(!!pref.reduceMotion);sidebarClosed(narrow||collapsed,true);go.disabled=false;ui.style.pointerEvents=''}
 }

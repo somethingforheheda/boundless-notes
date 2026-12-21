@@ -27,7 +27,12 @@
 .emoji-btn,.callout-icon{display:grid;place-items:center;border-radius:5px;aspect-ratio:1;font:22px 'Apple Color Emoji','Segoe UI Emoji',sans-serif}
 .emoji-btn:hover,.callout-icon:hover{background:var(--hover)}
 .blocks{position:relative}.block{position:relative;min-width:0;padding:3px 2px;margin:1px -2px 1px calc(var(--indent) - 2px);border-radius:3px;line-height:1.5}
-.block-handle{position:absolute;right:100%;top:4px;height:24px;padding-right:3px;display:flex;align-items:center;opacity:0;transition:opacity .1s;z-index:3;font:14px var(--sans);user-select:none}
+.block-handle{position:absolute;right:100%;top:auto;height:24px;height:1lh;padding-right:3px;display:flex;align-items:center;opacity:0;transition:opacity .1s;z-index:3;user-select:none}
+.block-handle button{font:14px/1 var(--sans)}
+.b-database>.block-handle{height:36px}
+.b-callout>.block-handle{margin-top:15px}
+.notion-layout .b-callout.bg-mark>.block-handle{margin-top:20px}
+.b-page>.block-handle,.b-link>.block-handle{height:30px}
 .block:hover>.block-handle,.block:focus-within>.block-handle,.block-handle:hover{opacity:1}
 .block-handle .grip{cursor:grab}.block-handle:active .grip{cursor:grabbing}
 .block.drag-source{opacity:.34}.block.drop-left{box-shadow:inset 3px 0 var(--line-blue)}.block.drop-right{box-shadow:inset -3px 0 var(--line-blue)}
@@ -47,7 +52,6 @@
 .b-h1,.b-h2,.b-h3{line-height:1.3;color:var(--fg);font-weight:655;letter-spacing:-.015em}
 .b-h1>.rich,.b-h2>.rich,.b-h3>.rich{min-height:1.3em}
 .b-h1{font-size:1.875em;margin-top:1.08em;margin-bottom:4px}.b-h2{font-size:1.5em;margin-top:1.1em}.b-h3{font-size:1.25em;margin-top:1em}
-.b-h1 .block-handle{top:10px}.b-h2 .block-handle{top:7px}
 .rich-wrap{display:flex;align-items:flex-start;position:relative}
 .marker{width:1.48em;min-height:1.5em;flex:none;display:flex;align-items:center;justify-content:center;margin-right:3px;user-select:none}
 .bullet-marker{font-family:Arial,sans-serif;font-size:1.25em;width:1.19em;min-height:1.2em;line-height:1.2}
@@ -178,7 +182,7 @@
   .page-title{font-size:32px}.page-emoji{height:66px;width:66px;font-size:58px;margin-bottom:6px}
   .doc-options{height:25px;white-space:nowrap;overflow:hidden;margin:0 0 5px -4px}
   .doc-options .btn{font-size:11px;padding:0 4px}.doc-options .ic{width:14px}
-  .block-handle{width:23px;flex-direction:column-reverse;top:1px;height:auto;padding:0}
+  .block-handle{width:23px;flex-direction:column-reverse;padding:0}
   .block-handle .icon-btn:first-child{display:none}.columns{display:block}.column{padding-bottom:0}
   .block-comment{padding:1px}.block-comment .ic{display:none}
 }

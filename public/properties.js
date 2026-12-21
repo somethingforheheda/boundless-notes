@@ -53,7 +53,7 @@ export function formatNumber(v,c){
 export function cellContent(ctx,p,c,options={}){
   const v=cell(S.doc,p,c)
   if(c.type==='title'){
-    const open=()=>ctx.open(p)
+    const open=()=>ctx.root?.classList.contains('selecting-rows')&&matchMedia('(max-width:680px), (pointer:coarse)').matches?ctx.select(p):ctx.open(p)
     return [btn(pageIcon(p,18),null,open,'row-icon',L('打开页面','Open page')),span('row-name cell-text'+(p.title?'':' dim-text'),title(p)),
       !options.plain?btn('panelRight',L('打开','OPEN'),open,'open-row',L('在页面中打开','Open as page'),13):null]
   }

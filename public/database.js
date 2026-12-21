@@ -50,6 +50,7 @@ function updateSelected(ctx){
     if(input)input.checked=active
   }
   const picked=selectedRows(ctx)
+  root.classList.toggle('selecting-rows',picked.length>0)
   const bar=$('.bulk-holder',root)
   for(const all of $$('.check-all',root)){
     const tick=$('input',all)
@@ -123,7 +124,9 @@ function rowMenu(ctx,p,r){
   pop(r,[item('panelRight',L('侧边打开','Open in side peek'),()=>ctx.open(p,{mode:'side'})),
     item('maximize',L('整页打开','Open as page'),()=>S.navigate(p)),item('link',L('复制链接','Copy link'),()=>copyText(pageURL(p))),
     item('duplicate',L('复制表格内容','Copy cells'),()=>copyText(delimited(selection.map(p=>ctx.cols.map(c=>display(S.doc,p,c))),'\t'))),
-    !ctx.locked?[line(),item('plus',L('在下方插入','Insert below'),()=>ctx.add({after:p,inline:true})),
+    !ctx.locked&&!p.locked?item('pen',L('编辑标题','Edit title'),()=>editCell(ctx,p,ctx.db.columns.find(c=>c.type==='title'),r)):null,
+    !ctx.locked?[line(),item('checkSquare',selected(ctx).has(p.id)?L('取消选择此行','Deselect row'):L('选择记录','Select row'),()=>ctx.select(p)),
+      item('plus',L('在下方插入','Insert below'),()=>ctx.add({after:p,inline:true})),
       subitemTools(ctx,p,r),
       item('duplicate',L('创建副本','Duplicate'),()=>duplicateRows(ctx,selection)),
       !p.locked?item('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,selection),null,'danger'):null]:null],{width:230,sheet:true})
@@ -271,6 +274,11 @@ function cellNode(ctx,p,c,x,tree){
     onclick:e=>{
       if(ignoreNextClick){stop(e);return}
       if(e.target.closest('button,input,a'))return
+      if(c.type==='title'&&matchMedia('(max-width:680px), (pointer:coarse)').matches&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
+        if(selected(ctx).size)ctx.select(p)
+        else ctx.open(p)
+        return
+      }
       if(e.shiftKey){stop(e);activateCell(el,true,true);return}
       if(e.metaKey||e.ctrlKey){stop(e);selectRow(ctx,p,!selected(ctx).has(p.id));return}
       activateCell(el)
@@ -291,6 +299,7 @@ function cellNode(ctx,p,c,x,tree){
       stop(e);activateCell(el)
       const r=pos(el)
       pop(e,[c.type==='title'?item('panelRight',L('打开页面','Open page'),()=>ctx.open(p)):null,
+        !ctx.locked?item('checkSquare',selected(ctx).has(p.id)?L('取消选择此行','Deselect row'):L('选择记录','Select row'),()=>ctx.select(p)):null,
         !readOnly.includes(c.type)&&!ctx.locked?item('pen',L('编辑','Edit'),()=>editCell(ctx,p,c,r)):null,
         item('duplicate',L('复制单元格','Copy value'),()=>copyText(display(S.doc,p,c)),'⌘ C'),
         !readOnly.includes(c.type)&&!ctx.locked?item('x',L('清空','Clear'),()=>clearCells(ctx)):null,
@@ -327,11 +336,12 @@ function freeze(ctx,x,el){
   if(x>end)return
   el.classList.add('frozen')
   if(x===end)el.classList.add('freeze-last')
-  el.style.left=(ctx.v.rowNumbers?42:0)+ctx.cols.slice(0,x).reduce((s,c)=>s+width(ctx,c),0)+'px'
+  const offsets=ctx.cols.slice(0,x).map((_,i)=>'var(--col-'+i+')')
+  el.style.left='calc('+[(ctx.v.rowNumbers?42:0)+'px',...offsets].join(' + ')+')'
 }
 function dragRow(ctx,p,grip,el){
   grip.draggable=true
-  if(el)touchMove(grip,el,'row',()=>S.drag={type:'dbrow',db:ctx.db.id,row:p.id},()=>S.drag=null,'.db-row')
+  if(el&&!p.locked)touchMove(grip,el,'row',()=>S.drag={type:'dbrow',db:ctx.db.id,row:p.id},()=>S.drag=null,'.db-row',t=>rowMenu(ctx,p,t))
   grip.ondragstart=e=>{
     e.stopPropagation()
     S.drag={type:'dbrow',db:ctx.db.id,row:p.id}
@@ -406,7 +416,7 @@ function header(ctx){
     if(!ctx.configLocked){
       const size=div('col-resize')
       size.onpointerdown=e=>{
-        const start=width(ctx,c)
+        const start=Math.round(el.getBoundingClientRect().width)
         let next=start
         dragResize(e,dx=>{
           next=clamp(Math.round(start+dx),64,1080)
@@ -465,7 +475,12 @@ function summary(ctx,rows){
 function renderTable(ctx){
   const {v,db,b}=ctx
   const grid=h('div',{class:'db-grid'+(v.lines===false?' borderless':'')+(v.compact?' compact-rows':''),role:'grid','aria-label':db.title||title(ctx.p)})
-  const sizes=ctx.cols.map((c,i)=>{ctx.root.style.setProperty('--col-'+i,width(ctx,c)+'px');return 'var(--col-'+i+')'})
+  const sizes=ctx.cols.map((c,i)=>{
+    const size=width(ctx,c)+'px'
+    const fit=i===0&&c.type==='title'&&ctx.cols.length>1&&!v.widths[c.id]
+    ctx.root.style.setProperty('--col-'+i,fit?'min('+size+', var(--title-limit, '+size+'))':size)
+    return 'var(--col-'+i+')'
+  })
   ctx.root.style.setProperty('--grid',(v.rowNumbers?'42px ':'')+sizes.join(' ')+' 64px')
   const prop=column(db,v.group)
   const groups=groupBy(S.doc,ctx.rows,prop,v.hideEmpty===false)
@@ -515,6 +530,7 @@ function databaseTitle(ctx){
     onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){stop(e);name.blur();if(!ctx.locked&&!db.order.length)ctx.add({inline:true})}},
     onblur:()=>{if(!name.textContent)name.replaceChildren()}},db.title)
   const tools=ib('more',L('数据库操作','Database options'),(e,t)=>settings(ctx,t),'db-name-more tiny')
+  tools.append(icon('down',18))
   return div('db-title-row',b.linked?ib('arrowUpRight',L('前往数据源','Open source'),()=>S.navigate(S.doc.pages[db.page]),'tiny'):null,name,db.locked?icon('lock',17):null,tools)
 }
 function redrawRows(ctx){

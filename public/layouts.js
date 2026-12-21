@@ -57,7 +57,7 @@ function card(ctx,p,kind='card'){
     if(ctx.v.layout==='board'&&ctx.v.group){
       const grip=ib('grip',L('拖动卡片','Drag card'),null,'tiny card-grip',16)
       tools.prepend(grip)
-      touchMove(grip,node,'card',()=>S.drag={type:'dbrow',db:ctx.db.id,row:p.id},()=>S.drag=null,'.card-section')
+      touchMove(grip,node,'card',()=>S.drag={type:'dbrow',db:ctx.db.id,row:p.id},()=>S.drag=null,'.card-section',t=>ctx.menu(p,t))
     }
     const file=ctx.db.columns.find(c=>c.type==='file'&&c.id===ctx.v.preview)||ctx.db.columns.find(c=>c.type==='file')
     if(file)fileDrop(node,ctx,p,file)
