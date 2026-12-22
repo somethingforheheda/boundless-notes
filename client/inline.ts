@@ -19,7 +19,7 @@ import {
 } from '../public/ui.js'
 import { cleanHTML, plain, inlineMarkdown, parseMarkdown, restoreRange } from '../public/rich.js'
 import { block } from '../public/model.js'
-import { send, type Block, type Page, type Data } from './net'
+import { send, type Block, type Page, type Data, checkAiWrite } from './net'
 import {
   row,
   reactions,
@@ -118,6 +118,7 @@ export async function applyResult(
   dismissWriter: () => void = () => {},
 ) {
   await clean()
+  if (mode !== 'suggest') await checkAiWrite(sel.page)
   const p: Page = S.doc.pages[sel.page]
   if (!p || !(mode === 'suggest' ? S.team.role(p) >= 2 : S.team.canEdit(p))) throw Error('这页当前不可编辑')
   const items = extract(p, sel)
@@ -303,7 +304,10 @@ export function writer(sel: Selection, skill = '', instruction = '', auto = fals
     if (controller) return
     const prompt = (output ? '根据这份草稿继续修改：\n' + output + '\n' : '') + ask.value
     dismissWriter()
-    void S.team.ai.chat(sel, { prompt, pages: [...references] })
+    void S.team.ai.chat(sel, {
+      prompt,
+      pages: [...references],
+    })
   }
   const choices = div('bl-chiprow'),
     actions = div('bl-actions'),
@@ -356,6 +360,7 @@ export function writer(sel: Selection, skill = '', instruction = '', auto = fals
       ask,
       references,
       (id) => {
+        if (references.size >= 40) return toast('最多引用 40 个页面')
         references.add(id)
         showRefs()
       },
@@ -964,6 +969,7 @@ export function decoration(p: Page, b: Block) {
       })
       const submit = button('更新区块', async () => {
         await clean()
+        await checkAiWrite(p.id)
         const live = S.doc.pages[p.id]
         extract(live, sel)
         const target = live.blocks.find((x: Block) => x.id === b.id)

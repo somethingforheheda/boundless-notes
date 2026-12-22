@@ -10,6 +10,7 @@ import json
 
 import notebook_api as api
 
+from .access import Scope, account
 from .ai_edits import (
     appended_ids,
     permissions,
@@ -18,8 +19,8 @@ from .ai_edits import (
     undo_later_append,
     unreferenced,
 )
-from .ai_review import NAMES, operation_info
-from .core import Problem, dump, ident, need, now, uid
+from .ai_review import NAMES, guard_write, operation_info
+from .core import Problem, dump, ident, load, need, now, uid
 from .page_design import (
     change_selection,
     format_page,
@@ -70,8 +71,11 @@ Return one short summary with sources. The application displays approval and wri
 
 PAGE_GUIDE = """The user has attached current_page. 'This page', 'left page', '整页' and '当前页' refer to its page_id.
 Its visible content is already provided. Do not ask for a selection again. For a partial page read the remaining
-parts with read_page(page_id, offset=next_offset) before designing the whole page. Page links and database
-labels describe the layout only. They do not grant permission to open linked content.
+parts with read_page(page_id, offset=next_offset) before designing the whole page. Child pages and databases
+listed in the attached scope can be read with read_page, search_notes and query_database; any other links
+describe the layout only and do not grant permission to open linked content.
+The directory provides titles, not page bodies. Fetch only what is needed. A request about a child may
+target that child. Otherwise keep edits on current_page. Never copy unrelated data into the answer.
 """
 
 DESIGN_GUIDE = """For a request to redesign the page, create a concrete proposal with propose, preserving text and links.
@@ -88,12 +92,15 @@ in a layout operation. Write operations require a review. If can_propose is fals
 
 
 def sources(scope, pages, dbs):
+    """Resolve access and revision metadata only. No page bodies cross this boundary."""
     need(isinstance(pages, list) and len(pages) <= 40 and all(ident(x) for x in pages))
-    need(isinstance(dbs, list) and len(dbs) <= 6 and all(ident(x) for x in dbs))
+    need(isinstance(dbs, list) and len(dbs) <= 20 and all(ident(x) for x in dbs))
     out = api.new_doc()
     versions = {"pages": {}, "dbs": {}}
-    allowed = list(dict.fromkeys(pages))
-    for did in dbs:
+    allowed = set(pages)
+    for pid in allowed:
+        need(scope.ai_ok(pid), "无权将所选页面发送给模型")
+    for did in dict.fromkeys(dbs):
         need(scope.db_role(did) and scope.ai_ok(scope.dbs[did]["page"]), "无权将此数据库发送给模型")
         d = project_db(scope, raw(scope.db, "dbs", did))
         need(not d.get("trash"))
@@ -101,18 +108,25 @@ def sources(scope, pages, dbs):
         versions["dbs"][did] = scope.dbs[did]["rev"]
         need(len(d["order"]) <= 800, "请先将记录筛选到 800 条以内", 422)
         for pid in d["order"]:
-            if scope.role(pid) and not scope.hidden(pid):
-                allowed.append(pid)
-        if d["page"] not in allowed:
-            # Local container needed by the tool adapter. Its text is not model context.
-            p = project_page(scope, raw(scope.db, "pages", d["page"]))
-            out["pages"][p["id"]] = p
-            versions["pages"][p["id"]] = scope.pages[p["id"]]["rev"]
+            if scope.ai_ok(pid):
+                allowed.add(pid)
+        # Preserve the original order for writes. Protected row bodies are
+        # never loaded and the read tools filter by the allowed set.
+        versions["pages"][d["page"]] = scope.pages[d["page"]]["rev"]
     for pid in allowed:
-        need(scope.ai_ok(pid), "无权将所选页面发送给模型")
-        out["pages"][pid] = project_page(scope, raw(scope.db, "pages", pid))
         versions["pages"][pid] = scope.pages[pid]["rev"]
-    return out, versions, set(allowed)
+    return out, versions, allowed
+
+
+def projected_rows(scope, ids):
+    """Fetch a bounded window, in caller order, under one permission snapshot."""
+    for start in range(0, len(ids), 30):
+        keys = ids[start : start + 30]
+        marks = ",".join("?" for _ in keys)
+        data = dict(scope.db.execute(f"SELECT id,data FROM pages WHERE id IN ({marks})", keys))
+        for key in keys:
+            need(scope.ai_ok(key) and key in data, "来源已不可用")
+            yield project_page(scope, load(data[key]))
 
 
 def context(doc, pid, labels=None):
@@ -175,6 +189,30 @@ def record_slice(doc, did, query="", offset=0, cap=20000):
 class Proposal:
     def __init__(self, s, pages, dbs, can_write=True, *, whole=None, layout_only=False, block_ids=()):
         self.original, self.versions, self.page_ids = sources(s, pages, dbs)
+        self.site = getattr(getattr(s, "db", None), "site", None)
+        self.actor = s.u.id if self.site else None
+        self.titles = {}
+        self.skipped = sum(
+            pid not in self.page_ids for d in self.original["dbs"].values() for pid in d["order"]
+        )
+        self.used_dbs = set()
+        self.used_pages = set()
+        if pages:
+            marks = ",".join("?" for _ in pages)
+            titles = dict(
+                s.db.execute(
+                    f"SELECT id,substr(json_extract(data,'$.title'),1,500) FROM pages WHERE id IN ({marks})",
+                    pages,
+                )
+            )
+            self.titles = {k: titles[k] for k in pages}
+        if whole:
+            need(whole in pages and whole in self.page_ids)
+            self.original["pages"][whole] = project_page(s, raw(s.db, "pages", whole))
+            self.used_pages.add(whole)
+            row_db = self.original["pages"][whole].get("db")
+            if row_db in self.original["dbs"]:
+                self.used_dbs.add(row_db)
         self.doc = copy.deepcopy(self.original)
         self.db_ids = set(self.doc["dbs"])
         self.visible = set(self.page_ids)
@@ -194,7 +232,6 @@ class Proposal:
         self.labels = None
         self.record_guard = None
         if whole:
-            need(whole in pages and whole in self.page_ids)
             self.labels = link_labels(s, self.source_doc()["pages"][whole])
             self.read.append(whole)
             # A single record's body is an independent page source. Retrieve
@@ -215,18 +252,93 @@ class Proposal:
 
     def outline(self):
         return {
-            "pages": [dict(id=pid, title=self.doc["pages"][pid]["title"]) for pid in sorted(self.page_ids)][
-                :100
-            ],
+            "pages": [dict(id=pid, title=title) for pid, title in self.titles.items()],
             "databases": [
                 dict(
                     id=d["id"],
                     name=d["title"],
+                    records=sum(k in self.visible for k in d["order"]),
                     columns=[{"name": c["name"], "type": c["type"]} for c in d["columns"]],
                 )
                 for d in self.doc["dbs"].values()
             ],
         }
+
+    def batches(self, ids, size=30):
+        """Open short-lived read transactions, never hold a cursor across model calls."""
+        ids = list(dict.fromkeys(ids))
+        for start in range(0, len(ids), size):
+            keys = ids[start : start + size]
+            current = self.source_doc()["pages"]
+            rows = {k: current[k] for k in keys if k in current}
+            missing = [k for k in keys if k not in rows]
+            if missing:
+                need(self.site and all(k in self.versions["pages"] for k in missing))
+                with self.site.db() as db:
+                    scope = Scope(db, account(db, self.actor))
+                    need(scope.access == self.access, "来源权限已变化，请重试", 409)
+                    for page in projected_rows(scope, missing):
+                        k = page["id"]
+                        need(scope.pages[k]["rev"] == self.versions["pages"][k], "来源已变化，请重试", 409)
+                        rows[k] = page
+            yield [rows[k] for k in keys]
+
+    def materialize(self, keys):
+        # Only mutation targets enter the write snapshot. Reading a record
+        # does not copy its body into every later proposal.
+        missing = [k for k in keys if k not in self.doc["pages"]]
+        for batch in self.batches(missing):
+            for page in batch:
+                self.original["pages"][page["id"]] = page
+                self.doc["pages"][page["id"]] = copy.deepcopy(page)
+        self.used_pages.update(keys)
+
+    def read_slice(self, pid, offset):
+        page = next(self.batches([pid]))[0]
+        self.used_pages.add(pid)
+        if page.get("db") in self.db_ids:
+            self.used_dbs.add(page["db"])
+        view = {**self.doc, "pages": {pid: page}}
+        return page_slice(
+            view,
+            pid,
+            offset,
+            48000 if pid == self.whole else 16000,
+            labels=self.labels if pid == self.whole else None,
+        )
+
+    def query(self, did, query, offset):
+        if type(offset) != int or offset < 0:
+            return {"error": "Invalid offset", "results": []}
+        table = self.doc["dbs"][did]
+        self.used_dbs.add(did)
+        ids = [k for k in table["order"] if k in self.visible and k not in table.get("templates", [])]
+        needle = query.strip().casefold()
+        if needle:
+            ids = [
+                p["id"]
+                for batch in self.batches(ids)
+                for p in batch
+                if needle in api.document_text(self.doc, p).casefold()
+            ]
+        window = ids[offset : offset + 30]
+        rows = [p for group in self.batches(window) for p in group]
+        pages = {table["page"]: {"id": table["page"]}, **{p["id"]: p for p in rows}}
+        view = {"pages": pages, "dbs": {did: {**table, "order": window}}}
+        result = record_slice(view, did)
+        self.used_pages.update(r["id"] for r in result["results"])
+        end = offset + len(result["results"])
+        result.update(total=len(ids), next_offset=end if end < len(ids) and end > offset else None)
+        return result
+
+    def search(self, query):
+        from .retrieval import excerpts
+
+        rows = (page for batch in self.batches(sorted(self.visible)) for page in batch)
+        hits = excerpts(self.doc, (), query, rows=rows)
+        self.used_pages.update(hit["page"] for hit in hits)
+        self.used_dbs.update(self.db_ids)
+        return hits
 
     def prepare(self, operation, args):
         need(self.can_write and operation in ALLOWED)
@@ -266,6 +378,13 @@ class Proposal:
         if operation in ("create_database", "add_property"):
             items = args["columns"] if "columns" in args else [args["column"]] if "column" in args else []
             need(all(c["type"] != "relation" or c.get("target") in self.db_ids for c in items))
+        keys = {args[k] for k in ("page_id", "parent_id", "parent_record_id") if args.get(k)}
+        self.materialize(keys)
+        tables = {self.doc["pages"][k].get("db") for k in keys} & self.db_ids
+        if args.get("database_id"):
+            tables.add(args["database_id"])
+        self.used_dbs.update(tables)
+        self.materialize({self.doc["dbs"][d]["page"] for d in tables})
         candidate = copy.deepcopy(self.doc)
         view = candidate
         if (
@@ -310,7 +429,17 @@ class Proposal:
         delta = {k: v for k, v in diff(self.original, self.doc).items() if k in ("pages", "dbs")}
         if not delta:
             return None
-        payload = {"delta": delta, "versions": self.versions, "label": "AI · 确认修改"}
+        guard_write(site, s, delta, self.whole)
+        # Validate only actual dependencies, never an entire auto-attached tree.
+        used = self.used_pages | set(self.read) | set(delta.get("pages", {}))
+        if self.record_guard:
+            used.add(self.record_guard[1])
+        dbs = self.used_dbs | set(delta.get("dbs", {}))
+        versions = {
+            "pages": {k: v for k, v in self.versions["pages"].items() if k in used},
+            "dbs": {k: v for k, v in self.versions["dbs"].items() if k in dbs},
+        }
+        payload = {"delta": delta, "versions": versions, "label": "AI · 确认修改"}
         db = s.db
         db.execute("SAVEPOINT preview")
         try:
@@ -326,6 +455,7 @@ class Proposal:
         stored = site.seal(
             dict(
                 message=payload,
+                whole=self.whole,
                 access=self.access,
                 ops=self.operations,
                 independent=independent,
@@ -388,6 +518,7 @@ def approve(
     data = site.open(row["data"])
     need(s.access == data["access"], "权限已变化，请重新生成", 409)
     msg = data["message"]
+    guard_write(site, s, msg["delta"], data.get("whole"))
     pid = data.get("rememberPage")
     if using_chat:
         need(
@@ -492,6 +623,7 @@ def remove_saved_line(site, s, request):
         pos + 1 == len(blocks) or not blocks[pos + 1].get("depth"), "这行下方已有子内容，已保留当前内容", 409
     )
     unreferenced(s.db, pid, {bid})
+    guard_write(site, s, delta)
     blocks.pop(pos)
     if not blocks:
         blocks.append(api.make_block())
@@ -576,6 +708,7 @@ def undo(site, s, id):
     for did in list(delta["dbs"]):
         if did not in versions["dbs"]:
             del delta["dbs"][did]
+    guard_write(site, s, delta)
     result = save(s, dict(delta=delta, versions=versions, label="撤销 AI 修改"), strict=True)
     db.execute("DELETE FROM ai_undo WHERE id=?", (id,))
     audit(db, s.u, "ai-undo", id)
@@ -596,21 +729,23 @@ async def run_agent(
         if status:
             await status(event if op is None else dict(event, draft=op))
 
+    def bounded(value):
+        nonlocal remaining
+        remaining -= len(value)
+        need(remaining >= 0, "本轮读取的资料过多，请缩小范围后重试", 422)
+        return value
+
     async def read_page(page_id: str, offset: int = 0) -> str:
         """Read a selected page. For long notes use next_offset to continue until null."""
         if page_id not in plan.visible:
             return "Not in the selected scope."
         await progress("read", "阅读页面" if not offset else "继续阅读", pages=[page_id])
         plan.read.append(page_id)
-        if page_id == plan.whole:
-            return page_slice(plan.source_doc(), page_id, offset, 48000, labels=plan.labels)
-        return page_slice(plan.doc, page_id, offset)
+        return bounded(await asyncio.to_thread(plan.read_slice, page_id, offset))
 
     async def search_notes(query: str) -> str:
         """Find excerpts in selected pages, including matching block IDs."""
-        from .retrieval import excerpts
-
-        hits = excerpts(plan.source_doc(), plan.visible, query)
+        hits = await asyncio.to_thread(plan.search, query)
         await progress(
             "search", "查找相关片段", count=len(hits), pages=list(dict.fromkeys(h["page"] for h in hits))
         )
@@ -618,13 +753,13 @@ async def run_agent(
             plan.read.append(hit["page"])
             hit["number"] = len(plan.citations) + 1
             plan.citations.append({k: hit[k] for k in ("page", "block", "number")})
-        return dump(hits)
+        return bounded(dump(hits))
 
     async def query_database(database_id: str, query: str = "", offset: int = 0) -> str:
         """List selected records. Pass next_offset as offset to continue until null."""
         if database_id not in plan.db_ids:
             return "Not in the selected scope."
-        result = record_slice(plan.source_doc(), database_id, query, offset)
+        result = await asyncio.to_thread(plan.query, database_id, query, offset)
         await progress(
             "query",
             "查询数据库",
@@ -634,7 +769,7 @@ async def run_agent(
             pages=[row["id"] for row in result["results"][:8]],
         )
         plan.read.extend(r["id"] for r in result["results"])
-        return dump(result)
+        return bounded(dump(result))
 
     pending_corrections = set()
 
@@ -691,13 +826,14 @@ async def run_agent(
         extra += "\nThe user asked you to actually edit the attached page. Do the work with propose now. Do not hand back instructions, ask for a second confirmation, or report success without a tool result. The app handles approval."
         if plan.intent == "append":
             extra += "\nAppend exactly once via propose(operation=append_markdown, arguments_json={page_id: current_page.page_id, markdown: the new text only}). Omit after_block_id. Leave existing blocks untouched. If asked for an arbitrary sentence, choose one yourself. For a retry use the prior requested line, not your explanation."
-    task = dump(task_data)
+    remaining = 260000
+    task = bounded(dump(task_data))
     if conversation and conversation.compacted:
 
         async def read_conversation(turn: int = 0, query: str = "", offset: int = 0) -> str:
             """Search the same private conversation. Use turn=0 for the index and turn=N for exact retained text."""
             await progress("read", "回看本次对话")
-            return conversation.read(turn, query, offset)
+            return bounded(conversation.read(turn, query, offset))
 
         tools.append(read_conversation)
         extra += "\nEarlier turns have been excerpted. Use read_conversation to check exact prior instructions and responses when the user refers to them."

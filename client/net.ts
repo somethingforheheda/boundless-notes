@@ -119,3 +119,9 @@ export async function send<T = Data>(
 }
 export const ai = <T = Data>(action: string, data: Data = {}, signal?: AbortSignal) =>
   send<T>(action, data, '/api/ai', signal)
+
+// Inline AI results use the regular editor commit path. Check live presence
+// before mutating the editor, then check again on the server at commit time.
+export async function checkAiWrite(...pages: string[]) {
+  await ai('check-ai-write', { pages: [...new Set(pages)] })
+}

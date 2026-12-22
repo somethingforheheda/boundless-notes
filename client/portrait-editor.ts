@@ -109,15 +109,44 @@ function gridFocus(grid: HTMLElement) {
   }
 }
 
+type AgentPick = {
+  initial: string
+  title: string
+  onSelect: (recipe: string) => void
+}
+
+export function openAgentPortraitEditor(
+  initial: string,
+  title: string,
+  onSelect: (recipe: string) => void,
+  back: () => void,
+) {
+  launchPortraitEditor(undefined, back, { initial, title, onSelect })
+}
+
 export function openPortraitEditor(user: Person, back: () => void) {
   if (S.team.public || S.team.info.user.id !== user.id) return
-  const original = user.portrait || ''
+  launchPortraitEditor(user, back)
+}
+
+function launchPortraitEditor(user: Person | undefined, back: () => void, agentPick?: AgentPick) {
+  const original = agentPick
+    ? decodeLook(agentPick.initial)
+      ? agentPick.initial
+      : presets.a[0]
+    : user?.portrait || ''
   const parsed = decodeLook(original)
   let state: Draft = {
     look: parsed || preset(0),
     style: parsed ? (original[0] as Style) : 'a',
     flipped: !!parsed && original.endsWith('1'),
-    choice: parsed ? 'character' : original.startsWith('photo:') ? 'original' : 'initial',
+    choice: agentPick
+      ? 'character'
+      : parsed
+        ? 'character'
+        : original.startsWith('photo:')
+          ? 'original'
+          : 'initial',
   }
   const before: Draft[] = [],
     after: Draft[] = []
@@ -150,7 +179,7 @@ export function openPortraitEditor(user: Person, back: () => void) {
         )
   const adjustments = div('bl-look-adjust')
   const hint = div('bl-look-hint')
-  const faceTitle = div('bl-look-title', user.name)
+  const faceTitle = div('bl-look-title', agentPick ? agentPick.title : user!.name)
   const canvas = h('canvas', {
     width: PHOTO_SIDE,
     height: PHOTO_SIDE,
@@ -218,8 +247,14 @@ export function openPortraitEditor(user: Person, back: () => void) {
   )
   const save = btn(
     null,
-    '保存头像',
+    agentPick ? '使用此头像' : '保存头像',
     async () => {
+      if (agentPick) {
+        const key = signature(state)
+        closeModal()
+        agentPick.onSelect(key)
+        return
+      }
       if (saving || readKey() === original) return
       const key = readKey()
       saving = true
@@ -231,10 +266,10 @@ export function openPortraitEditor(user: Person, back: () => void) {
           portrait: key,
           ...(key === 'photo' ? { pixels: photoPixels(canvas) } : {}),
         })
-        if (!S.team || S.team.info.user.id !== user.id) return
+        if (!S.team || S.team.info.user.id !== user!.id) return
         const portrait = reply.portrait
         S.team.info.user.portrait = portrait
-        for (const p of S.team.info.people) if (p.id === user.id) p.portrait = portrait
+        for (const p of S.team.info.people) if (p.id === user!.id) p.portrait = portrait
         S.team.signal()
         S.render('nav')
         if (container.isConnected) {
@@ -343,7 +378,7 @@ export function openPortraitEditor(user: Person, back: () => void) {
       }
       adjustments.replaceChildren(icon('minus', 14), zoom, icon('plus', 14))
     } else {
-      const node = editing ? artImage(key) : avatar({ ...user, portrait: key })
+      const node = editing || agentPick ? artImage(key) : avatar({ ...user!, portrait: key })
       art.replaceChildren(node)
       adjustments.replaceChildren(shuffle, flip)
     }
@@ -358,7 +393,7 @@ export function openPortraitEditor(user: Person, back: () => void) {
     redo.disabled = !after.length
     flip.disabled = !editing
     reset.setAttribute('aria-pressed', String(state.choice === 'initial'))
-    save.disabled = saving || key === original
+    save.disabled = agentPick ? false : saving || key === original
     if (art.isConnected && art.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       art.getAnimations().forEach((a: Animation) => a.cancel())
       art.animate([{ transform: 'scale(.972)' }, { transform: 'scale(1)' }], {
@@ -493,14 +528,26 @@ export function openPortraitEditor(user: Person, back: () => void) {
       node?.focus({ preventScroll: true })
     }
   }
+  const agentDefault = agentPick
+    ? btn(
+        'boundlessAI',
+        '恢复默认头像',
+        () => {
+          closeModal()
+          agentPick.onSelect('dawn')
+        },
+        'btn small border',
+        '恢复默认无界 AI 头像',
+        16,
+      )
+    : null
   const panel = div(
     'bl-look-panel',
     art,
     faceTitle,
     hint,
     adjustments,
-    div('bl-look-imports', upload, reset),
-    input,
+    ...(agentPick ? [div('bl-look-imports', agentDefault)] : [div('bl-look-imports', upload, reset), input]),
   )
   work.append(styleBar, tabBar, area)
   const container = div('bl-look-container', panel, work)
@@ -515,12 +562,19 @@ export function openPortraitEditor(user: Person, back: () => void) {
     },
     'btn border',
   )
-  const foot = div('modal-foot', span('bl-look-footnote', '只在保存时更新头像'), grow(), cancel, save)
+  const dialogTitle = agentPick ? '自定义代理头像' : '设置头像'
+  const foot = div(
+    'modal-foot',
+    span('bl-look-footnote', agentPick ? '选好后点击使用，回到代理设置保存' : '只在保存时更新头像'),
+    grow(),
+    cancel,
+    save,
+  )
   draw()
-  modal([modalHead('设置头像'), container, foot], {
+  modal([modalHead(dialogTitle), container, foot], {
     width: 762,
     cls: 'bl-portrait-dialog',
-    title: '设置头像',
+    title: dialogTitle,
     focus: false,
     close: () => {
       visible?.disconnect()

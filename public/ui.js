@@ -94,7 +94,7 @@ export function tag(name,color='gray',dot=false){
   return span('tag color-'+safe+(dot?' status':''),dot?span('dot'):null,span('truncate',name))
 }
 export function pageIcon(p,size=18){
-  if(p?.icon)return h('span',{class:'emoji',style:{fontSize:size*.96+'px',width:size+'px',height:size+'px'}},p.icon)
+  if(p?.icon)return h('span',{class:'emoji',style:{fontSize:+(size*.8).toFixed(1)+'px',width:size+'px',height:size+'px'}},p.icon)
   return icon(p?.database?'table':p?.blocks?.some(b=>b.html||b.type!=='text')?'page':'blank',size)
 }
 export function checkbox(checked,fn,aria=L('选择','Select'),mixed=false){
@@ -513,7 +513,8 @@ export function initUI(){
       t.hidden=false
       const rect=pos(target),b=pos(t)
       t.style.left=clamp(rect.left+(rect.width-b.width)/2,5,innerWidth-b.width-5)+'px'
-      t.style.top=(rect.bottom+b.height+9>innerHeight?rect.top-b.height-7:rect.bottom+6)+'px'
+      const above=(target.classList.contains('page-emoji')&&rect.top-b.height-7>=5)||rect.bottom+b.height+9>innerHeight
+      t.style.top=(above?rect.top-b.height-7:rect.bottom+6)+'px'
     },540)
   })
   document.addEventListener('pointerout',e=>{if(tipNode&&!tipNode.contains(e.relatedTarget))hideTip()})

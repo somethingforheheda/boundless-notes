@@ -15,13 +15,14 @@ from .agents import (
     Proposal,
     approve,
     context,
+    projected_rows,
     remove_saved_line,
     run_agent,
     sources,
     undo,
 )
 from .ai_edits import allow_reuse, permissions, request_kind
-from .ai_review import mode_for, review_reason
+from .ai_review import BUSY, busy_page, mode_for, review_reason
 from .automation import available, fire, list_agents, manage, queue
 from .chat_trace import HEADER, Attempt
 from .conversation import Conversation
@@ -109,6 +110,14 @@ def store_chat(site, db, u, key, query, answer, *, new_id=None):
 
 
 def local(site, db, u, cmd, m):
+    if cmd == "check-ai-write":
+        s = Scope(db, u)
+        pages = m.get("pages")
+        need(
+            isinstance(pages, list) and 0 < len(pages) <= 1000 and all(ident(k) and s.ai_ok(k) for k in pages)
+        )
+        need(not busy_page(site, s, pages), BUSY, 409)
+        return {"ok": True}
     if cmd == "review-result":
         key = m.get("runId")
         need(ident(key), "无效的任务编号", 422)
@@ -261,10 +270,16 @@ def content_messages(db, u, site, m, s):
         need(ident(whole) and isinstance(pages, list) and whole in pages, "请先添加当前页面", 422)
         need(not m.get("search"), "请选择整页或仅检索相关片段", 422)
         need(s.ai_ok(whole), "当前页不允许发送给模型")
+    if ids or design:
+        # Legacy clients attached owned tables even for one selected paragraph.
+        # Do not grant access unless the user picked the table separately.
+        explicit = m.get("explicitDbs", [])
+        need(isinstance(explicit, list) and isinstance(dbs, list) and all(d in dbs for d in explicit))
+        dbs = m["dbs"] = explicit
     if design:
         need(agent and whole and s.can_write(whole), "请先选择可编辑的当前页面")
     if m.get("originPage"):
-        need(s.ai_ok(m["originPage"]), "此页已关闭向外部模型发送内容")
+        need(ident(m["originPage"]) and s.ai_ok(m["originPage"]), "此页已关闭向外部模型发送内容")
     citations = []
     if m.get("agent"):
         _, cfg = available(db, u, m["agent"])
@@ -276,6 +291,20 @@ def content_messages(db, u, site, m, s):
         instruction += "\n" + skill
     if agent and not m.get("search"):
         approval = mode_for(m, u, prefs_now)
+        need(isinstance(pages, list) and len(pages) <= 40 and all(ident(k) for k in pages))
+        active = [whole, m.get("originPage")]
+        if not any(active):
+            need(isinstance(dbs, list) and len(dbs) <= 20 and all(ident(k) for k in dbs))
+            active = pages + [s.dbs[k]["page"] for k in dbs if k in s.dbs and s.db_role(k)]
+        if busy_page(site, s, active):
+            if approval != "readonly":
+                m["transientReadOnly"] = True
+            approval = "readonly"
+            design = False
+            m["collaborating"] = True
+            instruction += (
+                "\nOther people are on this page. Read only. If asked to edit explain why editing is paused."
+            )
         if approval in ("review", "page") and m.get("runId") is not None:
             need(ident(m["runId"]), "无效的任务编号", 422)
             need(not reviewed(db, u, m["runId"]), "这项任务已执行，请从对话历史查看", 409)
@@ -287,8 +316,17 @@ def content_messages(db, u, site, m, s):
         if plan.can_write and whole and s.can_write(whole) and not plan.doc["pages"][whole].get("locked"):
             # The editor can explicitly limit the operation to layout. Also
             # enforce that limit here for colloquial styling requests and retries.
-            direct = pages == [whole] and not dbs and not skill and not m.get("agent") and not selected
+            direct = not skill and not m.get("agent") and not selected
             intent = request_kind(query, prior, thread, whole) if direct else ""
+            if intent == "append" and (
+                re.search(r"子页|下级页|子文档|\b(?:child|subpage)\b", query, re.I)
+                or any(
+                    name and len(name) >= 2 and name in query
+                    for key, name in plan.titles.items()
+                    if key != whole
+                )
+            ):
+                intent = "edit"
             if design or intent == "layout":
                 plan.layout_only = True
                 plan.intent = "layout"
@@ -301,11 +339,18 @@ def content_messages(db, u, site, m, s):
         plan = None
         if pages or dbs:
             doc, _, allowed = sources(s, pages, dbs)
-            doc = selected_doc(doc, whole, set(ids))
+
+            def rows():
+                for page in projected_rows(s, sorted(allowed)):
+                    if ids and page["id"] == whole:
+                        only = {**doc, "pages": {whole: page}}
+                        page = selected_doc(only, whole, set(ids))["pages"][whole]
+                    yield page
+
             if m.get("search"):
                 from .retrieval import excerpts
 
-                hits = excerpts(doc, allowed, query)
+                hits = excerpts(doc, (), query, rows=rows())
                 need(hits, "所选笔记中未找到相关片段，请更换关键词或扩大已选范围", 422)
                 materials = {"片段": [{"number": h["number"], "text": h["text"] or h["title"]} for h in hits]}
                 citations = [{"page": h["page"], "block": h["block"], "number": h["number"]} for h in hits]
@@ -320,9 +365,10 @@ def content_messages(db, u, site, m, s):
                 memory += "\n只根据提供的片段回答，按片段编号 [1]、[2] 标记引用。材料不足时说明缺少什么。"
             else:
                 size = 0
-                for pid in sorted(allowed):
-                    labels = link_labels(s, doc["pages"][pid]) if pid == whole else None
-                    value = context(doc, pid, labels)
+                for page in rows():
+                    pid = page["id"]
+                    labels = link_labels(s, page) if pid == whole else None
+                    value = context({**doc, "pages": {pid: page}}, pid, labels)
                     size += len(value)
                     need(size <= 260000, "资料过多，可改用「仅检索相关片段」或缩小所选范围", 422)
                     materials[pid] = load(value)
@@ -422,6 +468,12 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
                         count=len(plan.block_ids) or len(plan.doc["pages"][plan.whole]["blocks"]),
                     )
                 )
+            if m.get("collaborating"):
+                yield step(dict(kind="sources", label="其他人正在此页协作，AI 暂时只读"))
+            if plan.skipped:
+                yield step(
+                    dict(kind="sources", label=f"已跳过 {plan.skipped} 条受保护记录", count=plan.skipped)
+                )
         elif citations:
             yield step(
                 {
@@ -484,6 +536,8 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
             )
             refs = [pid for pid in refs if s.ai_ok(pid)]
             result = {"sources": refs}
+            if plan and plan.skipped:
+                result["skippedRecords"] = plan.skipped
             if m.get("chat") or m.get("remember"):
                 result.update(
                     historyCount=len(thread.turns),
@@ -561,6 +615,7 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
                         role="assistant",
                         text=answer,
                         sources=refs,
+                        skippedRecords=result.get("skippedRecords", 0),
                         historyCount=result["historyCount"],
                         historyCompacted=thread.compacted,
                         historyRestricted=thread.restricted,

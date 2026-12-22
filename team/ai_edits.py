@@ -186,14 +186,12 @@ def request_kind(query, prior, thread, pid):
 
 
 def rememberable(plan, delta):
-    """Only a single attached note and a single non-destructive text operation."""
+    """Only the current note can receive a single non-destructive text operation."""
     pid = plan.whole
     if (
         not pid
         or plan.layout_only
         or len(plan.operations) != 1
-        or plan.db_ids
-        or plan.page_ids != {pid}
         or set(delta.get("pages", {})) != {pid}
         or delta.get("dbs")
     ):
@@ -254,10 +252,9 @@ def allow_reuse(s, plan, card, request):
     if not pid or not chat or not request.get("remember") or not request.get("runId"):
         return False
     if (
-        request.get("pages") != [pid]
+        pid not in request.get("pages", [])
         or request.get("wholePage") != pid
         or request.get("images")
-        or request.get("dbs")
         or request.get("agent")
         or request.get("skill")
         or request.get("selected")

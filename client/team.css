@@ -877,8 +877,22 @@
 }
 .bl-thinking:empty::before {
   content: '正在生成…';
-  color: var(--muted);
-  animation: bl-wait 1.2s ease-in-out infinite alternate;
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--fg) 38%, transparent) 0%,
+    color-mix(in srgb, var(--fg) 38%, transparent) 36%,
+    color-mix(in srgb, var(--fg) 94%, transparent) 50%,
+    color-mix(in srgb, var(--fg) 38%, transparent) 64%,
+    color-mix(in srgb, var(--fg) 38%, transparent) 100%
+  );
+  background-size: 250% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: bl-shimmer 1.8s linear infinite;
 }
 .bl-block-action {
   margin-left: 6px;
@@ -1232,17 +1246,34 @@
   max-width: calc(100% - 94px);
 }
 .bl-chat-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: inline-block;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.5;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--fg) 38%, transparent) 0%,
+    color-mix(in srgb, var(--fg) 38%, transparent) 36%,
+    color-mix(in srgb, var(--fg) 94%, transparent) 50%,
+    color-mix(in srgb, var(--fg) 38%, transparent) 64%,
+    color-mix(in srgb, var(--fg) 38%, transparent) 100%
+  );
+  background-size: 250% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: bl-shimmer 1.8s linear infinite;
 }
-.bl-chat-status:not([hidden]):before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: bl-pulse 1.2s ease-in-out infinite;
+@keyframes bl-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
 }
 @keyframes bl-pulse {
   50% {
@@ -1250,9 +1281,19 @@
     transform: scale(0.83);
   }
 }
+:root[data-still] :is(.bl-chat-status, .bl-thinking:empty::before) {
+  animation: none !important;
+  background: none;
+  color: var(--muted);
+  -webkit-text-fill-color: currentColor;
+}
 @media (prefers-reduced-motion: reduce) {
-  .bl-chat-status:before {
+  .bl-chat-status,
+  .bl-thinking:empty::before {
     animation: none !important;
+    background: none;
+    color: var(--muted);
+    -webkit-text-fill-color: currentColor;
   }
 }
 ::highlight(bl-discussion) {
@@ -1702,9 +1743,16 @@
   place-items: center;
   vertical-align: middle;
   border-radius: 50%;
+  overflow: hidden;
   color: #171717;
   background: var(--face-color);
   animation: bl-face-in 0.29s cubic-bezier(0.2, 0.8, 0.32, 1.25);
+}
+.bl-agent-face > .bl-agent-portrait {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .bl-agent-face svg {
   width: 66%;
@@ -1749,6 +1797,24 @@
 }
 .bl-avatar-styles {
   gap: 5px;
+  flex-wrap: wrap;
+}
+.bl-avatar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.bl-avatar-preview-btn {
+  display: inline-flex;
+  border-radius: 50%;
+  padding: 2px;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.bl-avatar-preview-btn:hover {
+  transform: scale(1.03);
+  box-shadow: 0 0 0 2px var(--border2);
 }
 .bl-avatar-choice {
   display: grid;

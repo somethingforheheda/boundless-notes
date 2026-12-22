@@ -24,7 +24,7 @@ def tokens(s):
             yield word
 
 
-def excerpts(doc, ids, question, limit=12):
+def excerpts(doc, ids, question, limit=12, *, rows=None):
     # No embedding provider and no outbound query during retrieval. The language model
     # only gets the chosen fragments. Attach a stable page/block address to each hit.
     query = set(list(tokens(question[:300]))[:100])
@@ -32,8 +32,10 @@ def excerpts(doc, ids, question, limit=12):
         return []
     candidates = []
     df = Counter()
-    for pid in sorted(ids):
-        p = doc["pages"][pid]
+    if rows is None:
+        rows = (doc["pages"][pid] for pid in sorted(ids))
+    for p in rows:
+        pid = p["id"]
         fields = [(b["id"], api.text_of(b.get("html", ""))) for b in p["blocks"] if b.get("html")]
         if p.get("db") in doc["dbs"]:
             props = api.record_props(doc["dbs"][p["db"]], p)

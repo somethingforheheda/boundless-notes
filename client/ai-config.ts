@@ -276,22 +276,21 @@ export async function settings(tab = '模型服务') {
 }
 export function provider(saved?: Data) {
   const lab = config.lab
+  const defaultBase = lab ? 'https://studio.example/v1' : 'https://api.qijixing.fun'
+  const savedBase = (saved?.base || '').trim().replace(/\/+$/, '')
   const name = input(saved?.name || (lab ? '本机示例' : ''), '供应商名称')
-  const base = input(
-    saved?.base || (lab ? 'https://studio.example/v1' : ''),
-    'https://example.com/v1',
-    null,
-    {
-      autocomplete: 'off',
-      spellcheck: false,
-    },
-  )
+  const base = input(saved?.base || defaultBase, defaultBase, null, {
+    autocomplete: 'off',
+    spellcheck: false,
+  })
   const secret = input(
     lab && !saved ? 'demo-writing' : '',
     saved ? '已保存 · 留空沿用原 Key' : '输入 API Key',
     null,
     { type: 'password', autocomplete: 'new-password' },
   )
+  const effectiveBase = () => (base.value.trim() || defaultBase).replace(/\/+$/, '')
+  const sameSavedBase = () => !!saved && effectiveBase() === savedBase
   const bindings: Data = { ...cfg.defaults, agent: cfg.defaults.agent || cfg.defaults.chat }
   const current = ['agent', 'writing', 'audio']
     .map((key) => bindings[key])
@@ -337,13 +336,18 @@ export function provider(saved?: Data) {
         ),
       )
     if (!matches.length) list.append(sub('没有匹配结果，可直接填写完整模型 ID'))
-    const b = base.value.trim().replace(/\/+$/, '')
+    secret.placeholder = !saved
+      ? '输入 API Key'
+      : sameSavedBase()
+        ? '已保存 · 留空沿用原 Key'
+        : '地址已改变，请重新输入对应的 API Key'
+    const b = effectiveBase()
     try {
       const url = new URL(b)
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw Error()
-      path.textContent = 'GET ' + b + (url.pathname === '/' ? '/v1' : '') + '/models'
+      path.textContent = 'GET ' + b + '/models'
     } catch {
-      path.textContent = '使用 HTTPS 地址，例如 https://example.com/v1'
+      path.textContent = '使用 HTTPS 地址，留空默认 ' + defaultBase
     }
   }
   function msg(value: string, err = false) {
@@ -359,7 +363,13 @@ export function provider(saved?: Data) {
     items = []
     find.value = ''
     get.disabled = false
-    msg(address ? '地址已改变，请重新输入对应的 Key' : '已清空旧分组，请重新获取模型')
+    msg(
+      address
+        ? sameSavedBase()
+          ? '地址已恢复，可留空沿用原 Key，请重新获取模型'
+          : '地址已改变，请重新输入对应的 Key'
+        : '已清空旧分组，请重新获取模型',
+    )
     show()
   }
   function payload() {
@@ -369,7 +379,7 @@ export function provider(saved?: Data) {
       id: saved?.id,
       version: saved?.updated,
       name: name.value.trim() || '自定义接口',
-      base: base.value.trim(),
+      base: base.value.trim() || defaultBase,
       secret: secret.value.trim(),
       model: model.value.trim(),
     }

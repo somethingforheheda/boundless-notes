@@ -1,20 +1,34 @@
 import { btn, div, h, icon, span } from '../public/ui.js'
+import { decodeLook, encodeLook, portraitUrl, presets, randomLook, type Style } from './portraits'
 
-// These presets are for user-created agents. The built-in assistant has its own mark.
-const looks: Record<string, [string, string, string]> = {
-  classic: ['经典', '#dad9d6', ''],
-  glasses: [
-    '圆框眼镜',
-    '#e8c879',
-    'M10.9 11.4a3.6 3.6 0 1 1-7.2 0a3.6 3.6 0 1 1 7.2 0Zm9.5 0a3.6 3.6 0 1 1-7.2 0a3.6 3.6 0 1 1 7.2 0ZM11 11q1-1 2 0',
-  ],
-  cap: ['棒球帽', '#91bde8', 'M1.5 5.5Q1.8-2.5 10-3.5Q17-4 18 2.5L25 4q.8 2-5 1.3Q10 4 1.5 7ZM9.5-3Q14-2 13 3'],
-  earphones: ['耳机', '#c1b4ea', 'M-1 12C-2-5 26-5 25 12M-1 9h2v8h-2q-4-4 0-8M25 9h-2v8h2q4-4 0-8Z'],
-  beret: ['贝雷帽', '#edab99', 'M.5 5Q-1 1 4-2Q10-5 19 0Q22 2 18 5Z M8-3l-1-2'],
-  spark: ['星光', '#a0cfba', 'M20-4Q20 1 25 1Q20 1 20 6Q20 1 15 1Q20 1 20-4ZM1 0v5M-1.5 2.5h5'],
+// Map legacy preset names onto the custom portrait library so old agents render cleanly too.
+const legacyMap: Record<string, string> = {
+  classic: presets.a[0],
+  glasses: presets.a[4],
+  cap: presets.b[2],
+  earphones: presets.c[1],
+  beret: presets.b[5],
+  spark: presets.d[3],
 }
+
+const quickLooks: [string, string][] = [
+  ['dawn', '默认头像'],
+  [presets.a[0], '绘本风格'],
+  [presets.b[2], '墨线风格'],
+  [presets.c[1], '剪纸风格'],
+  [presets.d[3], '像素风格'],
+  [presets.a[8], '温柔风格'],
+]
+
+export function resolveAgentAvatar(key?: string) {
+  if (!key || key === 'dawn') return 'dawn'
+  if (decodeLook(key)) return key
+  return legacyMap[key] || 'dawn'
+}
+
 export function face(key = 'dawn', size = 34) {
-  if (key === 'dawn') {
+  const resolved = resolveAgentAvatar(key)
+  if (resolved === 'dawn') {
     return span(
       {
         class: 'bl-agent-face bl-dawn',
@@ -24,42 +38,34 @@ export function face(key = 'dawn', size = 34) {
       icon('boundlessAI', size),
     )
   }
-
-  const [, color, shape] = Object.hasOwn(looks, key) ? looks[key] : looks.classic
-  const svg = icon('classicAgent', Math.round(size * 0.66))
-  if (shape) {
-    const extra = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-    extra.setAttribute('d', shape)
-    extra.setAttribute('stroke-width', '1.15')
-    extra.setAttribute(
-      'fill',
-      key === 'glasses' || key === 'spark'
-        ? 'none'
-        : key === 'earphones'
-          ? '#7363c8'
-          : key === 'beret'
-            ? '#df7356'
-            : '#528edc',
-    )
-    svg.append(extra)
-  }
+  const src = portraitUrl(resolved)
   return span(
     {
-      class: 'bl-agent-face',
-      style: { '--face-size': size + 'px', '--face-color': color },
+      class: 'bl-agent-face bl-agent-custom',
+      style: { '--face-size': size + 'px', '--face-color': 'transparent' },
       'aria-hidden': 'true',
     },
-    svg,
+    h('img', {
+      class: 'bl-agent-portrait',
+      src,
+      alt: '',
+      draggable: 'false',
+    }),
   )
 }
 
-export function appearance(value = 'classic') {
+export function appearance(initial = 'dawn', onCustomize?: () => void) {
+  let value = resolveAgentAvatar(initial)
   const sample = div('bl-avatar-sample')
   const options = div({ class: 'bl-avatar-styles', role: 'group', 'aria-label': '代理头像' })
+  const actions = div('bl-avatar-actions')
   function show() {
-    sample.replaceChildren(face(value, 68))
+    const preview = onCustomize
+      ? btn(null, face(value, 68), onCustomize, 'bl-avatar-preview-btn', '自定义头像')
+      : face(value, 68)
+    sample.replaceChildren(preview)
     options.replaceChildren(
-      ...Object.entries(looks).map(([key, [name]]) => {
+      ...quickLooks.map(([key, name]) => {
         const choice = btn(
           null,
           face(key, 35),
@@ -75,36 +81,68 @@ export function appearance(value = 'classic') {
         return choice
       }),
     )
+    const curStyle = (decodeLook(value) ? value[0] : 'a') as Style
+    const resetBtn = btn(
+      'undo',
+      '恢复默认',
+      () => {
+        value = 'dawn'
+        show()
+      },
+      'btn small border',
+      '恢复默认无界 AI 头像',
+      14,
+    )
+    resetBtn.disabled = value === 'dawn'
+    actions.replaceChildren(
+      onCustomize ? btn('palette', '自定义头像', onCustomize, 'btn small border', '', 14) : null,
+      btn(
+        'shuffle',
+        '随机换一个',
+        () => {
+          value = encodeLook(randomLook(decodeLook(value) ? value : presets.a[0]), curStyle, Math.random() >= 0.5)
+          show()
+        },
+        'btn small border',
+        '',
+        14,
+      ),
+      resetBtn,
+    )
   }
   show()
   return {
-    node: div('bl-profile-look', sample, div('bl-stack', h('strong', '', '头像'), options)),
+    node: div('bl-profile-look', sample, div('bl-stack', h('strong', '', '头像'), options, actions)),
     value: () => value,
+    set: (next: string) => {
+      value = resolveAgentAvatar(next)
+      show()
+    },
   }
 }
 
 export const profiles = [
   {
     name: '写作搭档',
-    avatar: 'beret',
+    avatar: presets.b[5],
     description: '调整结构与措辞',
     instruction: '先找出主旨和受众，再分段提出修改建议。尊重原意和事实，未经要求不要直接改写。',
   },
   {
     name: '研究助理',
-    avatar: 'glasses',
+    avatar: presets.a[4],
     description: '比对资料并标注来源',
     instruction: '从我选中的资料中查找证据，按观点组织。引用具体页面，区分事实与推断，最后列出未解决的问题。',
   },
   {
     name: '项目管家',
-    avatar: 'cap',
+    avatar: presets.c[1],
     description: '跟进项目与任务',
     instruction: '提取任务、优先级和日期，标明缺失的信息。先核对已有任务，只有我明确要求时才提议创建或更新记录。',
   },
   {
     name: '数据分析师',
-    avatar: 'spark',
+    avatar: presets.d[3],
     description: '分析数据与规划视图',
     instruction: '先核对字段和记录，再汇总趋势、异常和缺失项。说明计算口径，数据不足时不猜测结论。',
   },

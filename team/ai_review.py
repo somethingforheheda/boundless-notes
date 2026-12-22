@@ -25,6 +25,31 @@ NAMES = {
 }
 
 
+BUSY = "其他人正在此页协作，AI 暂时只读。等对方离开后再试。"
+
+
+def busy_page(site, scope, pages):
+    targets = {key for key in pages if key and key in scope.pages}
+    # Editing a row may also affect the table visible on the parent page.
+    targets.update(
+        scope.dbs[did]["page"] for did in [scope.pages[key]["dbid"] for key in targets] if did in scope.dbs
+    )
+    live = getattr(site, "live", None)
+    return bool(
+        targets
+        and live
+        and any(p["page"] in targets and p["u"].id != scope.u.id for p in list(live.peers.values()))
+    )
+
+
+def guard_write(site, scope, delta, whole=None):
+    targets = set(delta.get("pages", {}))
+    if whole:
+        targets.add(whole)
+    targets.update(scope.dbs[k]["page"] for k in delta.get("dbs", {}) if k in scope.dbs)
+    need(not busy_page(site, scope, targets), BUSY, 409)
+
+
 def mode_for(request, user, prefs):
     # A saved read-only policy is a hard ceiling. Review is never a stored default.
     requested = request.get("approval", "ask")
@@ -200,6 +225,8 @@ def review_reason(s, plan, card, request):
         if after["order"] != [*original_rows, op["record"]] or after["columns"] != table["columns"]:
             return "新增记录时会更改表结构"
     target = op["target"]
+    if kind == "append_markdown" and plan.whole and target != plan.whole:
+        return "写入目标是其他页面，请核对"
     if kind == "append_markdown" or args.get("parent_id"):
         pid = args.get("parent_id") or target
         before = plan.original["pages"][pid]

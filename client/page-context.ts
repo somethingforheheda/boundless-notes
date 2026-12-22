@@ -194,3 +194,130 @@ export function routineTime(input: string, now = new Date()) {
     )
   return { requested, next: target.getTime(), interval: hour ? 60 : week || english ? 10080 : 1440, weekdays }
 }
+
+export function ownedDatabasesForPages(
+  doc: { pages?: Record<string, any>; dbs?: Record<string, any> } | undefined,
+  aiBlocked: Record<string, any> | undefined,
+  pageIds: Iterable<string>,
+  existingDbs: Iterable<string> = [],
+  limit = 20,
+  maxRecords = 800,
+): string[] {
+  const result = new Set([...existingDbs].slice(0, limit))
+  if (!doc?.pages || !doc?.dbs) return [...result]
+  for (const pid of pageIds) {
+    if (result.size >= limit) break
+    const page = doc.pages[pid]
+    if (!page || page.trash || aiBlocked?.[pid]) continue
+    for (const block of page.blocks || []) {
+      if (result.size >= limit) break
+      if (block?.type !== 'database' || block.linked || typeof block.db !== 'string') continue
+      const table = doc.dbs[block.db]
+      if (!table || table.trash || table.page !== pid || aiBlocked?.[table.page]) continue
+      if ((table.order?.length || 0) > maxRecords) continue
+      result.add(table.id || block.db)
+    }
+  }
+  return [...result]
+}
+
+export function expandPageSubtrees(
+  doc: { pages?: Record<string, any>; dbs?: Record<string, any> } | undefined,
+  aiBlocked: Record<string, any> | undefined,
+  rootPageIds: Iterable<string>,
+  existingPages: Iterable<string> = [],
+  existingDbs: Iterable<string> = [],
+  { pageLimit = 40, dbLimit = 20, maxRecords = 800 } = {},
+): { pages: string[]; dbs: string[]; omitted: number } {
+  const pagesSet = new Set<string>()
+  for (const pid of existingPages) {
+    if (pagesSet.size >= pageLimit) break
+    const p = doc?.pages?.[pid]
+    if (p && !p.trash && !aiBlocked?.[pid]) pagesSet.add(pid)
+  }
+  const queue: string[] = []
+  const visited = new Set<string>()
+  for (const pid of rootPageIds) {
+    const p = doc?.pages?.[pid]
+    if (!p || p.trash || aiBlocked?.[pid]) continue
+    if (pagesSet.size < pageLimit) pagesSet.add(pid)
+    if (pagesSet.has(pid) && !visited.has(pid)) {
+      visited.add(pid)
+      queue.push(pid)
+    }
+  }
+  let omitted = 0
+  if (doc?.pages && queue.length) {
+    const byParent = new Map<string, string[]>()
+    for (const p of Object.values(doc.pages)) {
+      if (!p || p.trash || p.db || !p.parent || aiBlocked?.[p.id]) continue
+      let list = byParent.get(p.parent)
+      if (!list) {
+        list = []
+        byParent.set(p.parent, list)
+      }
+      list.push(p.id)
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const pid = queue[i]
+      const parent = doc.pages[pid]
+      const ordered: string[] = []
+      const seen = new Set<string>()
+      for (const b of parent?.blocks || []) {
+        if (b?.type === 'page' && typeof b.page === 'string' && !seen.has(b.page)) {
+          const child = doc.pages[b.page]
+          if (child && !child.trash && !child.db && child.parent === pid && !aiBlocked?.[child.id]) {
+            seen.add(child.id)
+            ordered.push(child.id)
+          }
+        }
+      }
+      for (const cid of byParent.get(pid) || []) {
+        if (!seen.has(cid)) {
+          seen.add(cid)
+          ordered.push(cid)
+        }
+      }
+      for (const cid of ordered) {
+        if (!pagesSet.has(cid) && pagesSet.size >= pageLimit) {
+          omitted++
+          continue
+        }
+        pagesSet.add(cid)
+        if (!visited.has(cid)) {
+          visited.add(cid)
+          queue.push(cid)
+        }
+      }
+    }
+  }
+  // Only whole-page roots and descendants grant access to owned tables.
+  const owned = ownedDatabasesForPages(doc, aiBlocked, visited, existingDbs, Infinity, Infinity)
+  const found = owned.filter((id) => (doc?.dbs?.[id]?.order?.length || 0) <= maxRecords)
+  omitted += owned.length - found.length
+  const dbs = found.slice(0, dbLimit)
+  return { pages: [...pagesSet], dbs, omitted: omitted + found.length - dbs.length }
+}
+
+// Keep the destination first. Never silently drop a user-selected reference.
+export function requestScope(
+  doc: { pages: Record<string, any>; dbs: Record<string, any> },
+  blocked: Record<string, boolean>,
+  current: string,
+  expand: boolean,
+  references: Iterable<string>,
+  databases: Iterable<string>,
+) {
+  const pages = new Set([...(current ? [current] : []), ...references])
+  const dbs = new Set(databases)
+  if (pages.size > 40 || dbs.size > 20)
+    throw Error('最多可选择 40 个页面（含当前页）和 20 个数据库，请减少引用')
+  if ([...pages].some((id) => !doc.pages[id] || doc.pages[id].trash || blocked?.[id]))
+    throw Error('引用的页面已不可用，请重新选择')
+  for (const id of dbs) {
+    const table = doc.dbs[id]
+    if (!table || table.trash || blocked?.[table.page]) throw Error('引用的数据库已不可用，请重新选择')
+    if (table.order.length > 800) throw Error('单个数据库最多支持 800 条记录，请减少来源')
+  }
+  return expandPageSubtrees(doc, blocked, current && expand ? [current] : [], pages, dbs)
+}

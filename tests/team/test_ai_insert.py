@@ -514,3 +514,190 @@ def test_image_turn_is_agent_scoped_and_no_image_in_later_turn(models, model):
     request(c, "generate", **body, chat=key)
     assert photo not in str(site.mock.calls[2])
     request(c, "generate", 422, **body, images=["https://images.invalid/remote.png"])
+
+
+def test_expanded_dashboard_scoped_tools_and_remember_page(models):
+    from test_ai import sample_dashboard
+
+    _, c, site, _ = models
+    pid, did, child, rows = sample_dashboard(c)
+    args = append_req(pid, pages=[pid, *child], dbs=[did])
+    site.mock = Script("我无法直接修改", at_end(pid), "准备好了")
+    finished = request(c, "generate", **args)[-1]["finished"]
+    assert len(site.mock.calls) == 3
+    assert finished["plan"]["rememberPage"] == pid
+    assert rows[0] not in str(site.mock.calls) and "子页面私密正文" not in str(site.mock.calls)
+    state = post(c, "sync")
+    sibling = state["doc"]["pages"][child[-1]]
+    sibling["title"] = "不相关的更新"
+    commit(c, state, {child[-1]: sibling})
+    request(c, "approve", id=finished["plan"]["id"], shared=True, rememberPage=True)
+    site.mock = Script(at_end(pid, "下一句。"), "写入")
+    result = request(c, "generate", **args, approval="page", chat=finished["chat"], runId="reuse0001")[-1][
+        "finished"
+    ]
+    assert result["plan"]["usedPageConsent"] and result["plan"]["automatic"]
+    assert post(c, "sync")["doc"]["pages"][child[-1]]["title"] == "不相关的更新"
+    site.mock = Script(at_end(child[0]), "请确认")
+    result = request(
+        c,
+        "generate",
+        **(
+            args
+            | dict(
+                prompt="在第一个子页面末尾加一句", approval="page", chat=finished["chat"], runId="child0002"
+            )
+        ),
+    )[-1]["finished"]
+    assert result["plan"]["operations"][0]["target"] == child[0]
+    assert not result["plan"].get("automatic")
+    site.mock = Script(at_end(child[0]), "已准备")
+    rejected = request(c, "generate", **args, approval="review", runId="wrong0003")[-1]
+    assert "error" in rejected
+
+
+def test_selected_blocks_and_layout_do_not_send_unpicked_rows(models):
+    from test_ai import sample_dashboard
+
+    _, c, site, _ = models
+    pid, did, child, rows = sample_dashboard(c)
+    block = post(c, "sync")["doc"]["pages"][pid]["blocks"][-1]["id"]
+    for opts in (dict(blockIds=[block]), dict(layoutOnly=True)):
+        site.mock = Script("完成")
+        request(c, "generate", mode="agent", pages=[pid], dbs=[did], wholePage=pid, prompt="看看", **opts)
+        sent = str(site.mock.calls[0])
+        assert did not in sent and rows[0] not in sent and "confidential" not in sent
+
+
+def test_lazy_row_window_and_protected_records(models):
+    from test_ai import sample_dashboard
+    from team.access import Scope, account
+    from team.agents import Proposal
+    from notebook_api import make_page
+
+    _, c, site, _ = models
+    pid, did, child, rows = sample_dashboard(c)
+    snap = post(c, "sync")
+    table = snap["doc"]["dbs"][did]
+    extra = [make_page("记录" + str(i), pid, db=did, num=i + 3) for i in range(65)]
+    table["order"].extend(p["id"] for p in extra)
+    table["seq"] += len(extra)
+    commit(c, snap, {p["id"]: p for p in extra}, {did: table})
+    post(c, "ai-policy", page=rows[1], deny=True)
+    with site.db() as db:
+        scope = Scope(db, account(db, snap["user"]["id"]))
+        plan = Proposal(scope, [pid, *child], [did], whole=pid)
+        assert set(plan.doc["pages"]) == {pid}
+        assert plan.outline()["databases"][0]["records"] == 66
+        assert len(plan.outline()["pages"]) == 5
+    assert rows[1] not in plan.visible and plan.skipped == 1
+    page = plan.query(did, "", 0)
+    assert len(page["results"]) == 30 and page["next_offset"] == 30
+    assert rows[1] not in str(page) and "不公开" not in str(page)
+    assert len(plan.used_pages) == 31
+    assert len(plan.doc["pages"]) == 1
+    assert plan.query(did, "", 60)["next_offset"] is None
+    assert plan.query(did, "记录61", 0)["total"] == 1
+    assert not plan.search("不公开")
+    assert "子页面私密正文" in plan.read_slice(child[0], 0)
+    site.mock = Script(call("query_database", dict(database_id=did)), "已查询")
+    out = request(c, "generate", mode="agent", pages=[pid], wholePage=pid, dbs=[did], prompt="查询清单")[-1]
+    assert out["finished"]["skippedRecords"] == 1
+    assert rows[1] not in str(site.mock.calls) and "不公开" not in str(site.mock.calls)
+    post(c, "ai-policy", page=child[0], deny=True)
+    from team.core import Problem
+
+    with pytest.raises(Problem):
+        plan.read_slice(child[0], 0)
+
+
+def test_live_guest_pauses_ai_but_same_user_does_not(models):
+    from conftest import ORIGIN
+    from test_agent_graph import tools
+
+    app, c, site, _ = models
+    pid = example(c)
+    owner = post(c, "sync")["user"]["id"]
+    _, path, _ = public(app, c, pid)
+    assert c.get(path + "/").status_code == 200
+    visitor = post(c, "sync", path=path)["user"]["id"]
+    with c.websocket_connect("/live", headers={"origin": ORIGIN}) as own:
+        own.send_json(dict(page=pid, user=owner))
+        assert own.receive_json()["presence"]
+        request(c, "check-ai-write", pages=[pid])
+        site.mock = Script(at_end(pid), "准备好了")
+        pending = request(c, "generate", **append_req(pid))[-1]["finished"]["plan"]["id"]
+        with c.websocket_connect(path + "/live", headers={"origin": ORIGIN}) as guest:
+            guest.send_json(dict(page=pid, user=visitor))
+            assert len(guest.receive_json()["presence"]) == 2
+            request(c, "check-ai-write", 409, pages=[pid])
+            site.mock = Script("只读")
+            packet = request(c, "generate", **append_req(pid, approval="review", runId="guest0001"))
+            assert "propose" not in tools(site.mock.calls[0])
+            assert not packet[-1]["finished"]["plan"]
+            request(c, "approve", 409, id=pending, shared=True)
+            state = post(c, "sync")
+            page = state["doc"]["pages"][pid]
+            page["title"] = "人工编辑"
+            post(
+                c,
+                "commit",
+                409,
+                delta={"pages": {pid: page}},
+                label="AI · 替换选区",
+                versions=state["versions"],
+                since=state["rev"],
+                access=state["access"],
+            )
+            commit(c, state, {pid: page})
+        request(c, "check-ai-write", pages=[pid])
+    site.mock = Script(at_end(pid), "继续")
+    assert request(c, "generate", **append_req(pid))[-1]["finished"]["plan"]
+
+
+def test_real_second_member_pauses_only_their_page_and_approval_resumes(models):
+    from conftest import ORIGIN
+    from test_agent_graph import tools
+    from notebook_api import make_page
+
+    app, c, site, _ = models
+    pid = example(c)
+    state = post(c, "sync")
+    child = make_page("子页面", pid)
+    commit(c, state, {child["id"]: child})
+    member = add(app, c, "participant")
+    mid = post(member, "me")["user"]["id"]
+    post(c, "grant", page=pid, target=mid, role=4)
+    site.mock = Script(at_end(pid), "待确认")
+    card = request(c, "generate", **append_req(pid))[-1]["finished"]["plan"]
+    with member.websocket_connect("/live", headers={"origin": ORIGIN}) as other:
+        other.send_json(dict(page=pid, user=mid))
+        assert other.receive_json()["presence"]
+        request(c, "approve", 409, id=card["id"], shared=True)
+        site.mock = Script("仅查看")
+        request(c, "generate", **append_req(pid, approval="page", runId="testreadonly1"))
+        assert "propose" not in tools(site.mock.calls[0])
+        request(c, "check-ai-write", pages=[child["id"]])
+        other.send_json(dict(page=child["id"], user=mid))
+        assert other.receive_json()["page"] == child["id"]
+        request(c, "approve", id=card["id"], shared=True)
+        request(c, "check-ai-write", 409, pages=[child["id"]])
+        site.mock = Script(at_end(child["id"]), "有待确认的修改")
+        out = request(c, "generate", **append_req(pid, pages=[pid, child["id"]], prompt="在子页面加一行"))[-1]
+        assert "只读" in out["error"]
+    assert post(c, "sync")["doc"]["pages"][child["id"]]["blocks"] == child["blocks"]
+
+
+def test_review_depends_on_pages_actually_read(models):
+    from test_ai import sample_dashboard
+
+    _, c, site, _ = models
+    pid, did, links, rows = sample_dashboard(c)
+    site.mock = Script(call("read_page", dict(page_id=links[0])), at_end(pid), "请确认")
+    out = request(c, "generate", **append_req(pid, pages=[pid, *links], dbs=[did]))[-1]["finished"]
+    assert links[0] in out["sources"]
+    snap = post(c, "sync")
+    child = snap["doc"]["pages"][links[0]]
+    child["title"] = "来源已更新"
+    commit(c, snap, {child["id"]: child})
+    request(c, "approve", 409, id=out["plan"]["id"], shared=True)

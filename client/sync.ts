@@ -154,6 +154,7 @@ export class Sync {
   private focusTimer = 0
   private timer = 0
   private reason = ''
+  private pendingAiWrite = false
   private affected = new Set<string>()
   private fullCheck = false
   private status(value: string) {
@@ -354,6 +355,18 @@ export class Sync {
   private schedule(label: string) {
     S.editSerial++
     this.reason = label || '编辑笔记'
+    // A keystroke during the debounce interval can replace the display label.
+    if (
+      [
+        'AI · 替换选区',
+        'AI · 插入内容',
+        'AI 自动填充',
+        '插入 AI 回复',
+        '更新 AI 区块',
+        '完成会议速记',
+      ].includes(label)
+    )
+      this.pendingAiWrite = true
     this.status('saving')
     const was = this.dirty
     this.dirty = true
@@ -384,6 +397,10 @@ export class Sync {
         this.nextMeeting = undefined
       }
       Object.assign(data, { versions, delta: sent, request: uid(), label: this.reason.slice(0, 320) })
+      if (this.pendingAiWrite) {
+        data.aiWrite = true
+        this.pendingAiWrite = false
+      }
       this.pending = { body: data, serial: S.editSerial }
     }
     this.dirty = !!retry && retry.serial !== S.editSerial
@@ -782,13 +799,17 @@ export class Sync {
       }
       if (packet.events.includes('discussion') || packet.events.includes('ping')) S.team.socialEvent()
       if (packet.presence && packet.page === editing()?.id) {
+        const busy = this.online.some((peer) => peer.id !== this.info.user.id)
         this.online = packet.presence
+        if (busy !== this.online.some((peer) => peer.id !== this.info.user.id))
+          document.querySelector('[data-pane="chat"]')?.dispatchEvent(new Event('bl:presence'))
         S.team.paint()
       }
     }
     socket.onclose = () => {
       if (this.ended) return
       this.online = []
+      document.querySelector('[data-pane="chat"]')?.dispatchEvent(new Event('bl:presence'))
       S.team.paint()
       void this.refresh()
       window.setTimeout(() => this.connect(), 2200)

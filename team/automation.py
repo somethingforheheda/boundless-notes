@@ -8,10 +8,15 @@ from .access import Scope, account
 from .agents import Proposal, run_agent
 from .chat_trace import expire
 from .core import FULL, Problem, dump, load, need, now, text, uid
+from .portraits import RECIPE
 from .providers import gateway, reasoning_effort
 from .social import notify
 
 AVATARS = {"classic", "glasses", "cap", "earphones", "beret", "spark"}
+
+
+def valid_avatar(value):
+    return isinstance(value, str) and (value == "dawn" or value in AVATARS or bool(RECIPE.fullmatch(value)))
 
 
 def schedule_zone(name):
@@ -108,7 +113,7 @@ def manage(site, s, cmd, m):
     if cmd == "agent-save":
         name = text(m["name"], 60)
         avatar = m.get("avatar", old.get("avatar", "classic") if m.get("id") else "classic")
-        need(isinstance(avatar, str) and avatar in AVATARS, "请选择有效头像", 422)
+        need(valid_avatar(avatar), "请选择有效头像", 422)
         pages = m.get("pages", [])
         dbs = m.get("dbs", [])
         need(isinstance(pages, list) and isinstance(dbs, list) and len(pages) <= 25 and len(dbs) <= 4)

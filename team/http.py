@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import hashlib
 import json
 import os
 import secrets
@@ -16,7 +17,7 @@ from urllib.parse import urlsplit
 from anyio import CancelScope
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
@@ -369,6 +370,22 @@ def dispatch(site, r, m):
         if cmd == "feed":
             return dict(inbox=inbox(s))
         if cmd == "commit":
+            if m.get("aiWrite") is True or m.get("label") in (
+                "AI · 替换选区",
+                "AI · 插入内容",
+                "AI 自动填充",
+                "插入 AI 回复",
+                "更新 AI 区块",
+                "完成会议速记",
+            ):
+                from .ai_review import guard_write
+
+                delta = m.get("delta")
+                need(
+                    isinstance(delta, dict)
+                    and all(isinstance(delta.get(k, {}), dict) for k in ("pages", "dbs"))
+                )
+                guard_write(site, s, delta)
             result = save(s, m)
             if result.get("duplicate"):
                 snap = snapshot(s, m.get("since", 0), m.get("access", 0)) | {
@@ -694,6 +711,19 @@ async def mcp(r):
     return JSONResponse(result)
 
 
+_STATIC_ETAGS = {}
+
+
+def _static_etag(path):
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    tag = _STATIC_ETAGS.get(key)
+    if tag is None:
+        tag = f'"{hashlib.sha256(path.read_bytes()).hexdigest()[:24]}"'
+        _STATIC_ETAGS[key] = tag
+    return tag
+
+
 async def static(r):
     name = r.path_params["file"]
     if name in ("team.css", "team.js", "math.js"):
@@ -711,7 +741,14 @@ async def static(r):
     else:
         raise Problem("不存在", 404)
     need(path.is_file(), "请先执行 npm run build:team", 404)
-    return FileResponse(path)
+    etag = _static_etag(path)
+    headers = {"Cache-Control": "public, max-age=0, must-revalidate", "ETag": etag}
+    inm = r.headers.get("if-none-match", "")
+    if any(t.strip().removeprefix("W/") == etag for t in inm.split(",")):
+        return Response(status_code=304, headers=headers)
+    res = FileResponse(path, headers=headers)
+    res.headers["etag"] = etag
+    return res
 
 
 async def socket(ws):
@@ -765,9 +802,9 @@ def app_for(site):
             if os.environ.get("BOUNDLESS_DEBUG") == "1":
                 raise
             res = JSONResponse({"error": "数据格式不正确"}, 400)
+        res.headers.setdefault("Cache-Control", "no-store")
         res.headers.update(
             {
-                "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
                 "X-Frame-Options": "DENY",

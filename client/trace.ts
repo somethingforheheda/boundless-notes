@@ -67,7 +67,7 @@ export function trace(agent?: string, operations?: Data[], visit: Visit = S.navi
   const list = div('bl-trace-list')
   const caption = span({ class: 'truncate', role: 'status' }, '正在连接模型…')
   const head = h('summary', '', face(style, 24), caption, icon('right', 13))
-  const root = h('details', { class: 'bl-trace working', open: true }, head, list)
+  const root = h('details', { class: 'bl-trace working' }, head, list)
   const entries: Data[] = []
   let checklist: HTMLElement | undefined
   const updatePlan = (evt: Data) => {

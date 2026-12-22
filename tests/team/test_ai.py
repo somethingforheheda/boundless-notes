@@ -51,7 +51,8 @@ def test_egress():
         with pytest.raises(Problem):
             canonical(url)
     assert canonical("https://demo.example/v1/") == "https://demo.example/v1"
-    assert canonical("https://demo.example") == "https://demo.example/v1"
+    assert canonical("https://demo.example") == "https://demo.example"
+    assert canonical("https://demo.example/") == "https://demo.example"
     assert canonical("https://demo.example/a/v1") == "https://demo.example/a/v1"
 
 

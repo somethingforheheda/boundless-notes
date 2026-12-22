@@ -25,7 +25,7 @@ import {
 } from '../public/ui.js'
 import { pages, types, layouts, uid } from '../public/model.js'
 import { parseMarkdown, plain } from '../public/rich.js'
-import { ai, type Data } from './net'
+import { ai, type Data, checkAiWrite } from './net'
 import { attachFiles } from './attachments'
 import { face } from './agent-ui'
 import { previewStage, tools as actionNames, type Stage, type Draft } from './draft'
@@ -48,6 +48,7 @@ import {
   pageIntent,
   type QuickTask,
   routineTime,
+  requestScope,
   type ScopeChoice,
   type BlockPick,
 } from './page-context'
@@ -132,6 +133,11 @@ export function sourceChooser(
     },
   )
 }
+async function deleteChat(id: string) {
+  await update('delete-chat', { id })
+  document.dispatchEvent(new CustomEvent('bl:chat-deleted', { detail: id }))
+}
+
 export function historyChat() {
   void update()
     .then(() => {
@@ -176,7 +182,7 @@ export function historyChat() {
                         '删除这次对话？',
                         '无法从历史记录恢复。',
                         async () => {
-                          await update('delete-chat', { id: c.id })
+                          await deleteChat(c.id)
                           historyChat()
                         },
                         '删除',
@@ -683,16 +689,11 @@ function chatLayout(caption: string) {
     }
     head.className = wide ? 'bl-chat-top' : 'bl-row bl-chat-side-head'
     head.replaceChildren(
-      ...(wide
-        ? [
-            ib('panel', '打开侧边栏', () => sidebarClosed(false), 'bl-chat-nav', 19),
-            ib('left', '返回笔记', backToNote),
-          ]
-        : []),
+      ...(wide ? [ib('panel', '打开侧边栏', () => sidebarClosed(false), 'bl-chat-nav', 19)] : []),
       heading,
       grow(),
       ...tools,
-      ...(wide ? [] : [ib('x', '关闭面板', hide)]),
+      ib('expand', wide ? '返回笔记' : '收起面板', wide ? backToNote : hide, 'bl-chat-collapse'),
     )
     pane.classList.toggle('bl-chat-page', wide)
     pane.classList.toggle('bl-floating', !wide && floating)
@@ -747,59 +748,173 @@ export async function chat(sel?: Selection, options: Data = {}) {
   let uncertain: { id: string; key: string } | undefined
   const caption = agent ? cfg.agents.find((a: Data) => a.id === agent)?.name || '代理' : '无界 AI'
   const view = chatLayout(caption)
+  const onDeleted = (e: Event) => {
+    if ((e as CustomEvent).detail !== chatId || !paneLive(view.pane)) return
+    ctrl?.abort()
+    if (full) chatPage()
+    else void chat().catch(fail)
+  }
+  document.addEventListener('bl:chat-deleted', onDeleted)
+  view.pane.addEventListener('bl:closing', () => document.removeEventListener('bl:chat-deleted', onDeleted), {
+    once: true,
+  })
   let locator = ''
-  const copyId = ib(
-    'hash',
-    '复制会话 ID',
-    () => {
-      if (!locator) return toast('首条消息送达后就能复制会话 ID')
-      void copyText(locator)
-    },
-    'bl-copy-chat-id',
-    17,
-  ) as HTMLButtonElement
   function identify(id: string) {
     locator = id
-    copyId.dataset.tip = id ? '复制会话 ID' : '首条消息送达后可复制会话 ID'
-    copyId.setAttribute('aria-disabled', String(!id))
   }
   identify('')
-  function arrange(floating = !!pref.aiFloat) {
-    const dock = ib(
-      full ? 'panelRight' : 'maximize',
-      full ? '在侧栏继续' : '展开为整页对话',
-      () => movePane(!full),
-      'bl-dock',
+  function setViewMode(mode: 'side' | 'float' | 'full') {
+    if (mode === 'full') {
+      if (!full) movePane(true)
+      return
+    }
+    const wantFloat = mode === 'float'
+    pref.aiFloat = wantFloat
+    preferences()
+    if (full) {
+      movePane(false, false, wantFloat)
+      return
+    }
+    if (view.pane.classList.contains('bl-floating') !== wantFloat) {
+      changePane(view.pane, () => {
+        stage.close()
+        view.pane.classList.toggle('bl-floating', wantFloat)
+      })
+    }
+  }
+  function moreMenu(target: HTMLElement) {
+    const isFloating = !full && view.pane.classList.contains('bl-floating')
+    const wideScreen = matchMedia('(min-width:981px)').matches
+    const copyItem = item(
+      'hash',
+      '复制会话 ID',
+      () => {
+        if (!locator) return toast('首条消息送达后就能复制会话 ID')
+        void copyText(locator)
+      },
+      null,
+      'bl-copy-chat-id',
     )
-    const toolbar = [
-      ib('edit', '新建对话', () => (full ? chatPage() : void chat().catch(fail))),
-      ib('history', '对话历史', historyChat),
-      copyId,
-      ...(!full
-        ? [
-            ib(
-              'panelRight',
-              '切换侧栏或浮窗',
-              () => {
-                pref.aiFloat = !view.pane.classList.contains('bl-floating')
-                preferences()
-                changePane(view.pane, () => {
-                  stage.close()
-                  view.pane.classList.toggle('bl-floating', pref.aiFloat)
-                })
-              },
-              'bl-chat-float',
+    copyItem.setAttribute('aria-disabled', String(!locator))
+    pop(
+      target,
+      [
+        copyItem,
+        line(),
+        ...(wideScreen
+          ? [
+              item(
+                'panelRight',
+                '侧边栏',
+                () => setViewMode('side'),
+                !full && !isFloating ? icon('check', 15) : null,
+              ),
+              item('gallery', '浮动', () => setViewMode('float'), isFloating ? icon('check', 15) : null),
+              item('maximize', '全屏', () => setViewMode('full'), full ? icon('check', 15) : null),
+              line(),
+            ]
+          : []),
+        S.team.info.canCreate ? item('bulb', '选择代理', () => agentMenu(target)) : null,
+        item('settings', '模型与设置', () => settings()),
+      ],
+      { width: 204, align: 'right', sheet: true },
+    )
+  }
+  function historyMenu(target: HTMLElement) {
+    const find = input('', '搜索历史对话', () => drawList())
+    const list = div('bl-options')
+    const openSession = (id: string) => {
+      dismiss()
+      if (id === chatId) return
+      if (full) chatPage(id)
+      else void chat(undefined, { id }).catch(fail)
+    }
+    function drawList() {
+      list.replaceChildren()
+      const q = find.value.trim().toLowerCase()
+      const items = cfg.chats.filter((c: Data) => !q || (c.name || '').toLowerCase().includes(q))
+      for (const c of items) {
+        const edit = async (args: Data) => {
+          await update('edit-chat', { id: c.id, ...args })
+          if (c.id === chatId) renderIdentity()
+          drawList()
+        }
+        list.append(
+          row(
+            flex(
+              btn(
+                c.pinned ? 'star' : 'comment',
+                [
+                  span('truncate', c.name || '未命名对话'),
+                  grow(),
+                  c.id === chatId ? icon('check', 15) : null,
+                ],
+                () => openSession(c.id),
+                'item' + (c.id === chatId ? ' selected' : ''),
+              ),
             ),
-          ]
-        : []),
-      ib('settings', '设置模型', () => settings()),
-      dock,
+            ib('more', '管理对话', (e: Event, t: HTMLElement) => {
+              stop(e)
+              pop(
+                t,
+                [
+                  item('hash', '复制会话 ID', () => copyText(c.id)),
+                  item('star', c.pinned ? '取消置顶' : '置顶', () => edit({ pinned: !c.pinned })),
+                  item('pen', '重命名', () =>
+                    promptText('对话名称', c.name, async (name: string) => {
+                      await edit({ name })
+                    }),
+                  ),
+                  item('trash', '删除对话', () =>
+                    confirmAction(
+                      '删除这次对话？',
+                      '无法从历史记录恢复。',
+                      async () => {
+                        await deleteChat(c.id)
+                        drawList()
+                      },
+                      '删除',
+                      true,
+                    ),
+                  ),
+                ],
+                { width: 196, align: 'right' },
+              )
+            }),
+          ),
+        )
+      }
+      if (!list.childElementCount) list.append(sub(q ? '没有匹配的历史对话' : '暂无历史对话'))
+    }
+    drawList()
+    pop(
+      target,
+      [
+        find,
+        list,
+        line(),
+        item('edit', '开启新对话', () => {
+          dismiss()
+          if (full) chatPage()
+          else void chat().catch(fail)
+        }),
+      ],
+      { width: 300, focus: find, sheet: true, cls: 'bl-history-pop' },
+    )
+    void update().then(() => {
+      if (list.isConnected) drawList()
+    })
+  }
+  function arrange(floating = !!pref.aiFloat) {
+    const toolbar = [
+      ib('edit', '开启新对话', () => (full ? chatPage() : void chat().catch(fail))),
+      ib('more', '更多选项', (_: Event, t: HTMLElement) => moreMenu(t), 'bl-chat-more'),
     ]
     view.place(full, toolbar, floating)
   }
   enterPane(view.pane, () => arrange())
   // Move the existing nodes. Draft text, file handles and the active request stay in this tab.
-  function movePane(wide: boolean, openSource = false) {
+  function movePane(wide: boolean, openSource = false, floatAfter = false) {
     if (!paneLive(view.pane) || full === wide) return
     const restoreCaret = ask.capture()
     const scroll = ask.scrollTop
@@ -832,7 +947,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         )
       }
       full = wide
-      arrange(false)
+      arrange(floatAfter)
       composeLayout()
       draw()
       if (!openSource) {
@@ -962,6 +1077,49 @@ export async function chat(sel?: Selection, options: Data = {}) {
   const mark = btn(null, null, (_: Event, t: HTMLElement) => agentMenu(t), 'bl-chat-mark', '选择或自定义代理')
   const greeting = h('h1', '', '今日事，我来帮。')
   const profileSummary = sub()
+  function renameChatPop(target: HTMLElement) {
+    if (ctrl) return
+    if (!chatId) return toast('首条消息送达后可修改标题')
+    const current = cfg.chats.find((c: Data) => c.id === chatId)?.name || ''
+    let cancelled = false
+    let committed = false
+    const field = input(current, '输入对话标题', undefined, { maxlength: 80 })
+    const commit = async () => {
+      if (cancelled || committed) return
+      committed = true
+      const next = field.value.trim()
+      if (!next || next === current) return
+      try {
+        await update('edit-chat', { id: chatId, name: next })
+        if (paneLive(view.pane)) renderIdentity()
+      } catch (err) {
+        fail(err)
+      }
+    }
+    field.onkeydown = (e: KeyboardEvent) => {
+      if (e.isComposing) return
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        void commit()
+        dismiss()
+      } else if (e.key === 'Escape') {
+        cancelled = true
+        dismiss()
+      }
+    }
+    pop(target, [field], {
+      width: 276,
+      focus: field,
+      cls: 'bl-rename-pop',
+      close: () => {
+        void commit()
+      },
+    })
+    queueMicrotask(() => {
+      field.focus({ preventScroll: true })
+      field.select()
+    })
+  }
   function renderIdentity() {
     const person = cfg.agents.find((entry: Data) => entry.id === agent)
     const name = person?.name || '无界 AI'
@@ -974,18 +1132,42 @@ export async function chat(sel?: Selection, options: Data = {}) {
     mark.disabled = !!ctrl || !S.team.info.canCreate
     greeting.textContent = person ? name : '今日事，我来帮。'
     profileSummary.textContent = person?.description || ''
-    const heading = btn(
+    const activeChat = chatId ? cfg.chats.find((c: Data) => c.id === chatId) : null
+    const headingLabel = activeChat?.name || (person ? name : '新的 AI 对话')
+    const avatarBtn = btn(
       null,
-      [face(appearance, 22), span('truncate', name), S.team.info.canCreate ? icon('down', 13) : null],
-      (_: Event, t: HTMLElement) => agentMenu(t),
-      'btn bl-agent-pick',
-      '选择代理',
+      face(appearance, 22),
+      () => {
+        if (!S.team.info.canCreate) return
+        S.team.ai.agentEditor(person?.owner ? person : undefined, chooseAgent)
+      },
+      'bl-head-avatar',
+      person?.owner ? '编辑当前代理' : '新建或编辑代理',
     )
-    heading.disabled = mark.disabled
-    view.heading.replaceChildren(heading)
+    avatarBtn.disabled = !!ctrl || !S.team.info.canCreate
+    const titleBtn = btn(
+      null,
+      span('truncate', headingLabel),
+      (_: Event, t: HTMLElement) => renameChatPop(t),
+      'btn bl-head-title',
+      chatId ? '修改当前对话标题' : '首条消息送达后可修改标题',
+    )
+    titleBtn.disabled = !!ctrl
+    const historyBtn = ib(
+      'down',
+      '展开历史会话',
+      (_: Event, t: HTMLElement) => historyMenu(t),
+      'bl-head-history',
+      14,
+    )
+    historyBtn.disabled = !!ctrl
+    view.heading.replaceChildren(div('bl-head-group', avatarBtn, titleBtn, historyBtn))
   }
   let approval = 'ask'
-  const lockedApproval = () => cfg.defaults.approval === 'readonly' || !S.team.info.canCreate
+  const collaborating = () =>
+    !full && !!editing() && S.team.online.some((peer: Data) => peer.id !== S.team.info.user.id)
+  const lockedApproval = () =>
+    cfg.defaults.approval === 'readonly' || !S.team.info.canCreate || collaborating()
   const consents = new Map<string, string>()
   const consentTarget = () => (scope === 'off' ? '' : sourcePage()?.id || '')
   const policy = () =>
@@ -1046,9 +1228,11 @@ export async function chat(sel?: Selection, options: Data = {}) {
           line.setAttribute('aria-label', name)
           menu.append(line)
         }
-        const reason = lockedApproval()
-          ? '账号权限只允许读取'
-          : '新对话默认每次确认。审核模式仅在本次对话中生效。'
+        const reason = collaborating()
+          ? '其他人正在此页协作，离开后将恢复原有设置'
+          : lockedApproval()
+            ? '账号权限只允许读取'
+            : '新对话默认每次确认。审核模式仅在本次对话中生效。'
         pop(target, [menu, sub(reason)], { width: 318, above: true, sheet: true, cls: 'bl-approval-pop' })
       },
       'btn small bl-review' + (!full && policy() !== 'ask' ? ' explicit' : ''),
@@ -1073,8 +1257,9 @@ export async function chat(sel?: Selection, options: Data = {}) {
   const warn = () => {
     const src = sourceFor(ask.value)
     const planned = policy()
-    const detail =
-      quickTask === 'research'
+    const detail = collaborating()
+      ? '其他人正在此页协作 · AI 暂时只读'
+      : quickTask === 'research'
         ? '深度剖析 · 可调用只读子代理核对资料，按实际请求计费'
         : src.missing
           ? '请先在左侧拖选区块'
@@ -1228,7 +1413,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         }),
         line(),
         item('search', '其他页面或数据库', choose),
-        sub('整页包含可见正文和布局。子页正文、数据库记录和附件原件需单独添加。'),
+        sub('整页可按需读取子页和自有数据库。选区、仅排版和 @ 引用不会自动附带其他资料。'),
       ],
       { width: 308, above: true, sheet: true, cls: 'bl-approval-pop bl-scope-pop' },
     )
@@ -1292,7 +1477,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
     }
   }
   function draw() {
-    if (!wholePage || policy() === 'readonly') layoutOnly = false
+    if (!wholePage || (policy() === 'readonly' && !collaborating())) layoutOnly = false
     view.pane.classList.toggle('bl-readonly', policy() === 'readonly')
     renderIdentity()
     chips.replaceChildren()
@@ -1433,6 +1618,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
     if (entry.historyCompacted)
       body.append(sub('长对话已压缩 · 保留开头、近期问答及相关内容，原记录仍可查看'))
     if (entry.historyRestricted) body.append(sub('部分历史涉及受限来源，未发送给模型'))
+    if (entry.skippedRecords) body.append(sub('已跳过 ' + entry.skippedRecords + ' 条受保护记录'))
     const prose = richAnswer(entry.text)
     body.append(prose)
     if (entry.sources?.length || entry.citations?.length) {
@@ -1459,27 +1645,11 @@ export async function chat(sel?: Selection, options: Data = {}) {
         if (p) refs.append(quiet(title(p), () => visit(p), 'page'))
       }
       if (refs.children.length) {
-        if (refs.children.length > 4) {
-          const count = refs.children.length
-          const list = [...refs.children] as HTMLElement[]
-          const reveal = btn(
-            null,
-            null,
-            () => {
-              const expanded = reveal.getAttribute('aria-expanded') !== 'true'
-              for (const link of list.slice(4)) link.hidden = !expanded
-              reveal.setAttribute('aria-expanded', String(expanded))
-              reveal.textContent = expanded ? '收起来源' : '再显示 ' + (count - 4) + ' 个来源'
-            },
-            'btn small',
-          )
-          list.slice(4).forEach((link) => (link.hidden = true))
-          reveal.textContent = '再显示 ' + (count - 4) + ' 个来源'
-          reveal.setAttribute('aria-expanded', 'false')
-          refs.append(reveal)
-        }
+        const count = refs.children.length
         refs.classList.add('bl-answer-links')
-        body.append(sub('参考页面'), refs)
+        const summary = h('summary', '', icon('page', 13), span('', '参考页面 · ' + count), icon('right', 12))
+        const details = h('details', { class: 'bl-refs' }, summary, refs)
+        body.append(details)
       }
     }
     // A pre-upgrade reply may contain only a mockup. Attaching the original
@@ -1565,7 +1735,8 @@ export async function chat(sel?: Selection, options: Data = {}) {
       confirmAction(
         '插入「' + title(page) + '」？',
         '将在该页面末尾增加回复内容。能查看这页的人也能看到回复。',
-        () => {
+        async () => {
+          await checkAiWrite(page.id)
           const target = S.doc.pages[page.id]
           if (!canAppend(target)) return toast('此页不可编辑')
           change('插入 AI 回复', () => target.blocks.push(...parseMarkdown(entry.text)), true, target)
@@ -1606,17 +1777,28 @@ export async function chat(sel?: Selection, options: Data = {}) {
         choose()
         return
       }
-      const sentPages = [...approved]
-      const sentDbs = [...dbs]
       const selected = [ctx?.text, ...files.text()].filter(Boolean).join('\n')
       if (selected.length > 180000) throw Error('所选材料超过 18 万字，请减少文件后再试')
       const turn = agentTurn(policy(), forced, wantsSearch)
+      if (collaborating() && approval !== 'readonly') turn.transientReadOnly = true
       const profile = needModel('agent', chosenModel)
       const target = wantsSearch ? '' : source.id
       const design =
         !!target &&
         turn.approval !== 'readonly' &&
         (layoutOnly || (!!source.design && canDesign(S.doc.pages[target])))
+      const expanded = requestScope(
+        S.doc,
+        S.team.info.aiBlocked,
+        source.id,
+        !!target && !source.ids.length && !design && !layoutOnly && !source.design,
+        approved,
+        dbs,
+      )
+      const sentPages = expanded.pages
+      const sentDbs = expanded.dbs
+      if (expanded.omitted)
+        toast('已达范围上限，仅包含 ' + sentPages.length + ' 页和 ' + sentDbs.length + ' 个数据库')
       ctrl = new AbortController()
       draw()
       await clean()
@@ -1667,6 +1849,17 @@ export async function chat(sel?: Selection, options: Data = {}) {
             ),
           ),
         )
+      if (sentPages.length > (target ? 1 : 0) || sentDbs.length || expanded.omitted)
+        bubble.append(
+          sub(
+            '可按需读取 ' +
+              sentPages.length +
+              ' 页 · ' +
+              sentDbs.length +
+              ' 个数据库' +
+              (expanded.omitted ? ' · 部分来源超出上限' : ''),
+          ),
+        )
       if (files.names().length)
         bubble.prepend(
           div(
@@ -1689,6 +1882,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         wholePage: target || undefined,
         layoutOnly: design || undefined,
         dbs: sentDbs,
+        explicitDbs: [...dbs],
         search: wantsSearch,
         originPage: ctx?.page,
         remember: true,
@@ -1769,6 +1963,9 @@ export async function chat(sel?: Selection, options: Data = {}) {
         chatId = response.chat
         identify(chatId)
         if (full && chatId) history.replaceState(history.state, '', '#/ai/' + chatId)
+        void update().then(() => {
+          if (paneLive(view.pane)) renderIdentity()
+        })
         if (response.forgetPage) {
           consents.delete(response.forgetPage)
           draw()
@@ -1812,6 +2009,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
     }
   }
   view.pane.addEventListener('bl:models', draw)
+  view.pane.addEventListener('bl:presence', draw)
   function composeLayout() {
     selectors.classList.toggle('bl-chat-selectors', full)
     tools.classList.toggle('bl-chat-tools', full)

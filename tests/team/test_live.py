@@ -166,3 +166,17 @@ def test_proxy_origin_is_optional_and_browser_auth_remains_separate(server):
         ).status_code
         == 403
     )
+
+
+def test_static_assets_use_etag_revalidation_while_api_stays_no_store(server):
+    _, owner, _ = server
+    r = owner.get("/team.js")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "public, max-age=0, must-revalidate"
+    etag = r.headers["etag"]
+    assert etag.startswith('"') and etag.endswith('"')
+    assert owner.get("/team.js", headers={"If-None-Match": etag}).status_code == 304
+    assert owner.get("/team.js", headers={"If-None-Match": "W/" + etag}).status_code == 304
+    assert owner.get("/mode.json").headers["cache-control"] == "no-store"
+    assert owner.get("/").headers["cache-control"] == "no-store"
+    assert owner.post("/api/team", json={"action": "me"}).headers["cache-control"] == "no-store"

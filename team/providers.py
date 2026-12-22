@@ -63,11 +63,11 @@ def canonical(raw):
         and not parts.path.endswith(
             ("/chat/completions", "/responses", "/messages", "/models", "/audio/transcriptions")
         ),
-        "请填写 API 根地址，例如 https://example.org/v1",
+        "请填写 API 根地址，例如 https://example.org 或 https://example.org/v1",
         422,
     )
     return urlunsplit(
-        ("https", host + (":" + str(port) if port and port != 443 else ""), parts.path or "/v1", "", "")
+        ("https", host + (":" + str(port) if port and port != 443 else ""), parts.path, "", "")
     )
 
 

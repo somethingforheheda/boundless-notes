@@ -674,3 +674,111 @@ test('functional icons and dynamic database symbols always use SVG paths or circ
     else globalThis.Node = oldNode
   }
 })
+
+test('whole-page roots include owned embedded databases within permission and record limits', async () => {
+  const ctxBundle = await build({
+    entryPoints: ['client/page-context.ts'],
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const { ownedDatabasesForPages, expandPageSubtrees } = await import(
+    'data:text/javascript;base64,' + Buffer.from(ctxBundle.outputFiles[0].contents).toString('base64')
+  )
+  const doc = {
+    pages: {
+      root: {
+        id: 'root',
+        blocks: [
+          { type: 'page', page: 'library' },
+          { type: 'page', page: 'blocked' },
+        ],
+      },
+      library: {
+        id: 'library',
+        parent: 'root',
+        blocks: [
+          { type: 'text', html: 'intro' },
+          { type: 'page', page: 'nested' },
+          { type: 'database', db: 'db-owned' },
+          { type: 'database', db: 'db-linked', linked: true },
+          { type: 'database', db: 'db-other-owner' },
+          { type: 'database', db: 'db-huge' },
+          { type: 'database', db: 'db-trashed' },
+        ],
+      },
+      nested: {
+        id: 'nested',
+        parent: 'library',
+        blocks: [{ type: 'database', db: 'db-nested' }],
+      },
+      rec1: { id: 'rec1', parent: 'library', db: 'db-owned', blocks: [] },
+      blocked: {
+        id: 'blocked',
+        parent: 'root',
+        blocks: [{ type: 'database', db: 'db-blocked' }],
+      },
+      other: { id: 'other', blocks: [] },
+    },
+    dbs: {
+      'db-owned': { id: 'db-owned', page: 'library', order: ['rec1'] },
+      'db-nested': { id: 'db-nested', page: 'nested', order: ['r2'] },
+      'db-linked': { id: 'db-linked', page: 'other', order: ['r3'] },
+      'db-other-owner': { id: 'db-other-owner', page: 'other', order: ['r4'] },
+      'db-huge': { id: 'db-huge', page: 'library', order: Array.from({ length: 801 }, (_, i) => 'x' + i) },
+      'db-trashed': { id: 'db-trashed', page: 'library', trash: true, order: ['r5'] },
+      'db-blocked': { id: 'db-blocked', page: 'blocked', order: ['r6'] },
+    },
+  }
+  assert.deepEqual(ownedDatabasesForPages(doc, { blocked: true }, ['library', 'blocked']), ['db-owned'])
+  assert.deepEqual(ownedDatabasesForPages(doc, {}, ['library'], ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'], 6), [
+    'm1',
+    'm2',
+    'm3',
+    'm4',
+    'm5',
+    'm6',
+  ])
+  const expanded = expandPageSubtrees(doc, { blocked: true }, ['root'], ['root'])
+  assert.deepEqual(expanded.pages, ['root', 'library', 'nested'])
+  assert.deepEqual(expanded.dbs, ['db-owned', 'db-nested'])
+})
+
+test('only full page roots expand; manual pages, mentions, blocks and layout never import tables', async () => {
+  const out = await build({
+    entryPoints: ['client/page-context.ts'],
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const { requestScope } = await import(
+    'data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].contents).toString('base64')
+  )
+  const pages = {},
+    dbs = {}
+  const add = (id, parent) => {
+    pages[id] = { id, parent, blocks: [{ type: 'database', db: 't' + id }] }
+    dbs['t' + id] = { id: 't' + id, page: id, order: [] }
+  }
+  add('current')
+  add('mentioned')
+  add('other', 'mentioned')
+  const doc = { pages, dbs }
+  for (let i = 0; i < 48; i++) add('child' + i, 'current')
+  for (const current of ['current', '']) {
+    const x = requestScope(doc, {}, current, false, ['mentioned'], [])
+    assert.deepEqual(x.dbs, [])
+    assert.deepEqual(x.pages, current ? [current, 'mentioned'] : ['mentioned'])
+  }
+  const x = requestScope(doc, { child1: true }, 'current', true, ['mentioned'], ['tother'])
+  assert.deepEqual(x.pages.slice(0, 2), ['current', 'mentioned'])
+  assert.ok(!x.pages.includes('other') && !x.pages.includes('child1'))
+  assert.deepEqual(x.dbs.slice(0, 2), ['tother', 'tcurrent'])
+  assert.ok(!x.dbs.includes('tmentioned'))
+  assert.equal(x.pages.length, 40)
+  assert.equal(x.dbs.length, 20)
+  assert.ok(x.omitted > 0)
+  assert.throws(() => requestScope(doc, {}, 'current', true, Object.keys(pages), []), /40/)
+  assert.throws(() => requestScope(doc, {}, 'current', true, [], Object.keys(dbs)), /20/)
+  assert.throws(() => requestScope(doc, { mentioned: true }, 'current', false, ['mentioned'], []), /不可用/)
+})

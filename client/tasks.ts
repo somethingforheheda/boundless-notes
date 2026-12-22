@@ -15,10 +15,25 @@ import {
   prettyTime,
 } from '../public/ui.js'
 import { plain, parseMarkdown } from '../public/rich.js'
-import { ai, headers, receive, type Data, type Page, type Block, type Person } from './net'
-import { row, stack, button, action, sub, flex, badge, quiet, box, check, chooser, clean, elText } from './widgets'
+import { ai, headers, receive, type Data, type Page, type Block, type Person, checkAiWrite } from './net'
+import {
+  row,
+  stack,
+  button,
+  action,
+  sub,
+  flex,
+  badge,
+  quiet,
+  box,
+  check,
+  chooser,
+  clean,
+  elText,
+} from './widgets'
 import { sourceChooser, chatPage } from './chat'
 import { appearance, face, profiles } from './agent-ui'
+import { openAgentPortraitEditor } from './portrait-editor'
 import { cfg, settings, picker, active, stream, skills, effortPicker } from './ai-config'
 
 export async function agents(tabs?: HTMLElement) {
@@ -122,7 +137,9 @@ export async function agents(tabs?: HTMLElement) {
     list.append(div('bl-tip', '为常用任务保存指令与来源。可以让代理在指定时间或记录变化时生成私有草稿。'))
   const log = stack()
   for (const job of result.jobs) {
-    const status = ({ running: '执行中', queued: '排队中', failed: '未完成', done: '已完成' } as Data)[job.status]
+    const status = ({ running: '执行中', queued: '排队中', failed: '未完成', done: '已完成' } as Data)[
+      job.status
+    ]
     log.append(
       row(
         flex(job.name, sub(prettyTime(job.created, true), job.status === 'failed' ? ' · ' + job.info : '')),
@@ -169,7 +186,17 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
   const name = input(a?.name || '', '例如每周项目回顾')
   const description = input(a?.description || '', '一句话介绍擅长的任务')
   const instr = elText(a?.instruction || '', '任务、输出格式和边界', 5)
-  let look = appearance(a?.avatar)
+  const customizeLook = () =>
+    openAgentPortraitEditor(
+      look.value(),
+      name.value.trim() || (a?.id ? '编辑代理' : '新建代理'),
+      (recipe) => {
+        look.set(recipe)
+        open()
+      },
+      () => open(),
+    )
+  let look = appearance(a?.avatar, customizeLook)
   const portrait = div('', look.node)
   const confirmTemplate = div('bl-tip')
   confirmTemplate.hidden = true
@@ -180,7 +207,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       name.value = profile.name
       description.value = profile.description
       instr.value = profile.instruction
-      look = appearance(profile.avatar)
+      look = appearance(profile.avatar, customizeLook)
       portrait.replaceChildren(look.node)
     }
     if (name.value || description.value || instr.value) {
@@ -262,7 +289,10 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       hourCycle: 'h23',
     }).format(at)
     scheduleHint.textContent =
-      '首次运行 · ' + first + (repeatZone !== zone ? ' · ' + repeatZone : '') + (weekdays ? ' · 自动跳过周末' : '')
+      '首次运行 · ' +
+      first +
+      (repeatZone !== zone ? ' · ' + repeatZone : '') +
+      (weekdays ? ' · 自动跳过周末' : '')
   }
   next.oninput = nextRun
   const budget = h('input', {
@@ -332,7 +362,8 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       enabled: when !== 'manual' && enabled.querySelector('input').checked,
     })
     cfg.agents = saved.agents
-    if (routine) toast(enabled.querySelector('input').checked ? '定时任务已启用' : '已保存，任务当前处于暂停状态')
+    if (routine)
+      toast(enabled.querySelector('input').checked ? '定时任务已启用' : '已保存，任务当前处于暂停状态')
     if (activate) {
       closeModal()
       activate(saved.agents.find((agent: Data) => agent.id === saved.id))
@@ -607,6 +638,7 @@ export function meeting(p: Page) {
     const insert = action('插入当前页', async () => {
       await clean()
       if (!result.value.trim()) throw Error('请先生成或填写纪要')
+      await checkAiWrite(p.id)
       const live = S.doc.pages[p.id]
       if (!live || !S.team.canEdit(live)) throw Error('页面不可编辑')
       closeModal()

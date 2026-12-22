@@ -26,7 +26,8 @@ Keep passwords, private keys and model credentials out of chat.
 3. After setup, configure one persistent process using the same data directory. For a dedicated domain, add
    --origin https://<host>. Preserve Host, enable WebSocket upgrades for /live and /s/<code>/live,
    and pass streaming responses through the HTTPS reverse proxy without buffering.
-4. Verify unauthenticated requests cannot access notes or AI. Check collaboration connectivity.
+   Allow complete 4 MiB attachment chunks. Check import, sync and transcription limits separately.
+4. Verify unauthenticated requests cannot access private notes or AI. Test live collaboration and upload resumption.
    Report the URL, commit, storage paths, key backup procedure and rollback steps.
 ```
 
@@ -101,7 +102,22 @@ For a static deployment, run `python3 -B ops/standalone.py`. Serve `dist/boundle
 
 ## Work with an AI client
 
-The private endpoint supports a JSON API, a command-line client and a stdio MCP bridge. No additional listener or API key is required.
+### Built-in AI for teams
+
+In **AI & Models**, add a provider and check the Base URL before entering your API key. New and blank addresses default to [api.qijixing.fun](https://api.qijixing.fun). You can use another OpenAI-compatible HTTPS endpoint. Include `/v1` yourself if the provider requires it. Fetching models sends your key to the selected provider. Choose a model that supports tools and save.
+
+| Goal | How it works |
+| --- | --- |
+| Rewrite a paragraph | Select blocks in the editor. The selection does not automatically include databases on the page. |
+| Summarize a project | Attach the whole page in the sidebar. The agent receives its content and layout and can read permitted subpages and embedded records on demand. |
+| Compare notes | Type `@` to reference a page. Open the reference without losing the conversation. |
+| Keep editing | Remember approval for one page within the same account and chat. Simple text edits on that page can then proceed without repeated prompts. |
+
+While another member or anonymous visitor is on the same page, AI can answer questions but cannot edit it. Your previous approval setting resumes when they leave. Model settings, keys and conversations are private to each account. Anonymous visitors cannot use built-in AI.
+
+### MCP and the command line
+
+External MCP clients need a [personal token for the team edition](docs/team.md). The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
 
 ```sh
 python3 -B boundless.py info

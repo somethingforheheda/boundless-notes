@@ -3,7 +3,7 @@ import { h, icon, div, span, grow, btn, item, input, toast, fail, closeModal, st
 import { parseCell, setCell, empty, display, column, readOnly, same, clone } from '../public/model.js'
 import { plain } from '../public/rich.js'
 import { functionNames, compileFormula } from '../public/formula.js'
-import { type Data, type Page } from './net'
+import { type Data, type Page, checkAiWrite } from './net'
 import { cfg, update, settings, stream, active, needModel } from './ai-config'
 import {
   action,
@@ -176,9 +176,7 @@ function fill(ctx: Data, c: Data) {
     all.disabled = clear.disabled = running
   }
   function eligible() {
-    return pool.filter(
-      (p) => ids.has(p.id) && (overwrite.querySelector('input').checked || empty(stored(p))),
-    )
+    return pool.filter((p) => ids.has(p.id) && (overwrite.querySelector('input').checked || empty(stored(p))))
   }
   const run = action('生成预览', async () => {
     if (running) return
@@ -212,7 +210,8 @@ function fill(ctx: Data, c: Data) {
           ctrl.signal,
           () => {},
         )
-        const raw = c.type === 'title' ? result.answer.trim().replace(/\s*[\r\n]+\s*/g, ' ') : result.answer.trim()
+        const raw =
+          c.type === 'title' ? result.answer.trim().replace(/\s*[\r\n]+\s*/g, ' ') : result.answer.trim()
         const value = parseCell(S.doc, c, raw, { add: false })
         if (
           empty(value) ||
@@ -235,6 +234,7 @@ function fill(ctx: Data, c: Data) {
     await clean()
     const rows = eligible().filter((p) => results.has(p.id))
     if (!rows.length) throw Error('请先生成选中行的预览')
+    await checkAiWrite(db.page, ...rows.map((p) => p.id))
     const live = S.doc.dbs[db.id]
     if (!same(column(live, c.id), c)) throw Error('字段已更新，请重新生成')
     for (const p of rows) {
@@ -320,9 +320,7 @@ function databaseTools(ctx: Data) {
     return [
       item('plus', '新建自动化', () => agentEditor({ trigger: 'record', dbs: [db.id] })),
       item('routine', '安排定时任务', () => agentEditor({ trigger: 'schedule', dbs: [db.id] })),
-      existing.map((a: Data) =>
-        item('bolt', a.name, () => agentEditor(a), a.enabled ? '已启用' : '已暂停'),
-      ),
+      existing.map((a: Data) => item('bolt', a.name, () => agentEditor(a), a.enabled ? '已启用' : '已暂停')),
       item('settings', '管理代理与任务', () => settings('代理与任务')),
     ]
   }
