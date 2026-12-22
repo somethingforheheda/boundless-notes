@@ -2,7 +2,9 @@
 
 [README](README.md) · [安全说明](SECURITY.md) · [部署](docs/deploy.md)
 
-无界笔记使用浏览器原生模块、Python 3.9 以上的标准库和 SQLite。前端测试使用 Node.js 22 或更新版本。项目不需要安装 npm 或 pip 包。
+单人版使用浏览器原生模块、Python 3.9 以上的标准库和 SQLite。前端测试使用 Node.js 22 或更新版本。运行单人版无需安装 npm 或 pip 包。
+
+[团队版](docs/team.md)使用 Python 3.12 和 TypeScript。先在独立环境中安装 `requirements-team-dev.txt`，执行 `npm ci` 和 `npm run test:team`。`team/static/` 存放构建产物，发布源码时不提交该目录。
 
 ## 目录
 
@@ -15,6 +17,7 @@
 | `public/model.js`、`formula.js` | 文档结构、筛选、汇总、公式解释器 |
 | `public/storage.js`、`state.js`、`history.js` | 双存储、版本检查、重试、草稿与冲突处理 |
 | `public/media.js`、`transfer.js`、`archive.js`、`migration.js` | 媒体上传、播放器、备份、Markdown 和 ZIP |
+| `team/`、`client/` | 团队版账号、权限、实时协作、内置 AI 和浏览器界面 |
 | `server.py` | HTTP 服务、存储、分片上传、版本和备份 |
 | `notebook_api.py`、`boundless.py` | 操作定义、命令行以及 MCP 标准输入输出服务 |
 | `ops/` | 独立网页、发布包、校验、项目部署和备份工具 |

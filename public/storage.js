@@ -1,5 +1,6 @@
 import {uid,clone,same,validateDoc,safeURL,has} from './model.js'
 
+const prefix=()=>globalThis.boundlessPath||''
 const headers={'X-Boundless':'1'}
 const databaseName='inkstone-workspace-v1'
 const request=req=>new Promise((resolve,reject)=>{
@@ -20,7 +21,7 @@ function localDatabase(){
   return request(req)
 }
 async function api(path,options={}){
-  const res=await fetch('/api/'+path,{cache:'no-store',...options,headers:{...headers,...options.headers}})
+  const res=await fetch(prefix()+'/api/'+path,{cache:'no-store',...options,headers:{...headers,...(globalThis.boundlessActor?{'X-Actor':globalThis.boundlessActor}:{}),...options.headers}})
   if(res.status===401){document.dispatchEvent(new CustomEvent('ink:login-required'));throw Error('登录已过期，请重新登录')}
   if(res.status===409)return {conflict:true,...await res.json()}
   if(res.status===413)throw Error('文件或工作区超过大小限制')
@@ -36,10 +37,11 @@ async function putLocal(db,store,key,value){
 function postBlob(file,progress,signal,part=null){
   return new Promise((resolve,reject)=>{
     const xhr=new XMLHttpRequest()
-    xhr.open(part?'PUT':'POST',part?'/api/uploads/'+part.key:'/api/assets')
+    xhr.open(part?'PUT':'POST',prefix()+(part?'/api/uploads/'+part.key:'/api/assets'))
     if(part)xhr.setRequestHeader('Content-Range','bytes '+part.start+'-'+(part.start+file.size-1)+'/'+part.total)
     xhr.setRequestHeader('Content-Type',file.type||'application/octet-stream')
     xhr.setRequestHeader('X-Boundless','1')
+    if(globalThis.boundlessActor)xhr.setRequestHeader('X-Actor',globalThis.boundlessActor)
     xhr.responseType='json'
     xhr.upload.onprogress=event=>progress?.(event.loaded/(event.total||file.size||1))
     xhr.onerror=()=>reject(Error(part?'网络中断，重新选择同一文件可以续传':'网络中断，请重新上传'))
@@ -147,6 +149,7 @@ export class NotebookStore {
     return all.filter(x=>x.private===this.private&&x.tab!==this.tab).sort((a,b)=>b.time-a.time)
   }
   async upload(file,progress,signal){
+    if(this.config.team&&!this.config.upload)throw Error('此页面未开放附件上传')
     if(this.config.maxFile&&file.size>this.config.maxFile)throw Error('部署者设置的文件上限为 '+Math.round(this.config.maxFile/1048576)+' MB')
     if(!file.size)throw Error('文件为空')
     if((!file.type||file.type==='application/octet-stream')&&file.name){
@@ -171,7 +174,7 @@ export class NotebookStore {
     if(!/^[a-z0-9]{10,80}$/i.test(key))throw Error('附件编号无效')
     let blob
     if(this.private){
-      const r=await fetch('/api/assets/'+key,{headers})
+      const r=await fetch(prefix()+'/api/assets/'+key,{headers})
       if(r.ok)blob=await r.blob()
     }else blob=await this.readStore('assets',key)
     if(!blob)throw Error('找不到附件')
@@ -182,7 +185,7 @@ export class NotebookStore {
     if(media.url)return safeURL(media.url)
     const key=media.asset
     if(!/^[a-z0-9]{10,80}$/i.test(key))return ''
-    if(this.private)return '/api/assets/'+key
+    if(this.private)return prefix()+'/api/assets/'+key
     if(!this.urls.has(key)){
       this.urls.set(key,this.blob(key).then(blob=>URL.createObjectURL(blob)).catch(e=>{this.urls.delete(key);throw e}))
     }

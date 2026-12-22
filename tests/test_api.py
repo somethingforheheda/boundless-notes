@@ -218,7 +218,11 @@ class TestNoteAPI(unittest.TestCase):
             return m.dispatch(dict(jsonrpc='2.0',id='test',method=method,params=dict(_meta={
                 'io.modelcontextprotocol/protocolVersion':version,
                 'io.modelcontextprotocol/clientCapabilities':{}},**args)))
-        self.assertEqual(req('server/discover')['result']['resultType'],'complete')
+        for method in ('server/discover','tools/list'):
+            result=req(method)['result']
+            self.assertEqual(result['resultType'],'complete')
+            self.assertEqual(result['ttlMs'],0)
+            self.assertEqual(result['cacheScope'],'private')
         self.assertEqual(req('server/discover','2030-09-09')['error']['code'],-32022)
         self.assertEqual({tool['name'] for tool in req('tools/list')['result']['tools']},READS)
         self.assertEqual(req('tools/call',name='create_page',arguments={'title':'never'})['error']['code'],-32602)

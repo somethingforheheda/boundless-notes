@@ -1,10 +1,40 @@
 # Boundless
 
-[▶ Watch the 48-second demo](#48-second-demo) · [简体中文](README.md) · [MIT](LICENSE) · [Security](SECURITY.md)
+[▶ Watch the 48-second demo](#48-second-demo) · [简体中文](README.md) · [MIT](LICENSE) · [Security](SECURITY.md) · [Team edition and model setup (Chinese)](docs/team.md)
 
 Boundless is an open-source, self-hosted alternative to Notion with large file uploads and MCP support. Each database record opens as an editable page. Tables, boards, lists, galleries, calendars, timelines, charts and forms share the same data. Write in blocks, paste a spreadsheet range, attach media or use a local AI client to edit individual blocks.
 
 ## Copy this prompt to deploy with an AI agent
+
+Choose the team edition for invitations, real-time collaboration and built-in AI. The single-user prompt follows below.
+
+<details>
+<summary><strong>Team deployment prompt</strong></summary>
+
+```text
+Deploy the Boundless team edition over my existing SSH connection.
+Repository https://github.com/somethingforheheda/boundless-notes
+Read docs/team.md and SECURITY.md. Confirm the host, project directory and domain first.
+Identify existing data and back it up. Keep other projects untouched. Never reboot the host.
+Ask before installing software, creating credentials or changing shared services or security settings.
+Keep passwords, private keys and model credentials out of chat.
+
+1. Check out main and record the commit. Install requirements-team.txt in a Python 3.12 virtual environment.
+   With Node.js 22 or 24, run npm ci and npm run build:team. Compose and ops/deploy.py target the single-user edition.
+2. Use a separate persistent directory. Start python -m team --data <team-data-dir> --port 29664 on loopback.
+   Let me set up the owner through an SSH tunnel. If migration is needed, follow the guide using a copy.
+3. After setup, configure one persistent process using the same data directory. For a dedicated domain, add
+   --origin https://<host>. Preserve Host, enable WebSocket upgrades for /live and /s/<code>/live,
+   and pass streaming responses through the HTTPS reverse proxy without buffering.
+4. Verify unauthenticated requests cannot access notes or AI. Check collaboration connectivity.
+   Report the URL, commit, storage paths, key backup procedure and rollback steps.
+```
+
+[Team setup, models and migration (Chinese)](docs/team.md)
+
+</details>
+
+### Single-user deployment prompt
 
 Give the entire prompt to an agent that can run terminal commands and connect to your server over SSH. It will ask for any missing details. **Keep passwords and private keys out of chat.**
 
@@ -57,7 +87,7 @@ For a remote host, run the server there and open a tunnel on your computer.
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18644:127.0.0.1:18644 user@your-server
 ```
 
-Keep the private endpoint on loopback. Boundless uses the existing SSH connection and has no built-in account system. Any process that can access the private endpoint can read and modify the workspace. Use trusted hosts.
+Keep the private endpoint on loopback. The single-user private service uses the existing SSH connection and has no built-in account system. Any process that can access the private endpoint can read and modify the workspace. Use trusted hosts.
 
 ## Serve the browser edition
 
@@ -92,6 +122,6 @@ To upgrade from 1.0, stop writes, keep an independent backup and run `python3 -B
 
 ## Scope
 
-Boundless is a personal workspace. It has no team accounts, permissions, built-in AI chat or calendar integrations. Formulas support a documented subset. Video and audio formats depend on the browser. Uploads are limited by available storage and optional operator settings. For deployment details, including optional Linux Docker Compose, see [the deployment guide](docs/deploy.md).
+The [team edition](docs/team.md) adds invitation-only accounts, permissions, public links, real-time collaboration and built-in AI with per-account model settings. Use a separate data directory and follow the migration section of the team guide for an existing notebook. Calendar account sync is unavailable. Formulas support a documented subset. Video and audio formats depend on the browser. Uploads are limited by available storage and optional operator settings. For deployment details, including optional Linux Docker Compose, see [the deployment guide](docs/deploy.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and release packaging.

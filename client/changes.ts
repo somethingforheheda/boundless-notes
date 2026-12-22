@@ -1,0 +1,147 @@
+import type { Data } from './net'
+
+// The server does not permit a single action to erase a persisted page. Turn
+// undo of an insertion into a move to Trash. Redo restores the same stable ID.
+export function softUndo(
+  after: Data,
+  before: Data,
+  reverse: Data,
+  stored: (k: 'pages' | 'dbs', id: string) => boolean,
+) {
+  const stamp = Date.now()
+  const made = new Set(
+    Object.keys(reverse.pages || {}).filter((id) => reverse.pages[id] === null && stored('pages', id)),
+  )
+  for (const id of made) {
+    const p = after.pages[id]
+    before.pages[id] = { ...structuredClone(p), trash: stamp }
+    if (!p.db || !before.dbs[p.db]) continue
+    const db = before.dbs[p.db],
+      next = after.dbs[p.db]
+    // Record numbers are monotonic. Keep the reserved number and original position.
+    db.seq = Math.max(db.seq, next.seq)
+    const key = p.template ? 'templates' : 'order'
+    if (!db[key].includes(id)) db[key].splice(next[key].indexOf(id), 0, id)
+  }
+  for (const id in reverse.dbs) {
+    if (reverse.dbs[id] !== null || !stored('dbs', id)) continue
+    const db = (before.dbs[id] = structuredClone(after.dbs[id]))
+    if (made.has(db.page)) continue
+    const blocks = after.pages[db.page].blocks
+    const index = blocks.findIndex((b: Data) => b.db === id && !b.linked)
+    db.trash = stamp
+    db.removed = { block: blocks[index], index, rows: [...db.order, ...db.templates] }
+  }
+}
+// A workspace backup belongs to its source instance. Remap page and database
+// identifiers so that importing even the same backup twice creates independent
+// personal copies. Block IDs, property IDs and asset hashes are local references.
+export function privateCopy(source: Data, fresh: () => string) {
+  const pages: Data = {},
+    dbs: Data = {}
+  const mapping = (table: Data) => new Map(Object.keys(table).map((id) => [id, fresh()]))
+  const pids = mapping(source.pages),
+    dids = mapping(source.dbs)
+  const list = (ids: string[]) => ids.map((i) => pids.get(i)).filter(Boolean)
+  const html = (value: string) =>
+    value
+      .replace(/\s+(?:data-person|data-bl-private|contenteditable)=["'][^"']*["']/gi, '')
+      .replace(
+        /(href=["']#\/|data-ref=["'])([\w-]+)/g,
+        (_: string, k: string, id: string) => k + (pids.get(id) ?? 'unavailable'),
+      )
+  const remap = (block: Data) => {
+    delete block.agentId
+    if (block.type === 'table') block.cells = block.cells.map((row: string[]) => row.map(html))
+    if (block.page) block.page = pids.get(block.page)
+    if (block.db) block.db = dids.get(block.db)
+    if (block.html) block.html = html(block.html)
+    return !((['page', 'link'].includes(block.type) && !block.page) || (block.type === 'database' && !block.db))
+  }
+  for (const [id, val] of Object.entries<Data>(source.dbs)) {
+    const d = structuredClone(val)
+    d.id = dids.get(id)
+    d.page = pids.get(d.page)
+    if (!d.page) throw Error('备份缺少数据库所在页面')
+    d.order = list(d.order)
+    d.templates = list(d.templates)
+    if (d.default) d.default = pids.get(d.default)
+    for (const col of d.columns) {
+      if (col.target) col.target = dids.get(col.target)
+    }
+    if (d.removed) {
+      if (d.removed.block) remap(d.removed.block)
+      d.removed.rows = list(d.removed.rows || [])
+    }
+    dbs[d.id] = d
+  }
+  for (const [id, val] of Object.entries<Data>(source.pages)) {
+    const p = structuredClone(val)
+    p.id = pids.get(id)
+    p.parent = pids.get(p.parent) || null
+    p.blocks = p.blocks.filter(remap)
+    if (p.db) {
+      p.db = dids.get(p.db)
+      if (!dbs[p.db]) throw Error('备份缺少记录所属的数据库')
+      for (const col of dbs[p.db].columns) {
+        if (col.type === 'relation' && p.props[col.id]) p.props[col.id] = list(p.props[col.id])
+        // People in another installation cannot be granted access by an imported file.
+        if (col.type === 'person') delete p.props[col.id]
+      }
+    }
+    pages[p.id] = p
+  }
+  return {
+    pages,
+    dbs,
+    home: pids.get(source.home) || Object.keys(pages).find((id) => !pages[id].trash && !pages[id].parent),
+  }
+}
+type Token = { style: 'same' | 'ins' | 'del'; text: string }
+// Local preview, never a model call. Cap quadratic work on long rewrites.
+export function textDifference(before: string, after: string): Token[] {
+  const a = Array.from(before),
+    b = Array.from(after),
+    runs: Token[] = []
+  function put(style: Token['style'], text: string) {
+    if (!text) return
+    const last = runs.at(-1)
+    if (last?.style === style) last.text += text
+    else runs.push({ style, text })
+  }
+  let left = 0,
+    endA = a.length,
+    endB = b.length
+  while (left < endA && a[left] === b[left]) left++
+  while (endA > left && endB > left && a[endA - 1] === b[endB - 1]) {
+    endA--
+    endB--
+  }
+  put('same', a.slice(0, left).join(''))
+  const m = endA - left,
+    n = endB - left
+  if (m * n > 350000 || !m || !n) {
+    put('del', a.slice(left, endA).join(''))
+    put('ins', b.slice(left, endB).join(''))
+  } else {
+    const width = n + 1
+    const cost = new Uint32Array((m + 1) * width)
+    for (let i = m - 1; i >= 0; i--)
+      for (let j = n - 1; j >= 0; j--) {
+        const k = i * width + j
+        cost[k] = a[left + i] === b[left + j] ? 1 + cost[k + width + 1] : Math.max(cost[k + width], cost[k + 1])
+      }
+    let i = 0,
+      j = 0
+    while (i < m || j < n) {
+      const k = i * width + j
+      if (i < m && j < n && a[left + i] === b[left + j]) {
+        put('same', a[left + i++])
+        j++
+      } else if (i < m && (j === n || cost[k + width] >= cost[k + 1])) put('del', a[left + i++])
+      else put('ins', b[left + j++])
+    }
+  }
+  put('same', a.slice(endA).join(''))
+  return runs
+}

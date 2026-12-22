@@ -22,14 +22,17 @@
   .db-row,.block,.card-section,.db-header,.record-card{transition:background-color .12s,box-shadow .15s,opacity .14s}
   .motion-drag{opacity:.4!important}
   .card-section.drop-over{border-radius:10px}
-  .drop-after+.db-row,.drop-after+.block{translate:0 3px}
-  .drop-before,.drop-after+.db-row,.drop-after+.block{transition:translate .14s var(--settle)}
-  .drop-before:not(.db-cell):not(.side-page){translate:0 2px}
+  /* Animate the insertion line only. Moving a hit target makes a stationary
+     pointer alternate between that row and the seam directly above it. */
+  :is(.block,.db-row):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
+    animation:drop-line-in .11s var(--settle)
+  }
   .upload-progress{animation:motion-rise .22s var(--settle)}
   #tooltip:not([hidden]){animation:motion-rise .13s var(--settle)}
   .lightbox-stage img{transition:transform .22s var(--settle)}
   .lightbox-stage img:active{transition:none}
 }
+@keyframes drop-line-in{from{opacity:.58}to{opacity:1}}
 @keyframes draw-tick{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 @keyframes motion-rise{from{translate:0 5px;opacity:0}to{translate:0 0;opacity:1}}
 @media(hover:hover) and (prefers-reduced-motion:no-preference){
@@ -37,6 +40,8 @@
   :root:not([data-still]) .record-card:hover .card-preview img{scale:1.025}
 }
 .leaving,.leaving *{pointer-events:none!important}
+.surface-moving:is(#main,.peek-panel){overflow:clip;background:var(--bg)}
+.surface-moving.modal{overflow-anchor:none}
 .block-exit{position:fixed;overflow:hidden;pointer-events:none;z-index:28;font:16px/1.5 var(--sans);white-space:pre-wrap;color:var(--text)}
 #workspace.closed.side-moving #sidebar{display:flex;position:fixed;inset:0 auto 0 0;z-index:18;height:100dvh;pointer-events:none}
 #workspace.side-moving #sidebar{z-index:18;animation:none}
@@ -73,7 +78,7 @@
   .peek-bar{touch-action:pan-y}
   #pop:has(.motion-sheet):before{content:"";position:fixed;inset:0;background:var(--veil);z-index:69;animation:appear .17s ease}
   .dim:has(.motion-sheet){align-items:flex-end;padding:0}
-  .motion-sheet.popover,.motion-sheet.modal{position:fixed;top:auto!important;left:0!important;bottom:0;right:0;width:100%!important;max-width:none;margin:0;max-height:85dvh;border-radius:20px 20px 0 0;transform-origin:center bottom;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .motion-sheet.popover,.motion-sheet.modal{position:fixed;top:auto!important;left:0!important;bottom:0;right:0;width:100%!important;max-width:none;margin:0;max-height:min(var(--menu-height,100dvh),calc(100dvh - max(16px,env(safe-area-inset-top))));border-radius:20px 20px 0 0;transform-origin:center bottom;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
   .motion-sheet.popover{padding-inline:10px;padding-top:0}
   .motion-sheet .item{min-height:42px;font-size:15px}
   .sheet-handle{position:sticky;top:0;z-index:6;display:grid;place-items:center;height:25px;flex:none;touch-action:none;background:var(--pop)}
@@ -160,10 +165,8 @@
   .doc .block>.block-handle{opacity:0;width:24px;padding:0;justify-content:center}
   .doc .block>.block-handle>button{pointer-events:none}
   .doc .block>.block-handle>button:first-child{display:none}
-  .doc .block:has(>.rich:focus,>.rich-wrap>.rich:focus)>.block-handle,
-  .doc .block>.block-handle:focus-within,.doc .block.block-picked>.block-handle{opacity:1}
-  .doc .block:has(>.rich:focus,>.rich-wrap>.rich:focus)>.block-handle>.grip,
-  .doc .block>.block-handle:focus-within>.grip,.doc .block.block-picked>.block-handle>.grip{pointer-events:auto}
+  .doc .block>.block-handle:has(>button:focus-visible){opacity:1}
+  .doc .block>.block-handle>.grip:focus-visible{pointer-events:auto}
   .database .row-tools{display:none}
   .database.layout-table{--bleed:min(26px,var(--inset))}
   .database.selecting-rows .row-tools{display:flex;opacity:1;padding:0;width:var(--bleed);justify-content:center}

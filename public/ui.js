@@ -1,15 +1,18 @@
-import {initMotion,retire,cancelRetired,menuIn,modalIn,bindSheet,reveal} from './motion.js'
+import {initMotion,retire,cancelRetired,menuIn,modalIn,bindSheet,reveal,surfaceState} from './motion.js'
 import {icon} from './icons.js'
+import {panelViewport,panelPosition,lockPanel} from './panels.js'
+import {makePicker,closePicker} from './picker.js'
 import {clamp,safeURL,colors} from './model.js'
 export {icon}
 export const $=(selector,root=document)=>root.querySelector(selector)
 export const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
+const prefKey=()=>globalThis.boundlessPref||'inkstone-ui'
 let cached={}
-try{cached=JSON.parse(localStorage.getItem('inkstone-ui')||'{}')}catch{}
+try{cached=JSON.parse(localStorage.getItem(prefKey())||'{}')}catch{}
 export const pref=Object.assign({theme:'dark',lang:'zh',sidebar:270,collapsed:false,sections:{},open:['desk'],recent:['desk','tasks','jot','weekly','journal','guide','media','howtable'],views:{},width:720},cached)
 export const L=(zh,en)=>pref.lang==='zh'||en===undefined?zh:en
 export function preferences(){
-  try{localStorage.setItem('inkstone-ui',JSON.stringify(pref))}catch{}
+  try{localStorage.setItem(prefKey(),JSON.stringify(pref))}catch{}
   document.documentElement.dataset.theme=pref.theme==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):pref.theme
   document.documentElement.lang=L('zh-CN','en')
   document.documentElement.style.setProperty('--sidebar',clamp(pref.sidebar,204,480)+'px')
@@ -20,7 +23,12 @@ export function h(tag,props,...kids){
   if(typeof props==='string') e.className=props
   else if(props)for(const [key,v] of Object.entries(props)){
     if(v===null||v===undefined)continue
-    if(key==='style'&&typeof v==='object')Object.assign(e.style,v)
+    if(key==='style'&&typeof v==='object'){
+      for(const [prop,value] of Object.entries(v)){
+        if(prop.startsWith('--'))e.style.setProperty(prop,value)
+        else e.style[prop]=value
+      }
+    }
     else if(key==='dataset')Object.assign(e.dataset,v)
     else if(key==='class')e.className=v
     else if(key.startsWith('on')&&typeof v==='function')e.addEventListener(key.slice(2),v)
@@ -42,10 +50,17 @@ export const line=()=>h('div','line')
 export const label=(text,...children)=>div('menu-label',text,...children)
 export const note=t=>div('muted note',t)
 export const tip=(txt,shortcut)=>[txt,shortcut].filter(Boolean).join('\n')
+let currentAction=null
 export function btn(name,text,fn,cls='btn',tooltip='',size=17){
   const aria=(typeof text==='string'&&text)||tooltip.split('\n')[0]||(!text&&typeof name==='string'?name:null)
   const b=h('button',{type:'button',class:cls,'aria-label':aria,'data-tip':tooltip||null,
-    onclick:e=>{if(b.disabled)return;e.stopPropagation();fn?.(e,b)}},
+    onclick:e=>{
+      if(b.disabled)return
+      e.stopPropagation()
+      const prior=currentAction
+      currentAction=b
+      try{fn?.(e,b)}finally{currentAction=prior}
+    }},
     name?icon(name,size):null,typeof text==='string'&&text?span('truncate',text):text)
   return b
 }
@@ -67,14 +82,13 @@ export function input(value,placeholder='',change,opts={}){
     oninput:event=>{change?.(e.value,event);oninput?.(event)},onkeydown:event=>{if(!event.isComposing)onkeydown?.(event)}})
   return e
 }
-export function select(options,value,change,cls='input'){
-  const el=h('select',{class:cls,onchange:()=>change(el.value)},options.map(x=>{
-    const [key,title]=Array.isArray(x)?x:[x,x]
-    return h('option',{value:key,selected:String(key)===String(value)},title)
-  }))
-  return el
+export function select(options,value,change,cls='input',config={}){
+  return makePicker(h,L,options,value,change,cls,config)
 }
-export function field(title,control){return h('label','field',span('field-title',title),control)}
+export function field(title,control){
+  if(control?.matches?.('.picker:not([aria-label])')&&typeof title==='string')control.setAttribute('aria-label',title)
+  return h('label','field',span('field-title',title),control)
+}
 export function tag(name,color='gray',dot=false){
   const safe=colors.includes(color)?color:'gray'
   return span('tag color-'+safe+(dot?' status':''),dot?span('dot'):null,span('truncate',name))
@@ -87,59 +101,242 @@ export function checkbox(checked,fn,aria=L('选择','Select'),mixed=false){
   return h('input',{class:'tick',type:'checkbox',checked:!!checked,indeterminate:mixed,'aria-label':aria,onclick:e=>e.stopPropagation(),onchange:e=>fn(e.target.checked,e)})
 }
 export const stop=e=>{e.preventDefault();e.stopPropagation()}
+// Most callers pass a snapshot from pos() into a submenu. Keep the actual
+// opener as well: a second activation must close it before the click handler.
+const rectSources=new WeakMap()
 export function pos(target){
-  if(target instanceof Element||target instanceof Range)return target.getBoundingClientRect()
+  if(target instanceof Element||target instanceof Range){
+    const rect=target.getBoundingClientRect()
+    if(target instanceof Element)rectSources.set(rect,target)
+    return rect
+  }
   if(target&&target.clientX!=null)return {top:target.clientY,bottom:target.clientY,left:target.clientX,right:target.clientX,width:0,height:0}
   return target||{top:innerHeight/2,bottom:innerHeight/2,left:innerWidth/2,right:innerWidth/2,width:0,height:0}
 }
-let onDismiss=null,anchor=null,initialFocus=null
+let onDismiss=null,anchor=null,initialFocus=null,releaseMenu=null,releaseDialog=null,opener=null
+function isOpener(e){
+  return !!opener&&opener.isConnected&&opener.contains(e.target)&&!e.target.closest('#pop,.pick-layer')
+}
 export function dismiss(reason='close'){
-  const cb=onDismiss
-  onDismiss=null;anchor=null
-  if(reason==='replace'||reason==='scroll')$('#pop').replaceChildren()
+  closeFlyout(false,true)
+  closePicker()
+  const cb=onDismiss,trigger=opener
+  onDismiss=null
+  releaseMenu?.();releaseMenu=null;anchor=null;opener=null
+  if(reason==='replace')$('#pop').replaceChildren()
   else retire($('#pop'),'menu')
+  if(reason==='escape'&&trigger?.isConnected)trigger.focus({preventScroll:true})
   hideTip()
   cb?.(reason)
 }
+// A name edit may synchronously redraw a database in the interval between
+// closing one menu level and opening its child. Never reuse a stale button.
+function menuSource(rect){
+  const source=rectSources.get(rect)
+  if(!source||source.isConnected||!source.dataset.menuAction)return source
+  const root=source.closest('.database[data-block]')
+  if(!root)return source
+  const db=$$('.database[data-block]').find(el=>el.dataset.block===root.dataset.block&&el.dataset.db===root.dataset.db)
+  const replacement=db&&$$('[data-menu-action]',db).find(el=>el.dataset.menuAction===source.dataset.menuAction)
+  if(!replacement)return source
+  rectSources.set(rect,replacement)
+  return replacement
+}
 export function pop(target,children,opts={}){
   const r=pos(target)
-  const replacing=$('#pop').firstElementChild
-  const continuing=replacing&&(replacing.className==='popover '+(opts.cls||'')||replacing.classList.contains('motion-sheet'))
+  const prior=$('#pop').firstElementChild
+  const source=menuSource(r)
+  const button=source?.closest('button,[role=button]')||currentAction
+  const trigger=button?.isConnected&&!button.closest('#pop,#format')?button:null
+  // Refreshing typeahead results shouldn't run an entrance on every key.
+  const updating=prior&&prior.dataset.kind===(opts.cls||'')&&source===anchor&&
+    (source?.matches('input,textarea,[contenteditable]')||opts.cls==='slash-menu'||opts.cls==='mention-menu')
   dismiss('replace');cancelRetired('menu')
   $('#format')?.replaceChildren()
-  anchor=target
+  opener=trigger
+  anchor=source
   const box=div('popover '+(opts.cls||''),children)
+  box.dataset.kind=opts.cls||''
   box.setAttribute('role',opts.role||'dialog')
   if(opts.width)box.style.width=opts.width+'px'
   if(opts.sheet)bindSheet(box,dismiss)
   $('#pop').replaceChildren(box)
+  const unlock=lockPanel($('#pop'))
+  let previousExpanded=trigger?.getAttribute('aria-expanded')
+  trigger?.setAttribute('aria-expanded','true')
   onDismiss=opts.close
+  let frame=0
   const place=()=>{
-    const pad=8,b={width:box.offsetWidth,height:box.offsetHeight},gap=opts.gap??5
-    let left=opts.align==='right'?r.right-b.width:opts.align==='center'?r.left+(r.width-b.width)/2:r.left
-    let top=opts.over?r.top:r.bottom+gap
-    if(opts.side){
-      left=r.right+gap;top=r.top
-      if(left+b.width>innerWidth-pad)left=r.left-b.width-gap
-    }else if((opts.above||top+b.height>innerHeight-pad)&&r.top>Math.min(b.height,innerHeight-r.bottom))top=r.top-b.height-gap
-    left=clamp(left+(opts.x||0),pad,Math.max(pad,innerWidth-pad-b.width))
-    top=clamp(top+(opts.y||0),pad,Math.max(pad,innerHeight-pad-b.height))
-    Object.assign(box.style,{left:Math.round(left)+'px',top:Math.round(top)+'px'})
+    if(!box.isConnected||innerHeight<=1||innerWidth<=1)return
+    const view=panelViewport()
+    const bounds=anchor?.isConnected?anchor.getBoundingClientRect():r
+    const sheet=box.classList.contains('motion-sheet')
+    const limit=Math.max(0,view.height-16)
+    const css=box.style
+    css.setProperty('--menu-height',Math.floor(limit)+'px')
+    if(sheet){
+      css.bottom=Math.max(0,innerHeight-view.top-view.height)+'px'
+      return
+    }
+    css.maxWidth=Math.max(0,Math.floor(view.width-16))+'px'
+    const beside=opener?.dataset.menuAction==='view-settings'
+    const row=opts.alignRow
+    const sideOffset=row?.offsetHeight?Math.round((bounds.height-row.offsetHeight)/2-row.offsetTop):0
+    const p=panelPosition(bounds,view,box.offsetWidth,box.offsetHeight,{...opts,beside,sideOffset,reserve:!!opener})
+    css.setProperty('--menu-height',Math.floor(p.maxHeight)+'px')
+    css.left=Math.round(p.left)+'px'
+    css.top=Math.round(p.top)+'px'
+  }
+  const adjust=()=>{
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;place()})
+  }
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(adjust):null
+  observer?.observe(box)
+  if(source)observer?.observe(source)
+  const viewport=window.visualViewport
+  viewport?.addEventListener('resize',adjust)
+  viewport?.addEventListener('scroll',adjust)
+  const restore=button=>{
+    if(!button)return
+    if(previousExpanded==null)button.removeAttribute('aria-expanded')
+    else button.setAttribute('aria-expanded',previousExpanded)
+  }
+  // Live filters can replace their own chip, even temporarily removing the
+  // last value. Transfer the binding without closing or stealing input focus.
+  box.bindTrigger=next=>{
+    if(!next?.isConnected||next===opener||box!==$('#pop').firstElementChild)return
+    restore(opener)
+    if(anchor)observer?.unobserve?.(anchor)
+    opener=anchor=next
+    rectSources.set(r,next)
+    previousExpanded=opener.getAttribute('aria-expanded')
+    opener.setAttribute('aria-expanded','true')
+    observer?.observe(next)
+    adjust()
+  }
+  releaseMenu=()=>{
+    unlock()
+    observer?.disconnect()
+    cancelAnimationFrame(frame)
+    viewport?.removeEventListener('resize',adjust)
+    viewport?.removeEventListener('scroll',adjust)
+    restore(opener)
   }
   place()
-  if(!continuing)menuIn(box,r)
+  if(!updating)menuIn(box,r)
   if(opts.focus)focusSoon(opts.focus===true?$('input,textarea,[contenteditable]',box):opts.focus,opts.select)
   if(opts.arrows!==false)menuKeys(box,!!opts.active)
   box.reposition=place
   return box
 }
 export const hasPop=()=>!!$('#pop').firstChild
+// Settings switches can redraw their whole toolbar while the menu stays
+// open. Only an explicitly identified action in the same root may take over.
+export function rebindMenu(previous,next){
+  if(!opener||!previous.contains(opener)||!opener.dataset.menuAction)return
+  const replacement=$$('[data-menu-action]',next).find(b=>b.dataset.menuAction===opener.dataset.menuAction)
+  if(replacement)$('#pop').firstElementChild?.bindTrigger(replacement)
+}
+let flyout=null,flyoutId=0
+function closeFlyout(focus=false,immediate=false){
+  if(!flyout)return
+  const {button,layer,dispose}=flyout
+  flyout=null
+  dispose()
+  button.removeAttribute('aria-controls')
+  button.setAttribute('aria-expanded','false')
+  if(focus&&button.isConnected)button.focus({preventScroll:true})
+  if(!immediate&&!layer.querySelector('.submenu-inline'))retire(layer,'flyout')
+  layer.remove()
+}
+// Database column menus have one level of secondary choices. Hover, click
+// and keyboard navigation open the same options. Phones expand them inline.
+export function submenu(name,text,children){
+  let timer=0
+  const clear=()=>clearTimeout(timer)
+  const button=btn(name,text,()=>{
+    clear()
+    if(flyout?.button===button)closeFlyout(true)
+    else open(false)
+  },'item submenu-trigger')
+  button.append(grow(),icon('right',14))
+  button.setAttribute('aria-expanded','false')
+  button.setAttribute('aria-haspopup','dialog')
+  function open(focus){
+    clear()
+    if(!button.isConnected||!button.closest('#pop'))return
+    if(flyout?.button===button){
+      if(focus)flyout.panel.querySelector('button')?.focus({preventScroll:true})
+      return
+    }
+    closeFlyout(false,true)
+    cancelRetired('flyout')
+    const inline=!!button.closest('.motion-sheet')||matchMedia('(max-width:680px)').matches
+    const panel=div(inline?'submenu-inline':'popover submenu-pop',children())
+    panel.id='menu-options-'+(++flyoutId)
+    panel.setAttribute('role','dialog')
+    panel.setAttribute('aria-label',text)
+    button.setAttribute('aria-controls',panel.id)
+    button.setAttribute('aria-expanded','true')
+    const layer=div('submenu-layer',panel)
+    if(inline)button.after(layer)
+    else $('#pop').append(layer)
+    const reposition=()=>{
+      if(!button.isConnected||!panel.isConnected)return closeFlyout()
+      if(inline)return
+      const view=panelViewport(),r=pos(button)
+      panel.style.setProperty('--menu-height',Math.max(0,view.height-16)+'px')
+      panel.style.maxWidth=Math.max(0,view.width-16)+'px'
+      const p=panelPosition(r,view,panel.offsetWidth,panel.offsetHeight,{side:true,gap:4})
+      panel.style.left=Math.round(p.left)+'px'
+      panel.style.top=Math.round(p.top)+'px'
+    }
+    const root=button.closest('.popover')
+    root.addEventListener('scroll',reposition)
+    window.addEventListener('resize',reposition)
+    flyout={button,panel,layer,dispose(){
+      clear()
+      root.removeEventListener('scroll',reposition)
+      window.removeEventListener('resize',reposition)
+    }}
+    if(inline){
+      reveal(panel,0,-5)
+      panel.scrollIntoView({block:'nearest',inline:'nearest'})
+    }else{
+      reposition()
+      menuIn(panel,pos(button))
+      panel.onpointerenter=clear
+      panel.onpointerleave=leave
+      menuKeys(panel)
+    }
+    panel.onkeydown=e=>{
+      if(e.key==='ArrowLeft'&&!e.isComposing){stop(e);closeFlyout(true)}
+    }
+    if(focus)$('button',panel)?.focus({preventScroll:true})
+  }
+  function leave(e){
+    clear()
+    if(e.pointerType==='mouse'&&flyout?.button===button)timer=setTimeout(()=>{
+      if(flyout?.button===button&&!flyout.panel.matches(':focus-within'))closeFlyout()
+    },205)
+  }
+  button.onpointerenter=e=>{
+    clear()
+    if(e.pointerType==='mouse'&&!button.closest('.motion-sheet'))timer=setTimeout(()=>open(false),145)
+  }
+  button.onpointerleave=leave
+  button.onkeydown=e=>{
+    if(e.key==='ArrowRight'&&!e.isComposing){stop(e);open(true)}
+    else if(e.key==='ArrowLeft'&&flyout?.button===button){stop(e);closeFlyout(true)}
+  }
+  return button
+}
 export function menuKeys(root,active=false){
   const controls=()=>$$('.item:not(:disabled)',root).filter(x=>x.offsetHeight>0)
   if(active)controls()[0]?.classList.add('current')
   root.addEventListener('pointermove',()=>$('.current',root)?.classList.remove('current'),{once:true})
   root.addEventListener('keydown',event=>{
-    if(event.isComposing||event.defaultPrevented||event.target.matches('select,textarea,input[type=date],input[type=number]'))return
+    if(event.isComposing||event.defaultPrevented||event.target.matches('.picker,textarea,input[type=date],input[type=number]'))return
     if(!['ArrowUp','ArrowDown','Enter'].includes(event.key))return
     const items=controls()
     if(!items.length)return
@@ -160,12 +357,14 @@ let afterModal=null
 export function closeModal(){
   dismiss()
   const cb=afterModal;afterModal=null
+  releaseDialog?.();releaseDialog=null
   retire($('#dialog'),'modal')
   if(initialFocus?.isConnected)initialFocus.focus({preventScroll:true})
   initialFocus=null
   cb?.()
 }
 export function modal(children,opts={}){
+  const prior=isModal()?surfaceState($('#dialog .modal')):null
   if(isModal())closeModal()
   dismiss()
   $('#format')?.replaceChildren()
@@ -176,7 +375,8 @@ export function modal(children,opts={}){
   cancelRetired('modal')
   if(!opts.strict&&!opts.focus&&!opts.cls&&!box.querySelector('input,textarea'))bindSheet(box,closeModal)
   $('#dialog').replaceChildren(dim)
-  modalIn(dim,box)
+  releaseDialog=lockPanel(box)
+  modalIn(dim,box,prior)
   afterModal=opts.close
   const dest=opts.focus===false?box:opts.focus||$('input,textarea',box)||box
   focusSoon(dest,opts.select)
@@ -185,7 +385,7 @@ export function modal(children,opts={}){
 }
 export const modalHead=(title)=>div('modal-head',h('h2','',title),grow(),ib('x',L('关闭','Close'),closeModal))
 export function confirmAction(title,body,run,ok=L('确认','Confirm'),danger=false){
-  const submit=btn(null,ok,()=>{closeModal();run()},danger?'btn danger-fill':'btn primary')
+  const submit=btn(null,ok,()=>{closeModal();const task=run();if(task?.catch)task.catch(fail)},danger?'btn danger-fill':'btn primary')
   modal([modalHead(title),div('modal-body',body),div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),submit)],{width:410,title,focus:false})
 }
 export function promptText(title,initial,save,placeholder='',multiline=false){
@@ -196,7 +396,12 @@ export function promptText(title,initial,save,placeholder='',multiline=false){
 }
 export function focusSoon(e,select=false){
   if(!e)return
-  queueMicrotask(()=>{if(e.isConnected){e.focus({preventScroll:true});if(select)e.select?.()}})
+  queueMicrotask(()=>{
+    // A closing popover can still be connected for its exit animation.
+    if(!e.isConnected||e.closest?.('[inert],.leaving,[aria-hidden=true]'))return
+    e.focus({preventScroll:true})
+    if(select)e.select?.()
+  })
 }
 let toastTimer
 export function toast(text,action,fn,duration=3200){
@@ -281,12 +486,19 @@ export function initUI(){
   window.addEventListener('resize',()=>{if(hasPop())$('#pop').firstChild.reposition?.()})
   document.addEventListener('pointerdown',e=>{
     hideTip()
+    if(e.target.closest('.pick-layer')||isOpener(e))return
+    if(flyout&&!flyout.button.contains(e.target)&&!flyout.layer.contains(e.target))closeFlyout()
     if(hasPop()&&e.target===$('#pop')){stop(e);dismiss('outside');return}
     if(!e.target.closest('#pop,#format')&&hasPop())dismiss('outside')
   },true)
+  document.addEventListener('click',e=>{
+    if(!isOpener(e))return
+    stop(e)
+    dismiss('toggle')
+  },true)
   document.addEventListener('scroll',e=>{
     hideTip()
-    if(hasPop()&&anchor instanceof Element&&e.target instanceof Element&&e.target.contains(anchor)&&!e.target.closest('#pop'))dismiss('scroll')
+    if(hasPop()&&anchor instanceof Element&&e.target instanceof Element&&e.target.contains(anchor)&&!e.target.closest('#pop'))$('#pop').firstChild.reposition?.()
   },true)
   document.addEventListener('pointerover',e=>{
     const target=e.target.closest?.('[data-tip]')
@@ -310,10 +522,11 @@ export function initUI(){
     if(e.isComposing||e.defaultPrevented)return
     if(e.key==='Escape'&&(hasPop()||isModal())){
       stop(e)
-      if(hasPop())dismiss('escape')
+      if(flyout)closeFlyout(true)
+      else if(hasPop())dismiss('escape')
       else if(!$('#dialog .strict'))closeModal()
     }else if(e.key==='Tab'&&isModal()&&!hasPop()){
-      const controls=$$('button:not(:disabled),input,textarea,select,[tabindex="0"]',$('#dialog')).filter(x=>x.offsetHeight)
+      const controls=$$('button:not(:disabled),input,textarea,select,[tabindex="0"]',$('#dialog')).filter(x=>x.offsetHeight&&!x.closest('[inert]'))
       if(e.shiftKey&&controls[0]===document.activeElement){stop(e);controls.at(-1)?.focus()}
       else if(!e.shiftKey&&controls.at(-1)===document.activeElement){stop(e);controls[0]?.focus()}
     }

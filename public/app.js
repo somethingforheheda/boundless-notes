@@ -8,14 +8,26 @@ import {caret} from './rich.js'
 import {setupTransfer} from './transfer.js'
 import {reconcileUploads} from './media.js'
 
-import {peekIn,peekOut,reveal,editorPositions,editorMove,setupBack} from './motion.js'
+import {peekIn,peekOut,reveal,editorPositions,editorMove,setupBack,surfaceState,morphSurface,databaseBefore,databaseAfter} from './motion.js'
 const small=()=>matchMedia('(max-width:760px)').matches
 function route(){
   const [id,params]=location.hash.replace(/^#\/?/,'').split('?')
+  if(S.team&&!S.team.public&&/^ai\/[a-zA-Z0-9_-]*$/.test(id)){
+    if(!page())navigate(currentHome(),{history:false})
+    S.team.ai.chatPage(id.slice(3),true)
+    return
+  }
   const args=new URLSearchParams(params)
   const p=Object.hasOwn(S.doc.pages,id)?S.doc.pages[id]:null
   const view=args.get('view'),block=args.get('block')
   if(p&&!trashed(S.doc,p)){
+    if(S.team?.ai.inChatPage()&&S.pageId===p.id&&!params&&!S.expanded){
+      S.team.ai.leaveChatPage()
+      S.team.visit(p)
+      if(small())sidebarClosed(true)
+      reveal($('#scroll').firstElementChild,0,5,190)
+      return
+    }
     if(view&&block&&p.blocks.find(b=>b.id===block)?.views?.some(v=>v.id===view)){pref.views[block]=view;preferences()}
     navigate(p,{block,history:false,expanded:args.get('db')})
   }else navigate(currentHome(),{replace:true})
@@ -26,6 +38,7 @@ function currentHome(){
 }
 let peekRevision=0,peekOrigin=null
 function navigate(p,opts={}){
+  S.team?.ai.leaveChatPage()
   clearTimeout(S.hoverTimer)
   S.releaseBlocks?.()
   if(S.pageId!==p?.id)S.store.release()
@@ -34,6 +47,7 @@ function navigate(p,opts={}){
   if(p&&trashed(S.doc,p))p=currentHome()
   S.peekId=null;S.peekFrom=null;S.expanded=null;S.cell=null;S.rows.clear()
   S.pageId=p?.id||null
+  S.team?.visit(p)
   recordVisit(p&&!p.template&&opts.history!==false?p.id:null,opts.fromRecents)
   if(p){
     if(!p.template&&opts.history!==false){
@@ -45,14 +59,15 @@ function navigate(p,opts={}){
   }
   $('#workspace').classList.remove('float')
   if(small())sidebarClosed(true)
-  S.render('reset')
+  const matched=S.render('reset',opts.block)
   if(p&&opts.focus)queueMicrotask(()=>caret($('.page-title',$('#scroll')),'all'))
-  if(p&&opts.block)requestAnimationFrame(()=>jumpTo(p,opts.block))
+  if(p&&opts.block&&!matched)requestAnimationFrame(()=>jumpTo(p,opts.block))
 }
 function expandDB(p,b){
   if(S.expanded){navigate(p,{block:b.id});return}
   if(S.peekId)S.peekId=null
   S.pageId=p.id;S.expanded=b;S.cell=null
+  S.team?.ai.contextChanged?.()
   history.pushState({boundlessBack:true},'',locationFor(p,{db:b.id}))
   S.render('reset')
 }
@@ -60,6 +75,7 @@ function closePeek(){
   if(!S.peekId)return
   dismiss()
   S.peekId=null;S.peekFrom=null;S.cell=null
+  S.team?.ai.contextChanged?.()
   peekOut($('#peek'))
   if(peekRevision!==S.editSerial)render()
   else $$('.db-cell.focused,.db-cell.in-range').forEach(el=>el.classList.remove('focused','in-range'))
@@ -69,9 +85,10 @@ function closePeek(){
 function openRow(p,opts={}){
   if(!p||trashed(S.doc,p))return
   dismiss()
-  if(opts.mode==='full'||p.id===S.pageId||!p.db)return navigate(p,opts)
+  if(S.team?.ai.inChatPage()||opts.mode==='full'||p.id===S.pageId||!p.db)return navigate(p,opts)
   if(!S.peekId){peekRevision=S.editSerial;peekOrigin=document.activeElement}
   S.peekId=p.id
+  S.team?.ai.contextChanged?.()
   S.peekMode=opts.mode||S.peekMode||'side'
   S.peekFrom=opts.ctx?.b.id||null
   S.cell=null
@@ -91,9 +108,23 @@ function renderPeek(){
   const previous=$('.peek-scroll',root)
   const prevTop=previous?.querySelector('[data-doc]')?.dataset.doc===p.id?previous.scrollTop:0
   const center=S.peekMode==='center'
+  const prior=previous&&previous.closest('.peek-overlay')?.classList.contains('center')!==center?surfaceState(previous.closest('.peek-panel')):null
+  const expand=()=>{
+    const before=surfaceState(panel)
+    const body=$('.peek-scroll',panel),scrollTop=body.scrollTop
+    const offset=($('.page-content',body)?.getBoundingClientRect().top||0)-body.getBoundingClientRect().top
+    peekOut(root,true)
+    navigate(p)
+    const dest=$('#scroll')
+    if(scrollTop>0){
+      const y=($('.page-content',dest)?.getBoundingClientRect().top||0)-dest.getBoundingClientRect().top
+      dest.scrollTop=Math.max(0,y-offset)
+    }
+    morphSurface($('#main'),before,410)
+  }
   const bar=div('peek-bar',
     ib(center?'x':'expand',tip(L('关闭','Close'),'Esc'),closePeek),
-    ib('maximize',L('整页打开','Open as full page'),()=>navigate(p)),
+    ib('maximize',L('整页打开','Open as full page'),expand),
     ib(center?'panelRight':'panel',L('切换预览方式','Change peek mode'),()=>{S.peekMode=center?'side':'center';renderPeek()}),
     ib('up',L('上一条','Previous page'),()=>stepPeek(-1),'desktop',16),ib('down',L('下一条','Next page'),()=>stepPeek(1),'desktop',16),
     grow(),topActions(p))
@@ -106,7 +137,7 @@ function renderPeek(){
   const overlay=h('div',{class:'peek-overlay'+(center?' center':''),onpointerdown:e=>{if(e.target===overlay){e.preventDefault();closePeek()}}},panel)
   root.replaceChildren(overlay)
   if(prevTop)$('#peek .peek-scroll').scrollTop=prevTop
-  peekIn(overlay,center,p.id,closePeek)
+  peekIn(overlay,center,p.id,closePeek,prior)
 }
 let titleObserver
 function followTitle(scroll){
@@ -120,7 +151,7 @@ function followTitle(scroll){
   },{root:scroll})
   titleObserver.observe(title)
 }
-function render(mode=true){
+function render(mode=true,target){
   if(!S.doc)return
   reconcileUploads()
   if(typeof mode==='string'&&mode.startsWith('db:')){
@@ -128,18 +159,26 @@ function render(mode=true){
   }
   if(trashed(S.doc,page()))S.pageId=currentHome()?.id||null
   const p=page()
-  renderSidebar();renderBar()
+  const scroll=$('#scroll')
+  const database=mode==='reset'?databaseBefore(scroll,p?.id,S.expanded?.id,target):null
+  const current=database&&S.context(database.id)
+  // Changing the size of the same database only changes the current page
+  // marker. Do not rebuild the entire sidebar or measure every recent row.
+  if(current&&current.p===p&&current.revision===S.rev&&current.serial===S.editSerial&&current.access===S.team?.access&&
+    (!pref.recent.length||$('#sidebar .recent-pages .side-page')?.dataset.page===pref.recent[0])){
+    for(const row of $$('#sidebar .side-page'))row.classList.toggle('active',row.dataset.page===p.id&&!S.expanded)
+  }else renderSidebar()
+  renderBar()
   if(mode==='nav'){
     if(S.peekId)renderPeek()
     return
   }
   S.releaseBlocks?.()
-  const scroll=$('#scroll')
   const top=mode==='reset'?0:scroll.scrollTop,prev=mode==='reset'?0:$('#peek .peek-scroll')?.scrollTop||0
   const before=mode==='reset'?null:editorPositions(scroll)
   const beforePeek=S.peekId&&mode!=='reset'?editorPositions($('#peek')):null
-  const offsets=new Map($$('[data-scroll-key]').map(x=>[x.dataset.scrollKey,x.scrollLeft]))
-  S.clearContexts()
+  const offsets=mode==='reset'?null:new Map($$('[data-scroll-key]').map(x=>[x.dataset.scrollKey,x.scrollLeft]))
+  S.clearContexts(database?.id)
   if(!p){
     scroll.replaceChildren(div('empty-state',icon('page',39),L('还没有页面','No pages yet'),btn('plus',L('新建页面','New page'),()=>S.newPage(),'btn primary')))
   }else{
@@ -150,12 +189,13 @@ function render(mode=true){
     }else scroll.replaceChildren(documentView(p))
   }
   renderPeek()
-  if(mode!=='reset')for(const el of $$('[data-scroll-key]'))el.scrollLeft=offsets.get(el.dataset.scrollKey)||0
+  if(offsets)for(const el of $$('[data-scroll-key]'))el.scrollLeft=offsets.get(el.dataset.scrollKey)||0
   scroll.scrollTop=top
   followTitle(scroll)
   if(S.peekId&&$('#peek .peek-scroll'))$('#peek .peek-scroll').scrollTop=prev
   if(mode==='reset'){
     scroll.style.translate=''
+    if(databaseAfter(scroll,database))return true
     reveal(scroll.firstElementChild,small()?12:0,small()?0:7,225)
   }
   else{
@@ -178,9 +218,10 @@ function keys(e){
   if(key==='n'&&!e.shiftKey){stop(e);S.newPage();return}
   if(key==='\\'){stop(e);sidebarClosed(!$('#workspace').classList.contains('closed'));return}
   if(key==='s'&&!e.shiftKey){stop(e);flush();return}
+  if(S.team?.ai.inChatPage())return
   if(key==='l'&&e.shiftKey&&editing()){stop(e);copyText(pageURL(editing()));return}
   if(key==='/'&&e.shiftKey){stop(e);S.shortcuts();return}
-  if(e.target.closest('input,textarea,select'))return
+  if(e.target.closest('input,textarea,select,.picker,.bl-prompt'))return
   if(key==='z'||key==='y'){stop(e);undo(e.shiftKey||key==='y')}
   if(S.peekId&&e.ctrlKey&&e.shiftKey&&['k','j'].includes(key)){stop(e);stepPeek(key==='j'?1:-1)}
 }
@@ -191,7 +232,9 @@ async function start(){
   setupNav();setupDB();setupEditor();setupTransfer()
   setupBack(()=>history.state?.boundlessBack&&!S.peekId&&!hasPop()&&!isModal(),()=>history.back())
   $('#workspace').hidden=false
+  const requested=location.hash.split('?')[0].slice(2)
   route()
+  S.team?.ready(requested)
   $('#boot').hidden=true
   window.addEventListener('popstate',route)
   document.addEventListener('keydown',keys)

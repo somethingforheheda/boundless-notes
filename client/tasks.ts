@@ -1,0 +1,676 @@
+import { S, title, change } from '../public/state.js'
+import { block } from '../public/model.js'
+import {
+  h,
+  div,
+  grow,
+  field,
+  input,
+  toast,
+  line,
+  modal,
+  modalHead,
+  closeModal,
+  confirmAction,
+  prettyTime,
+} from '../public/ui.js'
+import { plain, parseMarkdown } from '../public/rich.js'
+import { ai, headers, receive, type Data, type Page, type Block, type Person } from './net'
+import { row, stack, button, action, sub, flex, badge, quiet, box, check, chooser, clean, elText } from './widgets'
+import { sourceChooser, chatPage } from './chat'
+import { appearance, face, profiles } from './agent-ui'
+import { cfg, settings, picker, active, stream, skills, effortPicker } from './ai-config'
+
+export async function agents(tabs?: HTMLElement) {
+  const result = await ai('agents')
+  cfg.agents = result.agents
+  const list = stack(),
+    routines = stack()
+  for (const entry of result.agents) {
+    if (entry.routine) {
+      const when = entry.enabled
+        ? new Intl.DateTimeFormat('zh-CN', {
+            timeZone: entry.timeZone || undefined,
+            month: 'long',
+            day: 'numeric',
+            weekday: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+          }).format(entry.next)
+        : ''
+      const rate = entry.weekdays
+        ? '工作日'
+        : entry.interval === 1440
+          ? '每天'
+          : entry.interval === 10080
+            ? '每周'
+            : '每小时'
+      const state = entry.enabled
+        ? '下次运行 · ' + when + (entry.timeZone ? ' · ' + entry.timeZone : '')
+        : '已暂停'
+      const card = row(
+        flex(h('strong', '', entry.name), sub(rate + ' · ' + state)),
+        entry.enabled
+          ? quiet(
+              '暂停',
+              async () => {
+                await ai('agent-pause', { id: entry.id })
+                await agents(tabs)
+              },
+              'pause',
+            )
+          : null,
+        entry.enabled
+          ? quiet(
+              '运行一次',
+              async () => {
+                await ai('agent-run', { id: entry.id })
+                toast('已排队，稍后查看运行记录')
+              },
+              'play',
+            )
+          : null,
+        quiet('编辑', () => agentEditor(entry), 'pen'),
+      )
+      card.classList.add('bl-routine-entry')
+      routines.append(card)
+      continue
+    }
+    list.append(
+      row(
+        face(entry.avatar, 36),
+        flex(
+          h('strong', '', entry.name),
+          entry.description ? sub(entry.description) : null,
+          sub(
+            entry.owner && entry.trigger === 'schedule'
+              ? (entry.enabled ? '下次运行 · ' + new Date(entry.next).toLocaleString() : '已暂停') +
+                  ' · ' +
+                  (entry.weekdays
+                    ? '工作日'
+                    : entry.interval === 1440
+                      ? '每天'
+                      : entry.interval === 10080
+                        ? '每周'
+                        : '每小时')
+              : entry.owner
+                ? entry.enabled && entry.trigger !== 'manual'
+                  ? '自动运行中 · 使用创建者自己的模型'
+                  : '手动运行'
+                : '共享 · 使用自己的模型',
+          ),
+        ),
+        entry.owner ? quiet('设置', () => agentEditor(entry)) : null,
+        entry.owner && entry.enabled && entry.trigger === 'schedule'
+          ? quiet('暂停', async () => {
+              await ai('agent-pause', { id: entry.id })
+              await agents(tabs)
+            })
+          : null,
+        entry.owner && entry.enabled && entry.trigger !== 'manual'
+          ? quiet('运行一次', async () => {
+              await ai('agent-run', { id: entry.id })
+              toast('已排队，稍后查看运行记录')
+            })
+          : null,
+        button('开始对话', () => agentChat(entry.id)),
+      ),
+    )
+  }
+  if (!list.children.length)
+    list.append(div('bl-tip', '为常用任务保存指令与来源。可以让代理在指定时间或记录变化时生成私有草稿。'))
+  const log = stack()
+  for (const job of result.jobs) {
+    const status = ({ running: '执行中', queued: '排队中', failed: '未完成', done: '已完成' } as Data)[job.status]
+    log.append(
+      row(
+        flex(job.name, sub(prettyTime(job.created, true), job.status === 'failed' ? ' · ' + job.info : '')),
+        badge(status),
+        job.status === 'done' ? quiet('查看结果', () => chatPage(job.info)) : null,
+      ),
+    )
+  }
+  box(
+    '代理与任务',
+    [
+      tabs,
+      row(
+        flex(h('strong', '', '我的定时任务')),
+        quiet('安排任务', () => agentEditor({ trigger: 'schedule' }), 'routine'),
+      ),
+      routines.children.length ? routines : sub('安排每日摘要或每周复盘，结果只会发给你。'),
+      line(),
+      row(
+        flex(h('strong', '', '可用代理')),
+        action('新建代理', () => agentEditor(), 'plus'),
+      ),
+      list,
+      line(),
+      row(
+        flex(h('strong', '', '近期运行')),
+        quiet('刷新', () => agents(tabs), 'refresh'),
+      ),
+      log,
+    ],
+    null,
+    572,
+  )
+}
+export function agentChat(id: string) {
+  const a = cfg.agents.find((a: Data) => a.id === id)
+  if (!a) return toast('无权使用这个代理')
+  return chatPage('', false, { agent: id, pages: a.pages, dbs: a.dbs, model: a.model, provider: a.provider })
+}
+export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
+  const routine = a?.trigger === 'schedule' && (!a?.id || a.routine === true)
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  const repeatZone = a?.timeZone || zone
+  const name = input(a?.name || '', '例如每周项目回顾')
+  const description = input(a?.description || '', '一句话介绍擅长的任务')
+  const instr = elText(a?.instruction || '', '任务、输出格式和边界', 5)
+  let look = appearance(a?.avatar)
+  const portrait = div('', look.node)
+  const confirmTemplate = div('bl-tip')
+  confirmTemplate.hidden = true
+  const applyTemplate = (profile: (typeof profiles)[number]) => {
+    const use = () => {
+      confirmTemplate.hidden = true
+      templates.open = false
+      name.value = profile.name
+      description.value = profile.description
+      instr.value = profile.instruction
+      look = appearance(profile.avatar)
+      portrait.replaceChildren(look.node)
+    }
+    if (name.value || description.value || instr.value) {
+      confirmTemplate.replaceChildren(
+        sub('应用「' + profile.name + '」将替换名称、头像、简介和指令，保留已选模型和来源。'),
+        row(
+          quiet('保留原设置', () => (confirmTemplate.hidden = true)),
+          action('应用模板', use),
+        ),
+      )
+      confirmTemplate.hidden = false
+      confirmTemplate.scrollIntoView({ block: 'nearest' })
+    } else use()
+  }
+  const templates = h(
+    'details',
+    'bl-profile-templates',
+    h('summary', '', '从角色模板开始'),
+    div(
+      'bl-profile-grid',
+      profiles.map((profile) =>
+        h(
+          'button',
+          { class: 'bl-profile-template', type: 'button', onclick: () => applyTemplate(profile) },
+          face(profile.avatar),
+          flex(h('strong', '', profile.name), sub(profile.description)),
+        ),
+      ),
+    ),
+  )
+  const opt = [
+    ['manual', '仅按需调用', { icon: 'play' }],
+    ['schedule', '定时运行', { icon: 'clock' }],
+    ['comment', '我添加了评论', { icon: 'comment' }],
+    ['mention', '我在评论中 @ 此代理', { icon: 'at' }],
+    ['record', '我新建了数据库记录', { icon: 'table' }],
+    ['change', '我修改了来源内容', { icon: 'pen' }],
+    ['meeting', '我完成了会议速记', { icon: 'audio' }],
+  ]
+  const trigger = chooser(opt, a?.trigger || 'manual', () => draw(), '触发方式')
+  const interval = chooser(
+    [
+      [60, '每小时', { icon: 'clock' }],
+      [1440, '每天', { icon: 'calendar' }],
+      ['weekdays', '每个工作日', { icon: 'calendar', description: '周一至周五' }],
+      [10080, '每周', { icon: 'calendar' }],
+    ],
+    a?.weekdays ? 'weekdays' : a?.interval || 1440,
+    () => nextRun(),
+    '频率',
+  )
+  const date = new Date(a?.next > Date.now() ? a!.next : Date.now() + 3600000)
+  const next = h('input', {
+    type: 'datetime-local',
+    'aria-label': '首次执行时间',
+    class: 'input',
+    value: new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16),
+  })
+  const scheduleHint = sub()
+  scheduleHint.setAttribute('aria-live', 'polite')
+  function nextRun() {
+    const at = new Date(next.value)
+    if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) {
+      scheduleHint.textContent = '请选择将来的执行时间'
+      return
+    }
+    const weekdays = interval.value === 'weekdays'
+    if (weekdays) {
+      const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: repeatZone })
+      while (['Sat', 'Sun'].includes(day.format(at))) at.setDate(at.getDate() + 1)
+    }
+    const first = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: repeatZone,
+      weekday: 'short',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(at)
+    scheduleHint.textContent =
+      '首次运行 · ' + first + (repeatZone !== zone ? ' · ' + repeatZone : '') + (weekdays ? ' · 自动跳过周末' : '')
+  }
+  next.oninput = nextRun
+  const budget = h('input', {
+    class: 'input',
+    type: 'number',
+    min: 1,
+    max: 10000,
+    value: a?.dailyLimit || 30,
+    'aria-label': '自动任务调用上限',
+  })
+  const enabled = check('启用自动运行，使用我自己的模型额度', !!a?.enabled)
+  function submitLabel() {
+    return routine ? (enabled.querySelector('input').checked ? '保存并启用' : '保存为暂停') : '保存代理'
+  }
+  let pages = new Set<string>(a?.pages || []),
+    dbs = new Set<string>(a?.dbs || []),
+    profile = a?.provider
+      ? { provider: a.provider, model: a.model, reasoningEffort: a.reasoningEffort }
+      : active('agent')
+  const members = new Set<string>(a?.members || [])
+  const opts = stack(),
+    sources = stack(),
+    model = stack()
+  const deleteAgent = () =>
+    confirmAction(
+      routine ? '删除定时任务？' : '删除代理？',
+      '自动任务也将停止。',
+      async () => {
+        await ai('agent-delete', { id: a!.id })
+        await settings('代理与任务')
+      },
+      '删除',
+      true,
+    )
+  const save = async () => {
+    const when = trigger.value
+    if (!name.value.trim() || !instr.value.trim()) return toast('请填写名称和任务指令')
+    if (when === 'schedule') {
+      if (!Number.isFinite(Date.parse(next.value)) || Date.parse(next.value) <= Date.now())
+        return toast('请选择将来的首次执行时间')
+      if (!pages.size && !dbs.size) return toast('请先选择任务来源')
+      if (
+        [...pages].some(
+          (pid) => !S.doc.pages[pid] || S.team.role(S.doc.pages[pid]) !== 5 || S.team.info.aiBlocked[pid],
+        ) ||
+        [...dbs].some((id) => !S.doc.dbs[id] || S.team.info.aiBlocked[S.doc.dbs[id].page])
+      )
+        return toast('请移除受限来源，并选择你有完全访问权限的页面')
+    }
+    const saved = await ai('agent-save', {
+      id: a?.id,
+      name: name.value,
+      avatar: look.value(),
+      description: description.value,
+      instruction: instr.value,
+      pages: [...pages],
+      dbs: [...dbs],
+      members: [...members],
+      ...profile,
+      trigger: when,
+      routine,
+      dailyLimit: Number(budget.value),
+      interval: interval.value === 'weekdays' ? 1440 : +interval.value,
+      weekdays: interval.value === 'weekdays',
+      timeZone: repeatZone,
+      next: Date.parse(next.value),
+      enabled: when !== 'manual' && enabled.querySelector('input').checked,
+    })
+    cfg.agents = saved.agents
+    if (routine) toast(enabled.querySelector('input').checked ? '定时任务已启用' : '已保存，任务当前处于暂停状态')
+    if (activate) {
+      closeModal()
+      activate(saved.agents.find((agent: Data) => agent.id === saved.id))
+    } else await settings('代理与任务')
+  }
+  function draw() {
+    opts.replaceChildren()
+    if (trigger.value === 'schedule') {
+      const timing = row(field('开始时间 · ' + zone, next), field('重复', interval))
+      timing.classList.add('bl-routine-time')
+      nextRun()
+      opts.append(timing, scheduleHint)
+    }
+    if (trigger.value !== 'manual')
+      opts.append(
+        enabled,
+        field('24 小时模型请求上限', budget),
+        sub(
+          '只读你指定且有完全访问权限的来源，结果在私人对话中。匿名操作不会触发任务。一次运行可能会调用多轮模型。',
+        ),
+      )
+    sources.replaceChildren(
+      row(
+        flex(sub('已选 ' + pages.size + ' 页和 ' + dbs.size + ' 个数据库')),
+        button('选择来源', () => {
+          sourceChooser(
+            pages,
+            dbs,
+            (p: Set<string>, d: Set<string>) => {
+              pages = p
+              dbs = d
+              open()
+            },
+            open,
+            trigger.value !== 'manual',
+          )
+        }),
+      ),
+      div(
+        'bl-chiprow',
+        ...[...pages].map((id) => badge(title(S.doc.pages[id]))),
+        ...[...dbs].map((id) => badge(S.doc.dbs[id]?.title || '已移除')),
+      ),
+    )
+    model.replaceChildren(
+      row(
+        sub('模型'),
+        picker('agent', profile, (v) => {
+          profile = v
+          draw()
+        }),
+        effortPicker('agent', profile, (v) => {
+          profile = v
+          draw()
+        }),
+      ),
+    )
+  }
+  function open() {
+    draw()
+    const others = S.team.info.people.filter(
+      (u: Person) => u.kind !== 'guest' && u.id !== S.team.info.user.id && !u.disabled,
+    )
+    const heading = h('summary', '', '与成员共享指令 · ' + members.size)
+    const sharing = h(
+      'details',
+      'bl-share-skill',
+      heading,
+      sub('其他成员看到共享指令，使用各自的模型和来源。请勿在指令里填写凭据。'),
+      ...others.map((u: Person) =>
+        check(u.name, members.has(u.id), (on: boolean) => {
+          if (on) members.add(u.id)
+          else members.delete(u.id)
+          heading.textContent = '与成员共享指令 · ' + members.size
+        }),
+      ),
+    )
+    const submit = action(submitLabel(), save)
+    enabled.onchange = () => {
+      submit.textContent = submitLabel()
+    }
+    box(
+      routine ? (a?.id ? '编辑定时任务' : '安排任务') : a?.id ? '编辑代理' : '新建代理',
+      [
+        ...(!routine
+          ? [portrait, templates, confirmTemplate]
+          : [sub('按计划读取所选来源，向你的私人对话和收件箱发送结果。')]),
+        field('名称', name),
+        routine ? null : field('简介', description),
+        field(routine ? '每次执行的内容' : '指令', instr),
+        a?.partialSource ? sub('临时选区、文件和受限页面不会自动加入定时任务。请核对下方的固定来源。') : null,
+        sources,
+        model,
+        routine ? null : row(flex('触发方式'), trigger),
+        opts,
+        routine ? null : sharing,
+      ],
+      [
+        a?.id ? quiet('删除', deleteAgent) : null,
+        grow(),
+        activate
+          ? quiet('取消', closeModal)
+          : quiet(routine ? '管理任务与运行记录' : '返回', () => settings('代理与任务')),
+        submit,
+      ],
+      555,
+    )
+  }
+  open()
+}
+export function embed(p: Page, b: Block) {
+  const entries = cfg.agents.map((agent: Data) =>
+    button(
+      agent.name,
+      () => {
+        const item = block('callout', agent.name, { emoji: '✦', agentId: agent.id })
+        closeModal()
+        change(
+          '插入代理',
+          () => p.blocks.splice(p.blocks.indexOf(b) + (plain(b.html) ? 1 : 0), plain(b.html) ? 0 : 1, item),
+          true,
+          p,
+        )
+      },
+      'item',
+      'bulb',
+    ),
+  )
+  box('在页面中添加代理', [
+    sub('嵌入不会给读者新增代理权限。'),
+    ...entries,
+    button('管理代理', () => settings('代理与任务'), 'btn border', 'settings'),
+  ])
+}
+async function transcribe(blob: Blob, signal: AbortSignal) {
+  const r = await receive(
+    await fetch('/api/transcribe', {
+      method: 'POST',
+      headers: { ...headers(), 'Content-Type': blob.type || 'audio/webm' },
+      body: blob,
+      signal,
+    }),
+  )
+  return (await r.json()).text
+}
+export async function voice(next: (s: string) => void, back?: () => void) {
+  if (!cfg.defaults.audio) return void settings()
+  const ctrl = new AbortController()
+  let completed = false
+  const state = sub('点击录制后，浏览器将请求麦克风权限。停止后可以先试听，确认转写才会发送。')
+  const sound = h('audio', { controls: true, hidden: true })
+  const actions = row()
+  let recorder: MediaRecorder | undefined,
+    parts: Blob[] = [],
+    url = ''
+  const release = () => recorder?.stream.getTracks().forEach((x) => x.stop())
+  function playback(blob: Blob) {
+    if (ctrl.signal.aborted) return
+    if (url) URL.revokeObjectURL(url)
+    url = URL.createObjectURL(blob)
+    sound.src = url
+    sound.hidden = false
+    state.textContent = '仅发送这段音频给 ' + cfg.defaults.audio.model
+    actions.replaceChildren(
+      button('重录', begin),
+      action('确认转写', async () => {
+        state.textContent = '正在转写…'
+        const result = await transcribe(blob, ctrl.signal)
+        if (ctrl.signal.aborted) return
+        completed = true
+        closeModal()
+        next(result)
+      }),
+    )
+  }
+  async function begin() {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+      throw Error('此设备不支持录音，可以上传音频文件')
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (ctrl.signal.aborted) {
+      stream.getTracks().forEach((t) => t.stop())
+      return
+    }
+    try {
+      recorder = new MediaRecorder(stream)
+      parts = []
+      const local = recorder
+      local.ondataavailable = (e) => parts.push(e.data)
+      local.onstop = () => {
+        release()
+        if (!ctrl.signal.aborted) playback(new Blob(parts, { type: local.mimeType }))
+      }
+      local.start()
+      state.textContent = '正在录制 · 完成后点击停止'
+      actions.replaceChildren(button('停止', () => local.stop(), 'btn danger-fill'))
+    } catch (err) {
+      stream.getTracks().forEach((t) => t.stop())
+      throw err
+    }
+  }
+  const file = h('input', {
+    type: 'file',
+    accept: 'audio/webm,audio/mp4,audio/ogg,audio/wav,audio/mpeg',
+    hidden: true,
+  })
+  file.onchange = () => {
+    if (file.files[0]) playback(file.files[0])
+  }
+  actions.append(
+    button('选择音频', () => file.click(), 'btn border', 'upload'),
+    action('开始录制', begin, 'audio'),
+  )
+  modal([modalHead('语音输入'), div('modal-body bl-stack', state, sound, file, actions)], {
+    width: 445,
+    close: () => {
+      ctrl.abort()
+      if (recorder?.state === 'recording') recorder.stop()
+      release()
+      if (url) URL.revokeObjectURL(url)
+      if (back && !completed)
+        queueMicrotask(() => {
+          if (!document.querySelector('#dialog>*') && !S.team.ended) back()
+        })
+    },
+  })
+}
+export function meeting(p: Page) {
+  let transcript = '',
+    draft = '',
+    kind = 'meeting',
+    consented = false
+  const show = () => {
+    if (!S.doc.pages[p.id] || !S.team.canEdit(S.doc.pages[p.id])) return
+    const text = elText(transcript, '粘贴会议转录稿，或选择录音转写', 7)
+    const result = elText(draft, 'AI 将在这里生成会议纪要', 6)
+    const skill = chooser(
+      [
+        ['meeting', '会议纪要', { icon: 'text' }],
+        ['todos', '行动项', { icon: 'checkSquare' }],
+        ...skills('meeting')
+          .filter((s) => !s.builtin)
+          .map((s) => [s.id, s.name]),
+      ],
+      kind,
+      (next: string) => (kind = next),
+      '会议技能',
+    )
+    let ctrl: AbortController | undefined
+    const consent = check(
+      '已告知与会者并获得录音、转写和使用 AI 的同意',
+      consented,
+      (on: boolean) => (consented = on),
+    )
+    const approved = () => {
+      if (S.team.info.aiBlocked[p.id]) throw Error('此页已关闭向第三方模型发送内容')
+    }
+    const voiceButton = quiet(
+      '录音或上传',
+      () => {
+        approved()
+        if (!consented) throw Error('请先确认与会者已经知情同意')
+        transcript = text.value
+        draft = result.value
+        if (!cfg.defaults.audio) throw Error('请先在「AI 与模型」中指定语音转写模型')
+        return voice((s) => {
+          transcript = [transcript, s].filter(Boolean).join('\n')
+          show()
+        }, show)
+      },
+      'audio',
+    )
+    const insert = action('插入当前页', async () => {
+      await clean()
+      if (!result.value.trim()) throw Error('请先生成或填写纪要')
+      const live = S.doc.pages[p.id]
+      if (!live || !S.team.canEdit(live)) throw Error('页面不可编辑')
+      closeModal()
+      S.team.nextMeeting = live.id
+      change(
+        '完成会议速记',
+        () =>
+          live.blocks.push(
+            block('h2', skill.options[skill.selectedIndex]?.text || '会议纪要'),
+            ...parseMarkdown(result.value),
+          ),
+        true,
+        live,
+      )
+      await clean()
+    })
+    const cancel = quiet('停止', () => ctrl?.abort())
+    cancel.hidden = true
+    const generate = button('生成纪要', async () => {
+      approved()
+      if (!text.value.trim()) throw Error('请填写转录稿或先录音转写')
+      const model = active('writing')
+      if (!model) throw Error('请先配置写作模型')
+      if (ctrl) return
+      ctrl = new AbortController()
+      const previous = result.value
+      const busy = (on: boolean) => {
+        cancel.hidden = !on
+        for (const node of [skill, voiceButton, insert, text, result, consent.querySelector('input')])
+          node.disabled = on
+      }
+      busy(true)
+      try {
+        await stream(
+          { ...model, mode: 'writing', originPage: p.id, selected: text.value, skill: skill.value },
+          ctrl.signal,
+          (full) => {
+            result.value = full
+            result.scrollTop = result.scrollHeight
+          },
+        )
+      } catch (e: any) {
+        result.value = previous
+        if (e.name !== 'AbortError') throw e
+      } finally {
+        ctrl = undefined
+        busy(false)
+      }
+    })
+    box(
+      'AI 会议速记',
+      [
+        row(flex('转录稿'), voiceButton),
+        consent,
+        text,
+        row(skill, grow(), cancel, generate),
+        result,
+        sub('生成时仅发送上方转录稿。纪要可以先手动修改再插入。'),
+      ],
+      insert,
+      565,
+      text,
+      () => ctrl?.abort(),
+    )
+  }
+  show()
+}

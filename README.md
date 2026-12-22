@@ -1,10 +1,36 @@
 # 无界笔记 · Boundless
 
-[▶ 48 秒演示](#48-秒看懂无界笔记) · [English](README.en.md) · [使用指南](docs/guide.md) · [部署与备份](docs/deploy.md) · [AI 工具](docs/agents.md) · [MIT 许可证](LICENSE)
+[▶ 48 秒演示](#48-秒看懂无界笔记) · [English](README.en.md) · [使用指南](docs/guide.md) · [部署与备份](docs/deploy.md) · [AI 工具](docs/agents.md) · [团队版与模型配置](docs/team.md) · [MIT 许可证](LICENSE)
 
 无界笔记是一个可以自己部署的开源 Notion 替代品，支持大文件上传和 MCP。页面由可以拖动的内容块组成。数据库中的每条记录也是一个页面，可以写长文、做清单、放图片和视频。
 
 ## 复制给 AI，部署到你的服务器
+
+需要邀请成员、公开协作或使用内置 AI 时，选择团队版。原有的单人版部署提示词在下方。
+
+<details>
+<summary><strong>团队版部署提示词</strong></summary>
+
+```text
+请通过已有 SSH 连接帮我部署无界笔记团队版，仓库为 https://github.com/somethingforheheda/boundless-notes 。
+先读 docs/team.md 与 SECURITY.md。确认服务器、独立目录和域名。如已有数据，先确认版本和备份。
+不要覆盖旧库、改动其他项目或重启主机。安装软件、创建凭据、修改安全设置和共享服务前先征求同意。
+不要让我把密码、私钥或模型 Key 发到对话里。
+
+1. 从 main 获取源码并记录提交号。使用独立的 Python 3.12 环境，安装 requirements-team.txt。
+   用 Node.js 22 或 24 执行 npm ci 和 npm run build:team。仓库里的 Compose 和 ops/deploy.py 只部署单人版。
+2. 给团队版使用独立、持久化的数据目录。首次运行 python -m team --data <团队数据目录> --port 29664。
+   只监听回环地址。通过 SSH 本地转发让我在浏览器完成所有者设置。若需迁移，先按文档在副本上操作。
+3. 首次设置完成后，使用同一数据目录配置单实例常驻服务。若有域名，增加 --origin https://<专用域名>，
+   配置 HTTPS 反向代理，保留 Host，支持 /live 及 /s/<分享代码>/live 的 WebSocket 和流式响应。
+4. 验证未登录不能访问笔记和 AI 接口，实测协作连接。给我访问方式、版本、数据目录、密钥备份说明和回退步骤。
+```
+
+[团队版运行、模型配置和迁移指南](docs/team.md)
+
+</details>
+
+### 单人版部署提示词
 
 点击代码块右上角的复制按钮，把整段提示词发给能执行命令、能通过 SSH 连接服务器的 AI。**不用把密码或私钥发给 AI。**
 
@@ -30,7 +56,7 @@
 
 有域名时，首次设置密码后就能通过 HTTPS 登录。没有域名时，使用笔记期间需要保持 SSH 转发连接。[查看部署与备份指南](docs/deploy.md)
 
-服务端使用 Python 标准库和 SQLite。前端使用原生 JavaScript、HTML 和 CSS。运行时不需要 npm、pip、外部数据库、账号或付费 API。
+单人版服务端使用 Python 标准库和 SQLite。前端使用原生 JavaScript、HTML 和 CSS。运行时不需要 npm、pip、外部数据库、账号或付费 API。
 
 ## 48 秒看懂无界笔记
 
@@ -101,7 +127,7 @@ python3 -B ops/standalone.py
 
 ## 连接 AI
 
-在私有工作区运行时，可使用以下命令。
+团队版的内置对话使用各账号自己的模型配置，外部 MCP 客户端需要[个人令牌](docs/team.md)。单人版私有工作区可使用以下命令。
 
 ```sh
 python3 -B boundless.py info
@@ -115,7 +141,8 @@ python3 -B boundless.py --read-only mcp
 ## 数据和边界
 
 - 私有版适合个人工作区。两个客户端同时编辑时会合并互不冲突的更改。改到同一处时，网页会要求选择版本。
-- 未提供多人权限、实时协作光标、AI 对话、第三方账号连接、日历账号同步或公开分享个人笔记。
+- [团队版](docs/team.md)支持邀请注册、页面与数据库权限、实时协作、公开链接及个人模型。单人版和团队版使用不同的数据目录。启用团队版前请先阅读[迁移指南](docs/team.md)。
+- 第三方账号连接和外部日历同步暂未提供。
 - 公式、富文本、文件预览和导入格式有各自的适用范围。这里的公式支持常用函数子集。媒体播放取决于浏览器解码能力。
 - 附件与页面元数据分开保存。默认的工作区元数据请求保护值为 64 MiB，可配置。附件数量和大小仍受实际存储空间影响。
 - 上线前请阅读[安全和数据说明](SECURITY.md)。开发、测试和打包方法见[贡献指南](CONTRIBUTING.md)。

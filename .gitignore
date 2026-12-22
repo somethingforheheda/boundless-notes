@@ -29,3 +29,14 @@ uploads/
 *.pfx
 *.crt
 *.har
+
+node_modules/
+.team-data/
+team/static/
+.pytest_cache/
+.ruff_cache/
+.team-*/
+**/vault.key
+**/team.sqlite3*
+**/web-access.sqlite3*
+**/notebook.sqlite3*

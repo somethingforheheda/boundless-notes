@@ -1,0 +1,783 @@
+"""ASGI transport for Boundless Team, separate from the single-owner site."""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import contextlib
+import json
+import os
+import secrets
+import time
+from dataclasses import replace
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from anyio import CancelScope
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocketDisconnect
+
+import notebook_api as notes
+from server import MAX_FILE, PART, WEB
+
+from .access import (
+    DAY,
+    Scope,
+    accept,
+    account,
+    credentials,
+    directory,
+    eligible,
+    groups,
+    identify,
+    invite,
+    issue,
+    manage,
+    public_visit,
+    register,
+    sharing,
+    username,
+    verify,
+)
+from .core import Problem, audit, digest, ident, need, now, text
+from .files import download, upload
+from .permissions import move_preview, preview, public_preview
+from .portraits import read_photo, save_portrait
+from .social import comments, inbox
+from .tools import call_tool
+from .workspace import history, save, seed, snapshot
+
+STATIC = Path(__file__).resolve().parent / "static"
+ENTRY = (
+    (WEB / "index.html")
+    .read_text()
+    .replace("./", "/")
+    .replace('src="/app.js"', 'src="/team.js"')
+    .replace("</head>", '<link rel="stylesheet" href="/team.css"></head>')
+)
+AUTH = {"login", "join", "setup", "claim"}
+ADMIN = {
+    "profile",
+    "disable",
+    "role",
+    "space",
+    "membership",
+    "request-space",
+    "dismiss-space",
+    "transfer-space",
+    "remove-space",
+    "join-space",
+    "leave",
+    "revoke-invite",
+    "revoke-session",
+}
+SHARE = {"sharing", "ai-policy", "link", "grant", "inherit", "move-space", "transfer", "rules", "request"}
+SOCIAL = {
+    "discussion",
+    "comment",
+    "reaction",
+    "edit-comment",
+    "delete-comment",
+    "resolve",
+    "review",
+    "watch",
+    "reminder",
+    "inbox",
+}
+READ = {
+    "portrait-photo",
+    "sync",
+    "preview",
+    "public-preview",
+    "move-preview",
+    "sharing",
+    "members",
+    "history",
+    "discussion",
+    "status",
+    "directory",
+    "feed",
+    "me",
+    "activity",
+    "api-list",
+}
+PUBLIC = {
+    "sync",
+    "discussion",
+    "comment",
+    "reaction",
+    "edit-comment",
+    "delete-comment",
+    "resolve",
+    "nickname",
+    "commit",
+    "status",
+    "me",
+}
+
+
+def root(request):
+    return request.path_params.get("link", "")
+
+
+def cookie(site, link):
+    return ("__Secure-" if site.secure else "") + "bl_" + digest(site.origin + "|" + link)[:18]
+
+
+def set_session(res, site, link, session):
+    val, ttl = session
+    res.set_cookie(
+        cookie(site, link),
+        val,
+        max_age=ttl // 1000,
+        httponly=True,
+        secure=site.secure,
+        samesite="lax",
+        path="/s/" + link + "/" if link else "/",
+    )
+
+
+def who(db, r):
+    site = r.app.state.site
+    link = root(r)
+    bearer = r.headers.get("authorization", "")
+    if bearer:
+        need(not link and bearer.startswith("Bearer ") and not r.headers.get("origin"))
+        return identify(db, bearer[7:], service=True)
+    token = r.cookies.get(cookie(site, link))
+    u = identify(db, token, link)
+    actor = r.headers.get("X-Actor")
+    if actor:
+        need(actor == u.id, "登录账号已切换，请重新加载", 401)
+    return u
+
+
+def check(site, r, change=False):
+    host = r.headers.get("host")
+    origin = r.headers.get("origin")
+    if host != urlsplit(site.origin).netloc:
+        # The local CLI may use the original loopback port after HTTPS is enabled.
+        # It cannot use browser cookies, open a session or access personal AI settings.
+        local = (
+            host
+            and host == getattr(site, "cli_host", None)
+            and r.client
+            and r.client.host == "127.0.0.1"
+            and not origin
+            and not r.headers.get("cookie")
+            and r.headers.get("X-Boundless") == "1"
+        )
+        path = r.url.path
+        need(
+            local
+            and (
+                path == "/mode.json"
+                or (path.startswith(("/api/v1/", "/api/uploads/")) or path == "/api/assets")
+                and r.headers.get("authorization", "").startswith("Bearer ")
+            ),
+            "站点地址不匹配",
+        )
+    need(not origin or origin == site.origin, "仅允许同源操作")
+    if change:
+        need(origin == site.origin or r.headers.get("authorization", "").startswith("Bearer "))
+        need(r.headers.get("X-Boundless") == "1")
+    need(r.headers.get("sec-fetch-site") not in ("cross-site", "same-site") or not change)
+
+
+class Limits:
+    def __init__(self):
+        self.log = {}
+
+    def rate(self, key, max_n, window=60):
+        stamp = time.monotonic()
+        q = self.log.setdefault(key, collections.deque())
+        while q and stamp - q[0] > window:
+            q.popleft()
+        need(len(q) < max_n, "操作过于频繁，请稍后重试", 429)
+        q.append(stamp)
+        if len(self.log) > 4096:
+            self.log = {k: q for k, q in self.log.items() if q and stamp - q[-1] < window}
+
+
+class Live:
+    """Signal changes only. Editors pull authorized deltas, never a shared full document."""
+
+    def __init__(self, site):
+        self.site = site
+        self.peers = {}
+
+    def broadcast(self, event="sync", page=None, exclude=None):
+        for ws, p in list(self.peers.items()):
+            if ws is not exclude and (not page or p["page"] == page):
+                p["pending"].add(event)
+                p["ready"].set()
+
+    def refresh_portrait(self, account_id, portrait):
+        # Update every tab before queuing presence events. Other peers may
+        # otherwise paint the previous picture until the next heartbeat.
+        for p in self.peers.values():
+            if p["u"].id == account_id:
+                p["u"] = replace(p["u"], portrait=portrait)
+        self.broadcast("portraits")
+        self.broadcast("presence")
+
+    def presence(self, pid, viewer):
+        peers = []
+        for p in self.peers.values():
+            if not pid or p["page"] != pid:
+                continue
+            person = p["u"]
+            key, label, picture = person.id, person.name, person.portrait
+            if viewer.public and not person.public:
+                key = digest(viewer.share + "|" + key)[:24]
+                label = "协作者·" + key[:3]
+                picture = "collaborator"
+            if viewer.public and person.public and viewer.share != person.share:
+                continue
+            peers.append(dict(id=key, name=label, portrait=picture, **p["pos"]))
+        return peers
+
+    def valid(self, ws, p):
+        with self.site.db() as db:
+            u = who(db, ws)
+            need(u.id == p["u"].id)
+            p["u"] = u
+            if p["page"] and not Scope(db, u).role(p["page"]):
+                p["page"] = ""
+                p["pos"] = {}
+                return False
+            return True
+
+    async def send(self, ws, p):
+        while True:
+            try:
+                await asyncio.wait_for(p["ready"].wait(), 15)
+            except asyncio.TimeoutError:
+                p["pending"].add("ping")
+            # Batch invalidations within one frame. A bare invalidation contains no page
+            # or user data. Attaching any presence metadata always rechecks access.
+            await asyncio.sleep(0.016 if "presence" in p["pending"] else 0.009)
+            pending = p["pending"].copy()
+            p["pending"].clear()
+            p["ready"].clear()
+            if pending.intersection({"ping", "presence"}):
+                async with self.site.read_lanes:
+                    if not await run_in_threadpool(self.valid, ws, p):
+                        pending = {"sync"}
+            body = dict(events=sorted(pending))
+            if "presence" in pending or "ping" in pending:
+                body.update(page=p["page"], presence=self.presence(p["page"], p["u"]))
+            await ws.send_json(body)
+
+    async def connect(self, ws):
+        p = dict(u=None, page="", pos={}, ready=asyncio.Event(), pending=set())
+        try:
+            check(self.site, ws)
+            need(ws.headers.get("origin") == self.site.origin and not ws.headers.get("authorization"))
+            with self.site.db() as db:
+                p["u"] = who(db, ws)
+            await ws.accept()
+            self.peers[ws] = p
+            send = asyncio.create_task(self.send(ws, p))
+            task = None
+            try:
+                while True:
+                    task = asyncio.create_task(ws.receive_text())
+                    await asyncio.wait([send, task], return_when=asyncio.FIRST_COMPLETED)
+                    if send.done():
+                        send.result()
+                        return
+                    raw = task.result()
+                    need(len(raw) < 1800)
+                    msg = json.loads(raw)
+                    need(isinstance(msg, dict) and msg.get("user") == p["u"].id)
+                    self.site.limits.rate(("cursor", p["u"].id), 300, 5)
+                    target = msg.get("page") or ""
+                    before = p["page"]
+                    if target != before:
+                        need(not target or ident(target))
+                        p["page"] = target
+                        if target and not await run_in_threadpool(self.valid, ws, p):
+                            p["page"] = ""
+                        if before:
+                            self.broadcast("presence", before)
+                    p["pos"] = {
+                        k: v
+                        for k, v in msg.items()
+                        if k == "block"
+                        and ident(v)
+                        or k in ("start", "end")
+                        and type(v) == int
+                        and 0 <= v < 5000000
+                    }
+                    if p["page"]:
+                        self.broadcast("presence", p["page"])
+            finally:
+                for t in (task, send):
+                    if t:
+                        t.cancel()
+                with CancelScope(shield=True):
+                    await asyncio.gather(*[t for t in (task, send) if t], return_exceptions=True)
+        except WebSocketDisconnect:
+            pass
+        except (Problem, ValueError, RuntimeError, TypeError, KeyError):
+            with contextlib.suppress(Exception):
+                await ws.close(code=4403)
+        finally:
+            self.peers.pop(ws, None)
+            if p["page"]:
+                self.broadcast("presence", p["page"])
+
+
+def details(s):
+    u, db = s.u, s.db
+    return dict(
+        user=u.info(),
+        spaces=groups(db, u),
+        people=directory(db, u),
+        inbox=inbox(s),
+        upload=bool(s.can_upload()),
+        public=u.public,
+        canCreate=u.member,
+        share=dict(records=bool(s.link["records"]), children=bool(s.link["children"])) if s.link else None,
+    )
+
+
+def dispatch(site, r, m):
+    cmd = m.get("action")
+    need(isinstance(cmd, str), "无效操作", 422)
+    with site.db(cmd not in READ) as db:
+        u = who(db, r)
+        need(not u.sid.startswith("api:"))
+        need(not u.public or cmd in PUBLIC)
+        s = Scope(db, u)
+        if cmd == "sync":
+            result = snapshot(s, int(m.get("since", 0)), m.get("access", 0))
+            if result["full"]:
+                result.update(details(s))
+            return result
+        if cmd == "me":
+            return details(s)
+        if cmd == "portrait-save":
+            return dict(save_portrait(db, u, m), _profile=u.id)
+        if cmd == "portrait-photo":
+            return read_photo(s, m)
+
+        if cmd == "feed":
+            return dict(inbox=inbox(s))
+        if cmd == "commit":
+            result = save(s, m)
+            if result.get("duplicate"):
+                snap = snapshot(s, m.get("since", 0), m.get("access", 0)) | {
+                    "commit": result["rev"],
+                    "duplicate": True,
+                }
+                if snap["full"]:
+                    snap.update(details(s))
+                return snap
+            site.trigger(db, u, cmd, m)
+            updated = Scope(db, u)
+            result = snapshot(updated, m.get("since", 0), m.get("access", 0)) | {"commit": result["rev"]}
+            if result["full"]:
+                result.update(details(updated))
+            return result
+        if cmd == "history":
+            return dict(history=history(s, m.get("page"), m.get("rev")))
+        if cmd == "nickname":
+            need(u.public)
+            name = text(m.get("name"), 24)
+            db.execute("UPDATE users SET name=? WHERE id=?", ("访客·" + name, u.id))
+            return {}
+        if cmd == "preview":
+            return preview(s, m)
+        if cmd == "public-preview":
+            return public_preview(s, m)
+        if cmd == "move-preview":
+            return move_preview(s, m)
+        if cmd == "invite":
+            return invite(db, u, m, s)
+        if cmd == "accept":
+            return accept(db, u, m)
+        if cmd in SHARE:
+            return sharing(site, s, cmd, m)
+        if cmd in SOCIAL:
+            response = comments(s, cmd, m)
+            if cmd == "comment":
+                site.trigger(db, u, cmd, m)
+            return response
+        if cmd in ADMIN:
+            return manage(db, u, "join" if cmd == "join-space" else cmd, m)
+        if cmd == "members":
+            return dict(
+                people=directory(db, u),
+                spaces=groups(db, u),
+                invites=[
+                    dict(i)
+                    for i in db.execute(
+                        "SELECT hash as id,kind,role,created,expires FROM invites WHERE (creator=? OR ?) AND expires>?",
+                        (u.id, u.admin, now()),
+                    )
+                ],
+                sessions=[
+                    dict(id=t[0], agent=t[1], issued=t[2], current=t[0] == u.sid)
+                    for t in db.execute(
+                        "SELECT sid,agent,issued FROM sessions WHERE user=? AND expires>?", (u.id, now())
+                    )
+                ],
+            )
+        if cmd == "activity":
+            need(u.admin)
+            return dict(
+                entries=[
+                    dict(x)
+                    for x in db.execute(
+                        "SELECT log.action,log.stamp,users.name FROM log JOIN users ON users.id=log.user ORDER BY log.id DESC LIMIT 120"
+                    )
+                ]
+            )
+        if cmd in ("api-create", "api-list", "api-delete"):
+            need(u.member)
+            response = {}
+            if cmd == "api-create":
+                token = "bl_" + secrets.token_urlsafe(32)
+                db.execute(
+                    "INSERT INTO apikeys VALUES(?,?,?,?,?,?)",
+                    (
+                        digest(token),
+                        u.id,
+                        text(m.get("name"), 50),
+                        int(m.get("write") is True),
+                        now(),
+                        now() + DAY * 90,
+                    ),
+                )
+                response["token"] = token
+                audit(db, u, "api-create", "")
+            if cmd == "api-delete":
+                db.execute("DELETE FROM apikeys WHERE user=? AND hash=?", (u.id, m.get("id")))
+            response["keys"] = [
+                dict(item)
+                for item in db.execute(
+                    "SELECT hash AS id,name,scope,expires FROM apikeys WHERE user=?", (u.id,)
+                )
+            ]
+            return response
+        if cmd == "logout":
+            db.execute("DELETE FROM sessions WHERE sid=?", (u.sid,))
+            return {}
+        raise Problem("操作不存在", 404)
+
+
+async def auth(site, r, m):
+    cmd = m["action"]
+    link = root(r)
+    need(not link and not r.headers.get("authorization"))
+    site.limits.rate(("auth", r.client.host), 24)
+    device = r.headers.get("user-agent", "")
+    async with site.hashing:
+        if cmd == "login":
+            with site.db() as db:
+                user = db.execute(
+                    "SELECT * FROM users WHERE username=? AND kind!='anonymous'",
+                    (username(m.get("username")),),
+                ).fetchone()
+            await run_in_threadpool(verify, user, m.get("password"))
+            with site.db(True) as db:
+                row = db.execute("SELECT * FROM users WHERE id=? AND disabled=0", (user["id"],)).fetchone()
+                need(row and row["verifier"] == user["verifier"])
+                session = issue(db, user["id"], device, bool(m.get("remember")))
+        elif cmd == "claim":
+            need(
+                not site.secure and r.client.host in ("127.0.0.1", "::1", "testclient"),
+                "请在本机认领旧账号",
+            )
+            user = username(m.get("username"))
+            name = text(m.get("name") or user, 36).strip()
+            need(not any(c in name for c in "\n\r@"), "显示名称不可包含 @ 或换行", 400)
+            with site.db() as db:
+                row = db.execute(
+                    "SELECT * FROM users WHERE id=(SELECT v FROM meta WHERE k='claim') AND kind='owner'"
+                ).fetchone()
+            need(row, "此账号已完成认领", 409)
+            if row["verifier"]:
+                await run_in_threadpool(verify, row, m.get("password"))
+                creds = (row["salt"], row["verifier"], row["scheme"])
+            else:
+                creds = await run_in_threadpool(credentials, m.get("password"))
+            with site.db(True) as db:
+                need(
+                    db.execute("DELETE FROM meta WHERE k='claim' AND v=?", (row["id"],)).rowcount,
+                    "此账号已完成认领",
+                    409,
+                )
+                db.execute(
+                    "UPDATE users SET username=?,name=?,salt=?,verifier=?,scheme=? WHERE id=?",
+                    (user, name, *creds, row["id"]),
+                )
+                session = issue(db, row["id"], device)
+        elif cmd == "password":
+            with site.db() as db:
+                u = who(db, r)
+                need(not u.public)
+                user = db.execute("SELECT * FROM users WHERE id=?", (u.id,)).fetchone()
+            await run_in_threadpool(verify, user, m.get("old"))
+            creds = await run_in_threadpool(credentials, m.get("password"))
+            with site.db(True) as db:
+                need(who(db, r).id == u.id)
+                db.execute("UPDATE users SET salt=?,verifier=?,scheme=? WHERE id=?", (*creds, u.id))
+                db.execute("DELETE FROM sessions WHERE user=?", (u.id,))
+                session = issue(db, u.id, device)
+        else:
+            if cmd == "setup":
+                need(
+                    not site.secure and r.client.host in ("127.0.0.1", "::1", "testclient"),
+                    "请从本机进行初始化",
+                )
+            creds = await run_in_threadpool(credentials, m.get("password"))
+            with site.db(True) as db:
+                key = register(db, m, creds, cmd == "setup")
+                u = account(db, key)
+                if u.member:
+                    seed(db, u)
+                session = issue(db, key, device)
+    site.live.broadcast()
+    res = JSONResponse({"ok": True})
+    set_session(res, site, "", session)
+    return res
+
+
+async def payload(request, cap):
+    need(request.headers.get("content-type", "").split(";")[0] == "application/json", "请使用 JSON", 400)
+    data = bytearray()
+    async for part in request.stream():
+        need(len(data) + len(part) <= cap, "请求过大", 413)
+        data.extend(part)
+    value = json.loads(data)
+    need(isinstance(value, dict), "请求格式错误", 400)
+    return value
+
+
+async def home(r):
+    site = r.app.state.site
+    link = root(r)
+    if link:
+        site.limits.rate(("visit", r.client.host), 120)
+        try:
+            with site.db(True) as db:
+                session = public_visit(
+                    db, link, r.cookies.get(cookie(site, link)), r.headers.get("user-agent", "")
+                )
+                # Refuse a direct visit to a deleted page before serving the application shell.
+                if session:
+                    Scope(db, identify(db, session[0], link))
+                else:
+                    Scope(db, who(db, r))
+        except Problem as e:
+            if e.status != 410:
+                raise
+            return HTMLResponse(
+                """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>分享已结束 · 无界笔记</title>
+            <style>:root{color-scheme:light dark}body{margin:0;display:grid;place-items:center;height:90vh;font:16px/1.6 system-ui}
+            main{max-width:360px;padding:24px}p{opacity:.72}h1{font-size:26px;letter-spacing:-.02em}</style>
+            <main><small>无界笔记</small><h1>这条分享链接已失效</h1><p>页面可能已被移除，或所有者已结束分享。请联系分享者获取新链接。</p></main></html>""",
+                status_code=410,
+            )
+        res = HTMLResponse(ENTRY)
+        if session:
+            set_session(res, site, link, session)
+        return res
+    return HTMLResponse(ENTRY)
+
+
+async def settings(r):
+    site = r.app.state.site
+    with site.db() as db:
+        try:
+            user = who(db, r)
+        except Problem:
+            if root(r):
+                raise
+            pending = db.execute(
+                "SELECT verifier IS NOT NULL FROM users WHERE id=(SELECT v FROM meta WHERE k='claim')"
+            ).fetchone()
+            return JSONResponse(
+                dict(
+                    ready=not eligible(db),
+                    team=True,
+                    lab=site.lab,
+                    claim=bool(pending),
+                    hasPassword=bool(pending and pending[0]),
+                )
+            )
+    return JSONResponse(
+        dict(
+            app="boundless-notes",
+            mode="private",
+            authenticated=True,
+            team=True,
+            version="2.0.0-local",
+            partBytes=PART,
+            maxFile=MAX_FILE,
+            delta=True,
+            actor=user.info(),
+            public=user.public,
+            lab=site.lab,
+        )
+    )
+
+
+async def api(r):
+    site = r.app.state.site
+    check(site, r, True)
+    msg = await payload(r, 64 << 20)
+    cmd = msg.get("action")
+    need(isinstance(cmd, str), "无效操作", 422)
+    if cmd in AUTH or cmd == "password":
+        return await auth(site, r, msg)
+    if cmd not in READ and cmd != "inbox":
+        site.limits.rate(("writes", r.client.host), 1250)
+    if cmd in ("comment", "reminder", "invite", "request", "accept"):
+        site.limits.rate(("social", r.client.host), 80)
+    async with site.read_lanes if cmd in READ else site.write_lane:
+        data = await run_in_threadpool(dispatch, site, r, msg)
+    if cmd == "logout":
+        res = JSONResponse(data)
+        res.delete_cookie(cookie(site, ""))
+        site.live.broadcast()
+        return res
+    if cmd not in READ and not data.get("duplicate"):
+        if cmd == "portrait-save":
+            site.live.refresh_portrait(data.pop("_profile"), data["portrait"])
+        elif cmd in SOCIAL:
+            site.live.broadcast("discussion")
+            if cmd == "review" and msg.get("accept"):
+                site.live.broadcast()
+        else:
+            site.live.broadcast()
+    return JSONResponse(data)
+
+
+async def files(r):
+    site = r.app.state.site
+    if r.method not in ("GET", "HEAD"):
+        check(site, r, True)
+    with site.db() as db:
+        actor = who(db, r)
+        if key := r.path_params.get("asset"):
+            return download(site, Scope(db, actor), key, r)
+    return await upload(r, site, actor, who, r.path_params.get("part"))
+
+
+async def mcp(r):
+    site = r.app.state.site
+    check(site, r, r.method == "POST")
+    args = await payload(r, 16 << 20) if r.method == "POST" else None
+
+    def process():
+        with site.db(args is not None) as db:
+            u = who(db, r)
+            need(u.sid.startswith("api:") and u.member)
+            write = u.sid.startswith("api:1:")
+            if r.url.path == "/api/v1/tools":
+                return {"tools": notes.tools(not write)}
+            name = r.path_params.get("tool", "workspace_info")
+            return call_tool(site, Scope(db, u), name, args or {}, write)
+
+    result = await run_in_threadpool(process)
+    if args is not None:
+        site.live.broadcast()
+    return JSONResponse(result)
+
+
+async def static(r):
+    name = r.path_params["file"]
+    if name in ("team.css", "team.js", "math.js"):
+        path = STATIC / name
+    elif name in (
+        "base.css",
+        "editor.css",
+        "database.css",
+        "motion.css",
+        "boundless.svg",
+        "favicon.ico",
+        "apple-touch-icon.png",
+    ):
+        path = WEB / name
+    else:
+        raise Problem("不存在", 404)
+    need(path.is_file(), "请先执行 npm run build:team", 404)
+    return FileResponse(path)
+
+
+async def socket(ws):
+    await ws.app.state.site.live.connect(ws)
+
+
+def app_for(site):
+    site.limits = Limits()
+    site.live = Live(site)
+    site.hashing = asyncio.Semaphore(2)
+    site.uploads = asyncio.Semaphore(3)
+    site.read_lanes = asyncio.Semaphore(3)
+    site.write_lane = asyncio.Lock()
+    paths = []
+    for prefix in ("", "/s/{link}"):
+        paths.extend(
+            [
+                Route(prefix + "/", home),
+                Route(prefix + "/mode.json", settings),
+                Route(prefix + "/api/team", api, methods=["POST"]),
+                WebSocketRoute(prefix + "/live", socket),
+                Route(prefix + "/api/assets/{asset}", files),
+                Route(prefix + "/api/assets", files, methods=["POST"]),
+                Route(prefix + "/api/uploads/{part}", files, methods=["PUT", "GET"]),
+            ]
+        )
+    paths.extend(
+        [
+            Route("/api/v1/info", mcp),
+            Route("/api/v1/tools", mcp),
+            Route("/api/v1/tools/{tool}", mcp, methods=["POST"]),
+            Route("/{file}", static),
+        ]
+    )
+    from .ai import install
+
+    lifespan = install(site, paths)
+    app = Starlette(routes=paths, lifespan=lifespan)
+    app.state.site = site
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    async def protect(request, call_next):
+        try:
+            check(site, request)
+            res = await call_next(request)
+        except Problem as e:
+            res = JSONResponse(dict(error=str(e), message=str(e), **e.details), status_code=e.status)
+        except notes.APIError as e:
+            res = JSONResponse(dict(error=str(e), message=str(e)), status_code=e.status)
+        except (ValueError, IndexError, TypeError, KeyError, AttributeError, RecursionError):
+            if os.environ.get("BOUNDLESS_DEBUG") == "1":
+                raise
+            res = JSONResponse({"error": "数据格式不正确"}, 400)
+        res.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "X-Frame-Options": "DENY",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' "
+                + site.origin.replace("http", "ws", 1)
+                + "; img-src 'self' blob: data: https:; media-src 'self' blob: https:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            }
+        )
+        return res
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=protect)
+    return app

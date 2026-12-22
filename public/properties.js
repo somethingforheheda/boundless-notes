@@ -1,11 +1,13 @@
 import {S,change,typing,title,page,editing} from './state.js'
-import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters} from './model.js'
+import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn} from './model.js'
+import {filteredView} from './view-filters.js'
 import {compileFormula,functionNames} from './formula.js'
-import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,stop,focusSoon,prettyTime} from './ui.js'
+import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,stop,focusSoon,prettyTime,submenu} from './ui.js'
 import {mediaPicker,mediaKind,previewNode,fileList,lightbox,sendFiles,saveMedia} from './media.js'
 
 export const typeName=type=>L(...types[type])
-export const typeIcon=(c,size=16)=>icon(types[typeof c==='string'?c:c.type]?.[2]||'text',size)
+const glyphs=['page','text','star','pin','calendar','clock','status','checkSquare','person','mail','link','clip','hash','table','folder','flag','bulb','sparkles']
+export const typeIcon=(c,size=16)=>icon(glyphs.includes(c?.glyph)?c.glyph:types[typeof c==='string'?c:c.type]?.[2]||'text',size)
 export const labelFor=(c,name)=>tag(name,c?.options?.find(x=>x.name===name)?.color||'gray',c?.type==='status')
 export const viewChange=(ctx,fn,why)=>change(why||ctx.db.title||title(ctx.p),fn,'db:'+ctx.db.id,ctx.p)
 export function uniqueName(db,desired,ignore){
@@ -54,15 +56,16 @@ export function cellContent(ctx,p,c,options={}){
   const v=cell(S.doc,p,c)
   if(c.type==='title'){
     const open=()=>ctx.root?.classList.contains('selecting-rows')&&matchMedia('(max-width:680px), (pointer:coarse)').matches?ctx.select(p):ctx.open(p)
-    return [btn(pageIcon(p,18),null,open,'row-icon',L('打开页面','Open page')),span('row-name cell-text'+(p.title?'':' dim-text'),title(p)),
+    return [ctx.v?.showPageIcon===false?null:btn(pageIcon(p,18),null,open,'row-icon',L('打开页面','Open page')),span('row-name cell-text'+(p.title?'':' dim-text'),title(p)),
       !options.plain?btn('panelRight',L('打开','OPEN'),open,'open-row',L('在页面中打开','Open as page'),13):null]
   }
   if(c.type==='check'){
-    const tick=checkbox(v,next=>{if(!ctx.locked&&!p.locked)commit(ctx,[p],c,next)},c.name)
-    tick.disabled=!!(p.locked||ctx.locked)
+    const tick=checkbox(v,next=>{if(!ctx.locked&&!p.locked&&!S.team?.columnLocked(ctx,c))commit(ctx,[p],c,next)},c.name)
+    tick.disabled=!!(p.locked||ctx.locked||S.team?.columnLocked(ctx,c))
     return tick
   }
   if(empty(v))return options.placeholder?span('empty-value',L('空','Empty')):null
+  if(c.type==='person')return v.map(id=>tag(globalThis.boundlessName?.(id)||'成员','blue'))
   if(tagTypes.includes(c.type))return (Array.isArray(v)?v:[v]).map(x=>labelFor(c,x))
   if(c.type==='file'){
     return v.map((m,i)=>{
@@ -84,11 +87,13 @@ export function cellContent(ctx,p,c,options={}){
     }
     return num
   }
-  if(typeof v==='boolean')return icon(v?'checkSquare':'blank',16)
-  return span('cell-text'+(stringify(v).startsWith('⚠')?' danger':''),stringify(v))
+  if(typeof v==='boolean')return icon(v?'checkSquare':'square',16)
+  const text=stringify(v)
+  if(['formula','rollup'].includes(c.type)&&text.startsWith('⚠ '))return span('cell-text danger',icon('alert',15),' ',text.slice(2))
+  return span('cell-text',text)
 }
 function commit(ctx,rows,c,v,after){
-  if(ctx.locked||readOnly.includes(c.type))return
+  if(ctx.locked||readOnly.includes(c.type)||S.team?.columnLocked(ctx,c))return
   change(c.name,()=>{
     for(const p of rows)if(!p.locked)setCell(S.doc,p,c,clone(v))
     after?.()
@@ -258,7 +263,7 @@ function filesPicker(ctx,rows,c,target){
   pop(r,[drop],{width:352,over:true})
 }
 export function fileDrop(el,ctx,p,c){
-  if(!c||p.locked||ctx.locked)return
+  if(!c||p.locked||ctx.locked||S.team?.columnLocked(ctx,c))return
   el.addEventListener('dragover',e=>{
     if(!e.dataTransfer.types.includes('Files'))return
     stop(e);el.classList.add('drop-over')
@@ -272,13 +277,14 @@ export function fileDrop(el,ctx,p,c){
 }
 export function editCell(ctx,p,c,target,options={}){
   const rows=Array.isArray(p)?p:[p];p=rows[0]
-  if(!p||!c||ctx.locked||p.locked)return
+  if(!p||!c||ctx.locked||p.locked||S.team?.columnLocked(ctx,c))return
   if(readOnly.includes(c.type)){
     if(!ctx.configLocked&&['formula','rollup'].includes(c.type))propertySettings(ctx,c,target)
     return
   }
   const v=cell(S.doc,p,c)
   const r=pos(target)
+  if(c.type==='person'&&S.team)return S.team.personPicker(rows,c,r,next=>commit(ctx,rows,c,next))
   if(tagTypes.includes(c.type))return tagsPicker(ctx,rows,c,r,options.initial)
   if(c.type==='date')return datePicker(ctx,rows,c,r)
   if(c.type==='check')return commit(ctx,rows,c,!v)
@@ -326,10 +332,13 @@ export function aggOptions(c,rollup=false){
   return modes.map(id=>[id,L(...aggregations[id])])
 }
 export const aggLabel=id=>aggregations[id]?L(...aggregations[id]):''
-export function calcMenu(ctx,c,r){
+function calcOptions(ctx,c){
   const v=ctx.v
-  pop(r,[label(c.name),item('x',L('无','None'),()=>viewChange(ctx,()=>delete v.calc[c.id]),!v.calc[c.id]?icon('check',15):null),
-    ...aggOptions(c).map(([id,text])=>item('sigma',text,()=>viewChange(ctx,()=>v.calc[c.id]=id),v.calc[c.id]===id?icon('check',15):null))],{width:204,above:true})
+  return [item('x',L('无','None'),()=>viewChange(ctx,()=>delete v.calc[c.id]),!v.calc[c.id]?icon('check',15):null),
+    ...aggOptions(c).map(([id,text])=>item('sigma',text,()=>viewChange(ctx,()=>v.calc[c.id]=id),v.calc[c.id]===id?icon('check',15):null))]
+}
+export function calcMenu(ctx,c,r){
+  pop(r,[label(c.name),calcOptions(ctx,c)],{width:204,above:true})
 }
 function changeType(ctx,c,type,target){
   if(type===c.type||c.type==='title')return
@@ -357,7 +366,7 @@ function changeType(ctx,c,type,target){
     L('无法转换的值将被清空。可用撤销恢复。','Incompatible values will be cleared. You can undo this.'),run,L('更改','Change'))
   else run()
 }
-export function chooseColumnType(ctx,target,c,index){
+export function chooseColumnType(ctx,target,c,near,after=true){
   const r=pos(target)
   const list=div('menu-scroll')
   const q=input('',L('搜索属性类型…','Find a type…'),draw)
@@ -369,9 +378,7 @@ export function chooseColumnType(ctx,target,c,index){
         if(c)return changeType(ctx,c,type,r)
         const next=col(type,uniqueName(ctx.db,typeName(type)))
         viewChange(ctx,()=>{
-          const i=index??ctx.db.columns.length
-          ctx.db.columns.splice(i,0,next)
-          for(const view of allViews(S.doc,ctx.db))if(view.columnOrder)view.columnOrder.splice(i,0,next.id)
+          insertColumn(S.doc,ctx.db,next,near,after)
           if(type==='status')for(const id of ctx.db.order)if(S.doc.pages[id])S.doc.pages[id].props[next.id]=next.options[0]?.name
         })
         propertySettings(ctx,next,r,true)
@@ -391,11 +398,13 @@ function addOption(ctx,c,target,back){
   }
   pop(target,div('row pad',name,ib('plus',L('添加','Add'),save)),{focus:name,width:255})
 }
-function updateName(ctx,c,desired){
-  const s=desired.trim()
-  if(!s||c.name===s)return
+function updateName(ctx,c,desired,metadata){
+  const s=desired.trim()||c.name
+  if(c.name===s&&(!metadata||Object.keys(metadata).every(k=>metadata[k]===(c[k]||''))))return
   const next=uniqueName(ctx.db,s,c)
   viewChange(ctx,()=>{
+    if(metadata)for(const [k,v] of Object.entries(metadata)){if(v)c[k]=v;else delete c[k]}
+    if(c.name===next)return
     for(const f of ctx.db.columns.filter(o=>o.type==='formula'&&o.formula)){
       for(const quoted of [JSON.stringify(c.name),"'"+c.name.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'"]){
         f.formula=f.formula.replaceAll('prop('+quoted+')',()=> 'prop('+JSON.stringify(next)+')')
@@ -445,7 +454,7 @@ function formulaDialog(ctx,c){
   }
   const lookup=input('',L('查找函数…','Find a function…'),renderFns)
   draw();renderFns()
-  modal([modalHead(L('编辑公式','Edit formula')),div('modal-body stack',text,div('row formula-preview',result,grow(),actions),label(L('属性','Properties')),
+  modal([modalHead(L('编辑公式','Edit formula')),div('modal-body stack',S.team?.ai.formula(ctx,c,text,draw),text,div('row formula-preview',result,grow(),actions),label(L('属性','Properties')),
     div('cluster',ctx.db.columns.filter(o=>o!==c).map(o=>btn(typeIcon(o),o.name,()=>insert('prop('+JSON.stringify(o.name)+')'),'btn border small'))),
     div('row formula-find',label(L('函数','Functions')),grow(),lookup),catalog,
     note(L('选中一段表达式，再点函数名即可套用。按 ⌘ 或 Ctrl 加回车保存。','Select a part of your formula and click a function to wrap it. Press ⌘ or Ctrl + Enter to save.'))),
@@ -468,7 +477,7 @@ function relationSettings(ctx,c,r,again){
     if(c.target&&ctx.db.order.some(id=>S.doc.pages[id]?.props[c.id]?.length))confirmAction(L('切换数据库？','Change database?'),L('将移除这一列中的原有关联。','Existing links in this column will be cleared.'),run)
     else run()
   }
-  return [field(L('关联到','Related to'),select([['',L('选择数据库','Choose database')],...targets.map(x=>[x.id,x.title||title(S.doc.pages[x.page])])],c.target||'',switchTarget)),
+  return [field(L('关联到','Related to'),select([['',L('选择数据库','Choose database'),{placeholder:true}],...targets.map(x=>[x.id,x.title||title(S.doc.pages[x.page]),{icon:'table'}])],c.target||'',switchTarget)),
     toggle(L('只允许一个页面','Limit to one page'),c.single,v=>viewChange(ctx,()=>c.single=v)),
     dest&&!c.mirror&&!dest.locked?item('both',L('创建双向关联','Add two-way relation'),()=>{
       viewChange(ctx,()=>{
@@ -483,9 +492,9 @@ function rollupSettings(ctx,c,again){
   const dest=S.doc.dbs[column(ctx.db,c.rel)?.target]
   if(!rels.length)return note(L('请先添加并配置一个「关联」属性。','Create a relation first.'))
   const prop=column(dest,c.prop)
-  return [field(L('关联','Relation'),select([['',L('选择关联','Choose a relation')],...rels.map(x=>[x.id,x.name])],c.rel||'',id=>{
+  return [field(L('关联','Relation'),select([['',L('选择关联','Choose a relation'),{placeholder:true}],...rels.map(x=>[x.id,x.name,{icon:'arrowUpRight'}])],c.rel||'',id=>{
     viewChange(ctx,()=>{c.rel=id;c.prop='';c.aggregation='count'});again()
-  })),dest?field(L('目标属性','Target property'),select([['',L('选择属性','Property')],...dest.columns.filter(x=>x!==c).map(x=>[x.id,x.name])],c.prop||'',id=>{
+  })),dest?field(L('目标属性','Target property'),select([['',L('选择属性','Property'),{placeholder:true}],...dest.columns.filter(x=>x!==c).map(x=>[x.id,x.name,{icon:types[x.type]?.[2]}])],c.prop||'',id=>{
     viewChange(ctx,()=>{c.prop=id;c.aggregation='count'});again()
   })):null,prop?field(L('计算方式','Calculate'),select(aggOptions(prop,true),c.aggregation||'count',id=>viewChange(ctx,()=>c.aggregation=id))):null]
 }
@@ -521,7 +530,7 @@ export function propertySettings(ctx,c,target,selectName=false){
     body.push(line(),field(L('数字格式','Number format'),format),field(L('显示为','Show as'),mode))
     if(c.style&&c.style!=='number'){
       const max=input(c.max||100,'100',null,{type:'number',min:0.01,onchange:e=>viewChange(ctx,()=>c.max=Math.max(0.01,Number(e.target.value)||100))})
-      body.push(field(L('最大值','Divide by'),max),field(L('颜色','Color'),select(colors,c.color||'green',v=>viewChange(ctx,()=>c.color=v))))
+      body.push(field(L('最大值','Divide by'),max),field(L('颜色','Color'),select(colors.map((key,i)=>[key,L(['灰色','棕色','橙色','黄色','绿色','蓝色','紫色','粉色','红色'][i],key),{color:key}]),c.color||'green',v=>viewChange(ctx,()=>c.color=v))))
     }
   }
   if(['date','created','updated'].includes(c.type))body.push(field(L('日期格式','Date format'),select([['long',L('完整日期','Full date')],['short','YYYY-MM-DD'],['relative',L('相对日期','Relative')]],c.dateFormat||'long',v=>viewChange(ctx,()=>c.dateFormat=v))))
@@ -534,35 +543,84 @@ export function propertySettings(ctx,c,target,selectName=false){
 }
 export function columnMenu(ctx,c,target){
   const {db,v}=ctx
-  const r=pos(target)
-  const name=input(c.name,L('属性名称','Property name'),null,{readOnly:ctx.configLocked,onkeydown:e=>{if(e.key==='Enter'){stop(e);dismiss()}}})
-  const index=db.columns.indexOf(c)
-  const configure=item('settings',L('编辑属性','Edit property'),()=>propertySettings(ctx,c,r),icon('right',14))
-  const viewOptions=ctx.detail?[]:[
-    line(),item('filter',L('筛选','Filter'),()=>S.filters(ctx,r,c)),
-    item('sort',L('排序','Sort'),()=>pop(r,[...[false,true].map(desc=>item(desc?'desc':'asc',desc?L('降序','Descending'):L('升序','Ascending'),()=>{
-      viewChange(ctx,()=>{v.sorts=[{col:c.id,desc},...v.sorts.filter(s=>s.col!==c.id)]})
-    })),v.sorts.some(s=>s.col===c.id)?item('x',L('移除排序','Remove sort'),()=>viewChange(ctx,()=>v.sorts=v.sorts.filter(s=>s.col!==c.id))):null],{width:198}),icon('right',14)),
-    item('group',v.group===c.id?L('取消分组','Ungroup'):L('分组','Group'),()=>viewChange(ctx,()=>v.group=v.group===c.id?'':c.id)),
-    item('sigma',L('计算','Calculate'),()=>calcMenu(ctx,c,r),icon('right',14)),
-    item('freeze',v.freeze===c.id?L('取消冻结','Unfreeze'):L('冻结到此列','Freeze'),()=>viewChange(ctx,()=>v.freeze=v.freeze===c.id?'':c.id)),
-    c.type!=='title'?item('eye',L('隐藏','Hide'),()=>viewChange(ctx,()=>v.hidden.push(c.id))):null,
-    toggle(L('自动换行','Wrap content'),v.wrap[c.id]??v.wrapAll,vv=>viewChange(ctx,()=>v.wrap[c.id]=vv),'wrap')
+  const r=pos(target),locked=ctx.configLocked,primary=c.type==='title'
+  const name=input(c.name,L('属性名称','Property name'),null,{readOnly:locked,onkeydown:e=>{if(e.key==='Enter'){stop(e);dismiss()}}})
+  let glyph=c.glyph||''
+  const desc=h('textarea',{class:'input column-description',value:c.description||'',placeholder:L('添加属性说明…','Add a description…'),rows:2,readOnly:locked,'aria-label':L('属性说明','Property description')})
+  const choose=div('column-icons')
+  desc.hidden=choose.hidden=true
+  const info=ib('info',L('属性说明','Property description'),()=>{
+    setExtras(desc.hidden?desc:null)
+    if(!desc.hidden)desc.focus({preventScroll:true})
+  },'column-info'+(c.description?' has-info':''),15)
+  const mark=ib(typeIcon(c),L('更改属性图标','Change property icon'),()=>setExtras(choose.hidden?choose:null),'column-type')
+  mark.disabled=locked
+  function setExtras(el){
+    desc.hidden=el!==desc
+    choose.hidden=el!==choose
+    info.setAttribute('aria-expanded',String(!desc.hidden))
+    mark.setAttribute('aria-expanded',String(!choose.hidden))
+    box.reposition()
+  }
+  function setGlyph(value){
+    glyph=value
+    mark.replaceChildren(typeIcon({...c,glyph}))
+    setExtras(null)
+    mark.focus({preventScroll:true})
+  }
+  if(!locked)for(const key of ['',...glyphs]){
+    const symbol=key?icon(key,16):typeIcon(c.type)
+    choose.append(ib(symbol,key?L('属性图标','Property icon')+' · '+key:L('默认图标','Default icon'),()=>setGlyph(key),'tiny'))
+  }
+  const head=div('column-edit',mark,div('column-input',name,info))
+  const checked=on=>on?icon('check',15):null
+  const order=ctx.detail?[]:filteredView(ctx).sorts
+  const sorting=()=>[
+    ...[false,true].map(desc=>item(desc?'desc':'asc',desc?L('降序','Descending'):L('升序','Ascending'),()=>{
+      S.applySorts(ctx,[{col:c.id,desc},...order.filter(s=>s.col!==c.id)])
+    },checked(order.some(s=>s.col===c.id&&!!s.desc===desc)))),
+    order.some(s=>s.col===c.id)?item('x',L('移除排序','Remove sort'),()=>S.applySorts(ctx,order.filter(s=>s.col!==c.id))):null
   ]
-  pop(r,[div('row pad',typeIcon(c,18),name),!ctx.configLocked?[
-    configure,c.type!=='title'?item('refresh',L('更改类型','Change type'),()=>chooseColumnType(ctx,r,c),typeName(c.type)):null,
-    viewOptions,line(),!ctx.detail?[item('left',L('左侧插入','Insert left'),()=>chooseColumnType(ctx,r,null,index)),
-      item('right',L('右侧插入','Insert right'),()=>chooseColumnType(ctx,r,null,index+1))]:null,
-    c.type!=='title'?[item('duplicate',L('复制属性','Duplicate property'),()=>viewChange(ctx,()=>{
-      const next={...clone(c),id:uid(),name:uniqueName(db,c.name)}
-      delete next.mirror;db.columns.splice(index+1,0,next)
-      for(const p of Object.values(S.doc.pages))if(p.db===db.id&&p.props[c.id]!=null)p.props[next.id]=clone(p.props[c.id])
-    })),item('trash',L('删除属性','Delete property'),()=>confirmAction(L('删除属性？','Delete property?'),
-      L('所有视图都会移除「','All views will lose “')+c.name+L('」及该列中的内容。','” and its values.'),()=>viewChange(ctx,()=>removeColumn(S.doc,db,c)),L('删除','Delete'),true),null,'danger')]:null
-  ]:note(L('数据库已锁定','Database locked'))],{width:238,close:reason=>{if(!ctx.configLocked&&reason!=='escape')updateName(ctx,c,name.value)}})
+  const group=()=>[
+    item(typeIcon(c),L('按「','Group by “')+c.name+L('」分组','”'),()=>viewChange(ctx,()=>{v.group=c.id;v.collapsed=[]}),checked(v.group===c.id)),
+    v.group?item('x',L('取消分组','Remove grouping'),()=>viewChange(ctx,()=>{v.group='';v.collapsed=[]})):null,
+    line(),item('group',L('分组设置','Group settings'),()=>S.groups(ctx,r),icon('right',14))
+  ]
+  const viewOptions=ctx.detail||locked?[]:[
+    line(),item('filter',L('筛选','Filter'),()=>S.filters(ctx,r,c)),
+    submenu('sort',L('排序','Sort'),sorting),
+    c.type!=='file'?submenu('group',L('群组','Group'),group):null,
+    submenu('sigma',L('计算','Calculate'),()=>calcOptions(ctx,c)),
+    item('pin',v.freeze===c.id?L('取消冻结','Unfreeze'):L('冻结','Freeze'),()=>viewChange(ctx,()=>v.freeze=v.freeze===c.id?'':c.id)),
+    !primary?item('eye',L('隐藏','Hide'),()=>viewChange(ctx,()=>{if(!v.hidden.includes(c.id))v.hidden.push(c.id)})):null,
+    item('wrap',L('内容换行显示','Wrap content'),()=>viewChange(ctx,()=>v.wrap[c.id]=!(v.wrap[c.id]??v.wrapAll)),checked(v.wrap[c.id]??v.wrapAll))
+  ]
+  const box=pop(r,[head,desc,choose,
+    primary&&!locked&&!ctx.detail?toggle(L('显示页面图标','Show page icon'),v.showPageIcon!==false,on=>{
+      dismiss()
+      viewChange(ctx,()=>v.showPageIcon=on)
+    },'smile'):null,
+    !primary&&!locked?[item('settings',L('编辑属性','Edit property'),()=>propertySettings(ctx,c,r),icon('right',14)),
+      item('refresh',L('更改类型','Change type'),()=>chooseColumnType(ctx,r,c),typeName(c.type))]:null,
+    S.team?.ai.columnItems(ctx,c),
+    !locked?[viewOptions,line(),!ctx.detail?[
+      item('insertLeft',L('在左侧插入','Insert left'),()=>chooseColumnType(ctx,r,null,c.id,false)),
+      item('insertRight',L('在右侧插入','Insert right'),()=>chooseColumnType(ctx,r,null,c.id,true))]:null,
+      !primary?[item('duplicate',L('复制属性','Duplicate property'),()=>viewChange(ctx,()=>{
+        const next={...clone(c),id:uid(),name:uniqueName(db,c.name)}
+        delete next.mirror
+        insertColumn(S.doc,db,next,c.id)
+        for(const p of Object.values(S.doc.pages))if(p.db===db.id&&p.props[c.id]!=null)p.props[next.id]=clone(p.props[c.id])
+      })),item('trash',L('删除属性','Delete property'),()=>confirmAction(L('删除属性？','Delete property?'),
+        L('所有视图都会移除「','All views will lose “')+c.name+L('」及该列中的内容。','” and its values.'),()=>viewChange(ctx,()=>removeColumn(S.doc,db,c)),L('删除','Delete'),true),null,'danger')]:null
+    ]:note(L('数据库已锁定','Database locked'))],{
+      width:248,cls:'column-menu',gap:1,sheet:true,focus:!locked&&!matchMedia('(max-width:680px), (pointer:coarse)').matches?name:null,select:true,
+      close:reason=>{if(!locked&&reason!=='escape')updateName(ctx,c,name.value,{description:desc.value.trim(),glyph})}
+    })
 }
 export function rowProperties(p,db){
   const ctx={p,db,detail:true,locked:!!(p.locked||S.doc.pages[db.page]?.locked),configLocked:!!(db.locked||p.locked||S.doc.pages[db.page]?.locked)}
+  S.team?.configureDB(ctx)
   const root=h('div',{class:'row-props','data-props':db.id,'data-record':p.id})
   if(db.subitems&&!p.template){
     const source=sourceBlock(S.doc,db)

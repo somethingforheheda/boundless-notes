@@ -64,8 +64,9 @@ def assets(settings=None):
     if '</script' in script.lower() or '</style' in stylesheet.lower():
         raise ValueError('Unexpected HTML closing tag')
     html=re.sub(r'  <link rel="stylesheet"[^\n]+\n','',html)
-    logo='data:image/svg+xml;base64,'+base64.b64encode((WEB/'boundless.svg').read_bytes()).decode()
-    html=html.replace('href="/boundless.svg"','href="'+logo+'"').replace('src="boundless.svg"','src="'+logo+'"')
+    for filename,mime in [('boundless.svg','image/svg+xml'),('apple-touch-icon.png','image/png'),('favicon.ico','image/x-icon')]:
+        logo='data:'+mime+';base64,'+base64.b64encode((WEB/filename).read_bytes()).decode()
+        html=html.replace('href="/'+filename+'?v=2"','href="'+logo+'"').replace('src="./'+filename+'?v=2"','src="'+logo+'"')
     return html,script,stylesheet
 
 

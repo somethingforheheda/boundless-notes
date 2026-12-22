@@ -46,6 +46,8 @@ class TestNotebook(unittest.TestCase):
         self.assertEqual(self.request('/mode.json')[1]['mode'], 'private')
         self.assertIsNone(self.public.store)
         self.assertEqual(self.request('/',target=self.public)[0],200)
+        for asset in ('favicon.ico','apple-touch-icon.png','boundless.svg'):
+            self.assertEqual(self.request('/'+asset+'?v=2',target=self.public)[0],200)
         for p in ['/api/state', '/api/history','/api/assets/'+'a'*64,'/../server.py','/notebook.sqlite3','/.git/config','/%2e%2e/data/notebook.sqlite3','//otherhost/api/state']:
             self.assertEqual(self.request(p,target=self.public)[0],404)
         for m in ['PUT', 'POST']:

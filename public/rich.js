@@ -38,6 +38,18 @@ export function cleanHTML(html){
       if(['bold','600','700','800','900'].includes(node.style?.fontWeight))el.style.fontWeight='bold'
       if(node.style?.fontStyle==='italic')el.style.fontStyle='italic'
       if(['underline','line-through'].includes(node.style?.textDecorationLine))el.style.textDecorationLine=node.style.textDecorationLine
+      if(S.team&&name==='SPAN'&&node.dataset.blEquation==='1'){
+        el.dataset.blEquation='1';el.contentEditable='false'
+        el.textContent=node.textContent
+        parent.append(el)
+        return
+      }
+      if(S.team&&name==='SPAN'&&/^\d+$/.test(node.dataset.blPrivate||'')){
+        el.dataset.blPrivate=node.dataset.blPrivate;el.contentEditable='false'
+      }
+      if(S.team&&name==='SPAN'&&/^[a-f0-9]{24}$/.test(node.dataset.person||'')){
+        el.dataset.person=node.dataset.person;el.className='bl-user-mention';el.contentEditable='false'
+      }
       if(name==='SPAN'&&node.dataset.mark&&colors.includes(node.dataset.mark)){
         el.dataset.mark=node.dataset.mark;el.className='color-'+node.dataset.mark+' '+(node.classList.contains('bg-mark')?'bg-mark':'fg-mark')
       }
@@ -52,6 +64,7 @@ export function cleanHTML(html){
 }
 export function fillRich(el,html){
   el.innerHTML=cleanHTML(html)
+  if(S.team&&html?.includes('data-bl-equation'))S.team.paintMath(el)
   for(const link of $$('a[data-ref]',el)){
     const dest=S.doc.pages[link.dataset.ref]
     if(dest){
@@ -211,7 +224,7 @@ function selectionUI(){
   const s=getSelection()
   if(!s.rangeCount||s.isCollapsed||!s.toString().trim())return
   let el=s.anchorNode.nodeType===1?s.anchorNode:s.anchorNode.parentElement
-  el=el?.closest('.rich[contenteditable=true],.simple-edit[contenteditable=true]')
+  el=el?.closest(S.team?'.rich[contenteditable],.simple-edit[contenteditable=true]':'.rich[contenteditable=true],.simple-edit[contenteditable=true]')
   if(!el||!el.contains(s.focusNode)||el.closest('.code-block'))return
   const range=saveRange(),rect=pos(range)
   const bar=div('format-bar')
@@ -233,6 +246,7 @@ function selectionUI(){
       }),{width:288})
     }),
     b?ib('comment',L('添加评论','Comment'),()=>{root.replaceChildren();S.comments(p,b,range.toString())}):null)
+  if(S.team?.selectionMenu({root,bar,p,b,el,range,rect})||!el.isContentEditable)return
   root.append(bar)
   const w=pos(bar).width
   bar.style.left=Math.max(5,Math.min(innerWidth-w-5,rect.left+(rect.width-w)/2))+'px'

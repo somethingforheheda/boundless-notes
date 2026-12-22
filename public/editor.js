@@ -8,7 +8,7 @@ import {setupSelection} from './blocks.js'
 import {importedCaption} from './model.js'
 import {mediaBlock,mediaPicker,pickBlockMedia,previewNode,insertMedia,mediaKind,linkMedia,embedURL} from './media.js'
 
-import {touchMove,moving} from './motion.js'
+import {touchMove,moving,markEdge} from './motion.js'
 const blockTypes={
   text:['paragraph','文本','Text','普通段落','plain paragraph'],
   h1:['h1','一级标题','Heading 1','大标题','h1 #'],
@@ -160,6 +160,7 @@ function convert(p,b,target){
 function blockMenu(p,b,target){
   const r=pos(target)
   pop(r,[
+    S.team?.blockItems(p,b),
     item('checkSquare',L('选择内容块','Select block'),()=>S.selectBlocks(p,b)),
     richTypes.includes(b.type)?[item('refresh',L('转换为','Turn into'),()=>convert(p,b,r),icon('right',14)),
       item('palette',L('颜色','Color'),()=>pop(r,colorList((c,bg)=>change(title(p),()=>{b.color=c;b.bg=bg},true,p)),{width:286}),icon('right',14)),line()]:null,
@@ -272,13 +273,14 @@ function slashMenu(p,b,target,filter='',fromTyping=false){
   const r=pos(target)
   const matches=Object.entries(blockTypes).filter(([id,meta])=>(id+' '+meta.join(' ')).toLowerCase().includes(q))
   matches.sort((a,b)=>Number(b[0]===q||b[1][1]===q)-Number(a[0]===q||a[1][1]===q))
-  if(!matches.length&&fromTyping){dismiss();return}
+  if(!matches.length&&fromTyping&&!S.team?.matchSlash(q)){dismiss();return}
   const nodes=[]
   const lookup=fromTyping?null:input('',L('查找内容块…','Find a block…'))
   const list=div('slash-items')
   const run=type=>insertKind(p,b,type,{replace:fromTyping,below:!fromTyping&&!!plain(b.html)})
   function populate(rows){
     list.replaceChildren()
+    S.team?.slash(list,p,b,lookup?.value??q,fromTyping)
     for(const [type,[ic,zh,en,hint]] of rows){
       if(!q&&['text','database','image','toc'].includes(type)){
         const sections={text:L('基础块','Basic blocks'),database:L('数据库','Database'),image:L('媒体','Media'),toc:L('高级块','Advanced')}
@@ -302,7 +304,19 @@ function slashMenu(p,b,target,filter='',fromTyping=false){
 function mention(p,b,el,match){
   const q=match[1].toLowerCase()
   const targets=pages(S.doc).filter(t=>t.id!==p.id&&title(t).toLowerCase().includes(q)).slice(0,16)
-  if(!targets.length){dismiss();return}
+  const extra=S.team?.mentionItems(p,q,who=>{
+    if(!el.isConnected||!range.startContainer.isConnected)return
+    el.focus()
+    if(who.id){
+      wrapRange(el,range,'span',{'data-person':who.id,class:'bl-user-mention',contenteditable:'false'},'@'+who.name)
+      document.execCommand('insertText',false,' ')
+    }else{
+      restoreRange(range)
+      document.execCommand('delete')
+      who.run()
+    }
+  })||[]
+  if(!targets.length&&!extra.length){dismiss();return}
   const range=saveRange()
   if(!range||range.startContainer.nodeType!==3||range.startOffset<match[0].length)return
   range.setStart(range.startContainer,range.startOffset-match[0].length)
@@ -311,7 +325,7 @@ function mention(p,b,el,match){
     wrapRange(el,range,'a',{href:locationFor(dest),'data-ref':dest.id,class:'mention'},title(dest))
     document.execCommand('insertText',false,' ')
   }))
-  const box=pop(pos(range),[label(L('提及页面','Mention a page')),list],{width:310,close:()=>{slash=null},arrows:false})
+  const box=pop(pos(range),[extra,targets.length?label(L('提及页面','Mention a page')):null,list],{width:310,close:()=>{slash=null},arrows:false})
   $('.item',box)?.classList.add('current');slash={el,box}
 }
 function commandKeys(e,el){
@@ -340,6 +354,7 @@ function editInput(e,p,b,el){
     b.html=html
   })
   if(e.isComposing||b.type==='code')return
+  if(S.team?.onText(p,b,el))return
   const text=el.textContent||'',at=offsetOf(el)
   if(at===text.length&&/^[/／][^/／\n]{0,25}$/.test(text)){
     slashMenu(p,b,el,text.slice(1),true)
@@ -381,6 +396,7 @@ function neighbor(p,b,direction){
   }
 }
 function blockKey(e,p,b,el){
+  if(S.team?.onKey(e,p,b,el))return
   if(e.isComposing||e.keyCode===229||p.locked||commandKeys(e,el))return
   const key=e.key,mod=e.metaKey||e.ctrlKey,selection=getSelection()
   const index=p.blocks.indexOf(b),offset=offsetOf(el),text=el.textContent||''
@@ -550,10 +566,10 @@ function renderRich(p,b,i,num){
     box.disabled=!!p.locked
     return div('rich-wrap',span('marker',box),el)
   }
-  if(b.type==='bullet')return div('rich-wrap',span('marker bullet-marker',['•','◦','▪'][(b.depth||0)%3]),el)
+  if(b.type==='bullet')return div('rich-wrap',span('marker bullet-marker',icon(['bullet','bulletRing','bulletSquare'][(b.depth||0)%3],16)),el)
   if(b.type==='number')return div('rich-wrap',span('marker number-marker',num+'.'),el)
   if(b.type==='toggle')return div('rich-wrap',btn(b.closed?'right':'down',null,()=>markClosed(p,b),'marker toggle-marker',L('折叠或展开','Toggle'),15),el)
-  if(b.type==='callout')return div('callout-wrap',btn(null,b.emoji||'💡',(e,t)=>{if(!p.locked)emojiPicker(t,x=>change(title(p),()=>b.emoji=x,true,p))},'callout-icon'),el)
+  if(b.type==='callout')return div('callout-wrap',btn(null,b.emoji==='✦'&&(b.aiSpec||b.agentId)?icon('sparkles',18):b.emoji||icon('bulb',18),(e,t)=>{if(!p.locked)emojiPicker(t,x=>change(title(p),()=>b.emoji=x,true,p))},'callout-icon'),el)
   if(b.type==='code'){
     const lang=btn(null,b.language||'Plain text',(e,t)=>!p.locked&&pop(t,['Plain text','JavaScript','TypeScript','Python','SQL','Shell','JSON','HTML','CSS','Go','Java','C','C++','Rust','Markdown','Formula'].map(name=>item('code',name,()=>change(title(p),()=>b.language=name,true,p)))), 'btn small subtle')
     return div('code-block',div('code-head',lang,grow(),btn('wrap',L('换行','Wrap'),()=>{if(!p.locked)change(title(p),()=>b.noWrap=!b.noWrap,true,p)},'btn small subtle'),btn('duplicate',L('复制','Copy'),()=>copyText(plain(b.html)),'btn small subtle')),div(b.noWrap?'raw-code':'',el))
@@ -566,24 +582,24 @@ function dragBlock(p,b,el,grip){
     touchMove(grip,el,'block',()=>{dismiss();S.drag={type:'block',page:p.id,id:b.id}},()=>S.drag=null,'.block[data-bid]',t=>blockMenu(p,b,t))
     grip.ondragstart=e=>{
       e.stopPropagation();dismiss()
-      S.drag={type:'block',page:p.id,id:b.id}
+      const drag=S.drag={type:'block',page:p.id,id:b.id}
       e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',plain(b.html)||b.type)
       e.dataTransfer.setDragImage(el,12,10)
-      requestAnimationFrame(()=>el.classList.add('drag-source'))
+      requestAnimationFrame(()=>{if(S.drag===drag&&el.isConnected)el.classList.add('drag-source')})
     }
     grip.ondragend=()=>{
       S.drag=null;el.classList.remove('drag-source')
       $$('.drop-before,.drop-after,.drop-left,.drop-right').forEach(n=>n.classList.remove('drop-before','drop-after','drop-left','drop-right'))
     }
   }
-  const clear=()=>el.classList.remove('drop-before','drop-after','drop-left','drop-right')
+  const clear=()=>markEdge(el)
   el.ondragover=e=>{
     const file=e.dataTransfer.types.includes('Files')
     if(!file&&(S.drag?.type!=='block'||S.drag.page!==p.id||S.drag.id===b.id))return
-    stop(e);clear()
+    stop(e)
     const r=pos(el)
     const side=!file&&!b.columns&&b.type!=='database'&&(e.clientX<r.left+26?'left':e.clientX>r.right-30?'right':'')
-    el.classList.add('drop-'+(side||(e.clientY<r.top+r.height/2?'before':'after')))
+    markEdge(el,side||(e.clientY<r.top+r.height/2?'before':'after'))
     e.dataTransfer.dropEffect=file?'copy':'move'
   }
   el.ondragleave=e=>{if(!el.contains(e.relatedTarget))clear()}
@@ -652,7 +668,9 @@ function renderBlock(p,b,i,num){
     dragBlock(p,b,el,grip)
   }
   el.append(body)
-  const count=p.comments?.filter(c=>c.block===b.id&&!c.resolved).length
+  const decoration=S.team?.ai.decoration(p,b)
+  if(decoration)el.append(decoration)
+  const count=S.team?.commentCount(p,b)||p.comments?.filter(c=>c.block===b.id&&!c.resolved).length
   if(count)el.append(btn('comment',String(count),()=>comments(p,b),'btn small block-comment'))
   return el
 }
@@ -693,6 +711,7 @@ export function jumpTo(p,id){
   setTimeout(()=>target.classList.remove('flash'),1600)
 }
 function comments(p,b,quote=''){
+  if(S.team)return S.team.comments(p,b,quote)
   const text=h('textarea',{class:'input',placeholder:L('添加评论…','Add a comment…'),rows:3})
   const list=div('comments-list')
   let resolved=false
@@ -837,6 +856,7 @@ export function pageHeader(p,options={}){
 }
 function emptyPageOptions(p){
   const choices=[
+    ...(S.team?.emptyChoices(p)||[]),
     ['table',L('数据库','Database'),()=>change(title(p),()=>{
       p.database=true;p.full=true;p.blocks=[createDB(S.doc,p,p.title,[col('title',L('名称','Name')),col('multi',L('标签','Tags'))],[newView('table',L('表格','Table'))])]
     },true,p)],

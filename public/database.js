@@ -1,6 +1,6 @@
 import {S,change,typing,title,undo,editing,pageURL} from './state.js'
 import {query,visibleCols,groupBy,column,cell,display,calculate,empty,types,tagTypes,col,clamp,parseCell,setCell,parseDelimited,delimited,row,moveTo,copyPage,clone,trashPage,seedForView,readOnly,matches,trashed,uid} from './model.js'
-import {$,$$,h,div,span,append,grow,icon,btn,ib,tag,item,label,line,note,pop,pos,dismiss,hasPop,modal,modalHead,closeModal,confirmAction,promptText,checkbox,preferences,pref,L,toast,copyText,stop,dragResize,fail} from './ui.js'
+import {$,$$,h,div,span,append,grow,icon,btn,ib,tag,item,label,line,note,pop,pos,dismiss,hasPop,modal,modalHead,closeModal,confirmAction,promptText,checkbox,preferences,pref,L,toast,copyText,stop,dragResize,fail,rebindMenu} from './ui.js'
 import {cellContent,editCell,columnMenu,chooseColumnType,propertySettings,viewChange,labelFor,typeIcon,calcMenu,aggLabel,formatNumber,rowProperties,fileDrop,uniqueName} from './properties.js'
 import {toolbar,settings,setupViews} from './views.js'
 import {renderLayout,groupLabel} from './layouts.js'
@@ -9,7 +9,8 @@ import {caret} from './rich.js'
 import {recordTree,setRecordParent,ancestors} from './model.js'
 import {input} from './ui.js'
 
-import {viewBefore,viewAfter,touchMove} from './motion.js'
+import {viewBefore,viewAfter,touchMove,markEdge} from './motion.js'
+import {attachFilters,filteredView} from './view-filters.js'
 const contexts=new Map()
 let rangeDrag=null,ignoreNextClick=false,pinFrame=0
 function pinHeaders(){
@@ -65,9 +66,9 @@ function updateSelected(ctx){
     btn('pen',L('编辑属性','Edit property'),(e,t)=>{
       const r=pos(t)
       if(!available.length)return
-      pop(r,[label(L('为选中的行设置属性','Set a property for selected rows')),ctx.db.columns.filter(c=>!readOnly.includes(c.type)&&c.type!=='title').map(c=>item(typeIcon(c),c.name,()=>editCell(ctx,available,c,r)))])
+      pop(r,[label(L('为选中的行设置属性','Set a property for selected rows')),ctx.db.columns.filter(c=>!readOnly.includes(c.type)&&c.type!=='title'&&!S.team?.columnLocked(ctx,c)).map(c=>item(typeIcon(c),c.name,()=>editCell(ctx,available,c,r)))])
     },'btn small'),ib('duplicate',L('复制所选行','Duplicate selected'),()=>duplicateRows(ctx,picked),'',16),
-    ib('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,available),'',16),
+    !S.team?.public?ib('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,available),'',16):null,
     ib('x',L('取消选择','Deselect'),()=>{set.clear();updateSelected(ctx)},'',16)))
 }
 function duplicateRows(ctx,rows){
@@ -83,7 +84,7 @@ function duplicateRows(ctx,rows){
   })
 }
 function removeRows(ctx,rows){
-  if(ctx.locked)return
+  if(ctx.locked||S.team?.public)return
   rows=rows.filter(p=>!p.locked)
   if(!rows.length)return
   viewChange(ctx,()=>{for(const p of rows)trashPage(S.doc,p);selected(ctx).clear();S.cell=null})
@@ -129,13 +130,13 @@ function rowMenu(ctx,p,r){
       item('plus',L('在下方插入','Insert below'),()=>ctx.add({after:p,inline:true})),
       subitemTools(ctx,p,r),
       item('duplicate',L('创建副本','Duplicate'),()=>duplicateRows(ctx,selection)),
-      !p.locked?item('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,selection),null,'danger'):null]:null],{width:230,sheet:true})
+      !p.locked&&!S.team?.public?item('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,selection),null,'danger'):null]:null],{width:230,sheet:true})
 }
 export function addRow(ctx,options={}){
   if(!ctx?.db||ctx.locked)return
   const {db,v}=ctx
   const template=options.template===null?null:options.template||S.doc.pages[db.default]
-  const seed=seedForView(S.doc,db,v,options.group,options.day)
+  const seed=seedForView(S.doc,db,filteredView(ctx),options.group,options.day)
   let p
   viewChange(ctx,()=>{
     if(template&&!template.trash){
@@ -217,7 +218,7 @@ function pasteGrid(ctx,p,c,text){
   const area=S.cell?.anchor&&S.cell.block===ctx.b.id?bounds(ctx):null
   viewChange(ctx,()=>{
     const write=(record,prop,text)=>{
-      if(!record||!prop||readOnly.includes(prop.type)||prop.type==='file'||record.locked)return
+      if(!record||!prop||readOnly.includes(prop.type)||prop.type==='file'||prop.type==='person'||record.locked||S.team?.columnLocked(ctx,prop))return
       const v=parseCell(S.doc,prop,text,{add:!ctx.configLocked})
       if(prop.type==='number'&&text.trim()&&v==='')return
       setCell(S.doc,record,prop,v)
@@ -230,7 +231,7 @@ function pasteGrid(ctx,p,c,text){
       const added=col('text',uniqueName(ctx.db,L('文本','Text')))
       ctx.db.columns.push(added);cols.push(added)
     }
-    const seed=seedForView(S.doc,ctx.db,ctx.v)
+    const seed=seedForView(S.doc,ctx.db,filteredView(ctx))
     data.forEach((line,i)=>{
       const record=records[start+i]||row(S.doc,ctx.db,'',clone(seed))
       line.forEach((value,j)=>write(record,cols[left+j],value))
@@ -244,8 +245,8 @@ function clearCells(ctx){
   viewChange(ctx,()=>{
     for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){
       const p=ctx.drawn[y],c=ctx.cols[x]
-      if(!p||p.locked||!c||readOnly.includes(c.type))continue
-      setCell(S.doc,p,c,'')
+      if(!p||p.locked||!c||readOnly.includes(c.type)||S.team?.columnLocked(ctx,c))continue
+      setCell(S.doc,p,c,['person','relation','multi','file'].includes(c.type)?[]:c.type==='check'?false:'')
     }
   })
 }
@@ -269,8 +270,9 @@ function keydown(e,ctx,p,c,el){
 function cellNode(ctx,p,c,x,tree){
   const {v}=ctx
   const wrap=v.wrap[c.id]??v.wrapAll
-  const el=h('div',{class:'db-cell type-'+c.type+(wrap?' wrap':'')+(readOnly.includes(c.type)?' readonly':''),
-    tabindex:0,role:'gridcell','data-col':c.id,'aria-label':c.name+' '+display(S.doc,p,c),
+  const fixed=ctx.locked||p.locked||readOnly.includes(c.type)||!!S.team?.columnLocked(ctx,c)
+  const el=h('div',{class:'db-cell type-'+c.type+(wrap?' wrap':'')+(fixed?' readonly':''),
+    tabindex:0,role:'gridcell','aria-readonly':String(fixed),'data-col':c.id,'aria-label':c.name+' '+display(S.doc,p,c),
     onclick:e=>{
       if(ignoreNextClick){stop(e);return}
       if(e.target.closest('button,input,a'))return
@@ -300,15 +302,16 @@ function cellNode(ctx,p,c,x,tree){
       const r=pos(el)
       pop(e,[c.type==='title'?item('panelRight',L('打开页面','Open page'),()=>ctx.open(p)):null,
         !ctx.locked?item('checkSquare',selected(ctx).has(p.id)?L('取消选择此行','Deselect row'):L('选择记录','Select row'),()=>ctx.select(p)):null,
-        !readOnly.includes(c.type)&&!ctx.locked?item('pen',L('编辑','Edit'),()=>editCell(ctx,p,c,r)):null,
+        !fixed?item('pen',L('编辑','Edit'),()=>editCell(ctx,p,c,r)):null,
         item('duplicate',L('复制单元格','Copy value'),()=>copyText(display(S.doc,p,c)),'⌘ C'),
-        !readOnly.includes(c.type)&&!ctx.locked?item('x',L('清空','Clear'),()=>clearCells(ctx)):null,
+        !fixed?item('x',L('清空','Clear'),()=>clearCells(ctx)):null,
         line(),item('more',L('行操作','Row actions'),()=>rowMenu(ctx,p,r),icon('right',14))],{width:192})
     },
     onpaste:e=>{
       if(ctx.locked)return
       stop(e)
       if(c.type==='file'&&e.clipboardData.files.length){
+        if(fixed)return
         sendFiles([...e.clipboardData.files],files=>viewChange(ctx,()=>setCell(S.doc,p,c,[...cell(S.doc,p,c),...files])))
       }else pasteGrid(ctx,p,c,e.clipboardData.getData('text/plain'))
     }},cellContent(ctx,p,c))
@@ -367,10 +370,11 @@ function tableRow(ctx,p,i,group,tree){
   if(!ctx.locked){
     el.ondragover=e=>{
       if(S.drag?.type!=='dbrow'||S.drag.db!==ctx.db.id)return
-      stop(e);el.classList.remove('drop-before','drop-after')
-      el.classList.add(e.clientY<pos(el).top+pos(el).height/2?'drop-before':'drop-after')
+      stop(e)
+      const r=pos(el)
+      markEdge(el,e.clientY<r.top+r.height/2?'before':'after')
     }
-    el.ondragleave=e=>{if(!el.contains(e.relatedTarget))el.classList.remove('drop-before','drop-after')}
+    el.ondragleave=e=>{if(!el.contains(e.relatedTarget))markEdge(el)}
     el.ondrop=e=>{
       if(S.drag?.type!=='dbrow'||S.drag.db!==ctx.db.id)return
       stop(e)
@@ -384,7 +388,7 @@ function tableRow(ctx,p,i,group,tree){
         })
         return
       }
-      if(v.sorts.length&&!v.group){toast(L('请先移除排序，再手动调整行顺序。','Remove sorts before manually reordering.'));return}
+      if(filteredView(ctx).sorts.length&&!v.group){toast(L('请先移除排序，再手动调整行顺序。','Remove sorts before manually reordering.'));return}
       viewChange(ctx,()=>{
         moveTo(ctx.db.order,source.id,p.id,after)
         if(v.group&&group!=null)moveGroup(ctx,source,group)
@@ -395,7 +399,7 @@ function tableRow(ctx,p,i,group,tree){
 }
 function moveGroup(ctx,p,key){
   const c=column(ctx.db,ctx.v.group)
-  if(!c||readOnly.includes(c.type)||c.type==='title'||p.locked)return
+  if(!c||readOnly.includes(c.type)||c.type==='title'||p.locked||S.team?.columnLocked(ctx,c))return
   setCell(S.doc,p,c,parseCell(S.doc,c,key))
 }
 function header(ctx){
@@ -411,7 +415,12 @@ function header(ctx){
   cols.forEach((c,x)=>{
     const el=h('div',{class:'head-cell','data-col':c.id,role:'columnheader'})
     const name=btn(typeIcon(c,16),c.name,(e,t)=>columnMenu(ctx,c,el),'head-name')
-    if(v.sorts.some(s=>s.col===c.id))name.append(icon(v.sorts.find(s=>s.col===c.id).desc?'sortDown':'sortUp',14))
+    name.setAttribute('aria-haspopup','dialog')
+    name.dataset.menuAction='column:'+c.id
+    if(c.description)name.dataset.tip=c.description
+    const sort=filteredView(ctx).sorts.find(s=>s.col===c.id)
+    if(sort)el.setAttribute('aria-sort',sort.desc?'descending':'ascending')
+    if(sort)name.append(icon(sort.desc?'sortDown':'sortUp',14))
     el.append(name)
     if(!ctx.configLocked){
       const size=div('col-resize')
@@ -515,7 +524,7 @@ function renderTable(ctx){
     if(!ctx.configLocked||Object.keys(v.calc).length)segment.append(summary(ctx,rows))
     grid.append(segment)
   }
-  if(!ctx.rows.length&&(v.filters.length||S.query[b.id]))grid.prepend(div('db-empty-hint',L('没有符合当前筛选或搜索条件的记录','No pages match the current filters or search')))
+  if(!ctx.rows.length&&(filteredView(ctx).filters.length||S.query[b.id]))grid.prepend(div('db-empty-hint',L('没有符合当前筛选或搜索条件的记录','No pages match the current filters or search')))
   return grid
 }
 function databaseTitle(ctx){
@@ -530,11 +539,21 @@ function databaseTitle(ctx){
     onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){stop(e);name.blur();if(!ctx.locked&&!db.order.length)ctx.add({inline:true})}},
     onblur:()=>{if(!name.textContent)name.replaceChildren()}},db.title)
   const tools=ib('more',L('数据库操作','Database options'),(e,t)=>settings(ctx,t),'db-name-more tiny')
+  tools.dataset.menuAction='db-title'
   tools.append(icon('down',18))
   return div('db-title-row',b.linked?ib('arrowUpRight',L('前往数据源','Open source'),()=>S.navigate(S.doc.pages[db.page]),'tiny'):null,name,db.locked?icon('lock',17):null,tools)
 }
+// Only a titled, inline database with exactly one view can share a heading.
+// Full pages, expanded previews and hidden titles still need their view picker.
+function databaseHeading(ctx){
+  const name=databaseTitle(ctx)
+  const single=!!name&&!ctx.expanded&&ctx.b.views.length===1
+  ctx.root.classList.toggle('single-toolbar',single)
+  if(single)return [toolbar(ctx,name)]
+  return [name,toolbar(ctx)].filter(Boolean)
+}
 function redrawRows(ctx){
-  ctx.rows=query(S.doc,ctx.db,ctx.v,S.query[ctx.b.id]||'')
+  ctx.rows=query(S.doc,ctx.db,filteredView(ctx),S.query[ctx.b.id]||'')
   ctx.drawn=ctx.rows
   const view=$('.db-canvas',ctx.root)
   const x=view.scrollLeft
@@ -547,9 +566,28 @@ export function renderDatabase(p,b,expanded=false){
   if(!db||db.trash||trashed(S.doc,S.doc.pages[db.page]))return div('missing-db',icon('table'),L('数据源已移至回收站','Data source removed'))
   const v=b.views.find(x=>x.id===pref.views[b.id])||b.views[0]
   const root=h('section',{class:'database layout-'+v.layout+(expanded?' expanded':''),'data-block':b.id,'data-db':db.id})
-  if(b.singleToolbar&&!expanded&&b.views.length===1&&!b.hideTitle&&!p.database)root.classList.add('single-toolbar')
   const ctx={p,b,v,db,root,expanded,cols:visibleCols(db,v),locked:!!(p.locked||S.doc.pages[db.page]?.locked),
-    configLocked:!!(db.locked||p.locked||S.doc.pages[db.page]?.locked)}
+    configLocked:!!(db.locked||p.locked||S.doc.pages[db.page]?.locked),
+    revision:S.rev,serial:S.editSerial,access:S.team?.access}
+  S.team?.configureDB(ctx)
+  attachFilters(ctx,S.team&&!S.team.public?S.team.info.user.id:'')
+  // Expanding the same table is a layout change. Keep its existing cells,
+  // images and handlers only across this synchronous render. New data,
+  // permissions, views or edits take the normal rebuild path.
+  const prior=contexts.get(b.id)
+  if(prior&&prior.expanded!==expanded&&prior.root.closest('#scroll')&&prior.root.isConnected&&
+    v.layout==='table'&&['p','b','v','db','revision','serial','access','locked','configLocked'].every(k=>prior[k]===ctx[k])&&
+    !prior.root.querySelector('video,audio,iframe,.db-cell:focus-within')){
+    prior.expanded=expanded
+    const live=prior.root
+    live.classList.toggle('expanded',expanded)
+    $(':scope > .db-title-row',live)?.remove()
+    $(':scope > .db-toolbar',live).replaceWith(...databaseHeading(prior))
+    for(const el of $$('.db-cell.focused,.db-cell.in-range',live))el.classList.remove('focused','in-range')
+    if(live.classList.contains('selecting-rows')||S.rows.get(b.id)?.size)updateSelected(prior)
+    pinHeaders()
+    return live
+  }
   ctx.open=(record,options={})=>S.openRow(record,{ctx,mode:v.peek||'side',...options})
   ctx.add=options=>addRow(ctx,options)
   ctx.menu=(p,r)=>rowMenu(ctx,p,r)
@@ -557,7 +595,7 @@ export function renderDatabase(p,b,expanded=false){
   ctx.drag=(p,t)=>dragRow(ctx,p,t)
   ctx.select=p=>selectRow(ctx,p,!selected(ctx).has(p.id))
   contexts.set(b.id,ctx)
-  append(root,databaseTitle(ctx),toolbar(ctx),div('bulk-holder'),h('div',{class:'db-canvas','data-scroll-key':b.id}))
+  append(root,databaseHeading(ctx),div('bulk-holder'),h('div',{class:'db-canvas','data-scroll-key':b.id}))
   redrawRows(ctx)
   pinHeaders()
   return root
@@ -567,12 +605,13 @@ export function refreshDatabase(id){
   for(const root of $$('.database[data-db="'+id+'"]')){
     const ctx=contexts.get(root.dataset.block)
     if(!ctx)continue
-    const x=$('.db-canvas',root).scrollLeft,tabs=$('.db-tabs',root).scrollLeft
+    const x=$('.db-canvas',root).scrollLeft,tabs=$('.db-tabs',root)?.scrollLeft||0
     const current=S.doc.pages[ctx.p.id],b=current?.blocks.find(x=>x.id===ctx.b.id)
     if(!b)continue
     const previous=viewBefore(root)
     const next=renderDatabase(current,b,ctx.expanded)
     root.replaceWith(next)
+    rebindMenu(root,next)
     if($('.db-canvas',next))$('.db-canvas',next).scrollLeft=x
     if($('.db-tabs',next))$('.db-tabs',next).scrollLeft=tabs
     viewAfter(previous,next)
@@ -606,7 +645,11 @@ export function setupDB(){
   window.addEventListener('pointerup',endDrag)
   window.addEventListener('pointercancel',endDrag)
   Object.assign(S,{database:renderDatabase,redrawRows,stepCell,pasteGrid,rowProperties,parentPicker,
-    context:id=>contexts.get(id),clearContexts:()=>contexts.clear(),
+    context:id=>contexts.get(id),clearContexts:keep=>{
+      const ctx=keep&&contexts.get(keep)
+      contexts.clear()
+      if(ctx)contexts.set(keep,ctx)
+    },
     addRow:(p,b)=>{const ctx=contexts.get(b.id);if(ctx)addRow(ctx)}})
   document.addEventListener('pointerdown',e=>{
     if(e.target.closest('.db-cell,#pop,.bulk-bar,.row-tools'))return
@@ -630,7 +673,7 @@ export function setupDB(){
   document.addEventListener('copy',e=>clipboard(e,false))
   document.addEventListener('cut',e=>clipboard(e,true))
   document.addEventListener('keydown',e=>{
-    if(e.defaultPrevented||e.isComposing||hasPop()||e.target.closest('input,textarea,[contenteditable=true],[contenteditable=plaintext-only],#dialog'))return
+    if(e.defaultPrevented||e.isComposing||hasPop()||e.target.closest('input,textarea,.picker,[contenteditable=true],[contenteditable=plaintext-only],#dialog'))return
     const ctx=[...contexts.values()].find(c=>c.root.isConnected&&S.rows.get(c.b.id)?.size)
     if(!ctx)return
     if(e.key==='Escape'){stop(e);selected(ctx).clear();updateSelected(ctx)}

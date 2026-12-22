@@ -29,7 +29,7 @@ function preview(ctx,p){
   if(file)area.append(previewNode(file,mediaKind(file),{thumb:true}))
   else if(mode==='content'){
     const data=p.blocks.filter(b=>b.html).slice(0,5)
-    area.append(div('card-excerpt',data.map(b=>h('div',{class:'excerpt-'+b.type},b.type==='todo'?'□ ':'',plain(b.html)))))
+    area.append(div('card-excerpt',data.map(b=>h('div',{class:'excerpt-'+b.type},b.type==='todo'?[icon(b.checked?'checkSquare':'square',13),' ']:'',plain(b.html)))))
   }else if(p.cover)append(area,S.coverView(p,true))
   return area
 }
@@ -47,7 +47,7 @@ function card(ctx,p,kind='card'){
     const val=h('div',{class:'card-prop','data-tip':c.name,onclick:e=>{stop(e);editCell(ctx,p,c,val)}},cellContent(ctx,p,c,{plain:true}))
     props.append(val)
   }
-  const name=div('card-name',pageIcon(p,banner?14:17),span(list||banner?'truncate':'card-heading',title(p)))
+  const name=div('card-name',ctx.v.showPageIcon===false?null:pageIcon(p,banner?14:17),span(list||banner?'truncate':'card-heading',title(p)))
   const tools=div('card-actions',ib('more',L('更多','More'),(e,t)=>ctx.menu(p,t),'tiny',16))
   if(banner)node.append(name)
   else if(list)append(node,name,grow(),props,tools)
@@ -278,7 +278,7 @@ function form(ctx){
       fieldNode=div('form-multi',items.map(([k,text])=>h('label','row',checkbox(false,on=>{
         const arr=props[c.id]||[];write(on?[...arr,k]:arr.filter(x=>x!==k))
       },text),c.type==='multi'?labelFor(c,k):text)))
-    }else if(tagTypes.includes(c.type))fieldNode=select([['',L('选择选项…','Select…')],...c.options.map(o=>o.name)],'',write)
+    }else if(tagTypes.includes(c.type))fieldNode=select([['',L('选择选项…','Select…'),{placeholder:true}],...c.options.map(o=>[o.name,o.name,{color:o.color}])],'',write,'input',{label:c.name})
     else if(c.type==='text')fieldNode=h('textarea',{class:'input',rows:3,oninput:e=>write(e.target.value)})
     else fieldNode=input('',c.type==='date'?'':c.name,value=>write(parseCell(S.doc,c,value)),{type:['number','date','email','url'].includes(c.type)?c.type:'text',step:c.type==='number'?'any':null,required:c.type==='title'?'':null})
     controls.append(div('form-field',div('form-title',typeIcon(c),c.name,c.type==='title'?span('danger','*'):null),fieldNode))

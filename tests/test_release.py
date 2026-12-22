@@ -48,7 +48,7 @@ class TestRelease(unittest.TestCase):
     def test_runtime_and_static_file(self):
         runtime=dict(manifest(runtime=True))
         for key in ['server.py','notebook_api.py','ops/standalone.py','ops/__init__.py',
-                    'public/index.html','public/app.js','public/boundless.svg','LICENSE']:
+                    'public/index.html','public/app.js','public/boundless.svg','public/favicon.ico','public/apple-touch-icon.png','LICENSE']:
             self.assertIn(key,runtime)
         self.assertFalse(any(k.startswith(('tests/','docs/')) for k in runtime))
         self.assertEqual(bundle(runtime=True),bundle(runtime=True))
@@ -56,6 +56,10 @@ class TestRelease(unittest.TestCase):
             self.assertEqual({member.name:tar.extractfile(member).read() for member in tar},runtime)
         html=generate()
         self.assertIn('Content-Security-Policy',html)
+        for mime in ('image/svg+xml','image/x-icon','image/png'):
+            self.assertIn('href="data:'+mime+';base64,',html)
+        self.assertNotIn('href="/boundless.svg',html)
+        self.assertIn('src="data:image/svg+xml;base64,',html)
         self.assertNotRegex(html,r'<script\s+src=|<link rel="stylesheet"')
         self.assertIn('"mode": "browser"',html)
         self.assertNotIn('"mode": "private"',html)

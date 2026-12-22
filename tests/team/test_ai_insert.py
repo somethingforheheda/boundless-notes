@@ -1,0 +1,516 @@
+"""Current-page append requests, explicit grants and conflict-aware undo."""
+
+import json
+from types import SimpleNamespace
+
+import httpcore
+import pytest
+from conftest import add, commit, post, public, request
+from test_agent_graph import Script, call, proposal
+
+from notebook_api import make_block
+from team.ai_edits import edit_kind, request_kind
+
+
+def at_end(pid, value="新写的一句话。"):
+    return call(
+        "propose", dict(operation="append_markdown", arguments_json={"page_id": pid, "markdown": value})
+    )
+
+
+def example(c):
+    state = post(c, "sync")
+    pid = state["doc"]["home"]
+    page = state["doc"]["pages"][pid]
+    page["blocks"] = [make_block("text", "已有内容 " + str(i)) for i in range(80)]
+    commit(c, state, {pid: page})
+    return pid
+
+
+def append_req(pid, **overrides):
+    return (
+        dict(mode="agent", remember=True, pages=[pid], wholePage=pid, prompt="在这个页面最后随便加一句话")
+        | overrides
+    )
+
+
+def authorize(site, c, pid, *, remember=True):
+    site.mock = Script(at_end(pid), "已准备预览。")
+    res = request(c, "generate", **append_req(pid))[-1]["finished"]
+    plan = res["plan"]
+    assert plan["rememberPage"] == pid
+    if plan["audience"] == "public":
+        request(c, "approve", 409, id=plan["id"], rememberPage=remember)
+    ack = request(c, "approve", id=plan["id"], shared=True, rememberPage=remember)
+    assert bool(ack.get("rememberPage")) == remember
+    return res["chat"], plan
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_request_is_a_real_change_and_followup_respects_choice(models, shared):
+    app, c, site, _ = models
+    pid = example(c)
+    if shared:
+        public(app, c, pid)
+    chat, card = authorize(site, c, pid)
+    assert card["audience"] == ("public" if shared else "private")
+    assert request(c, "chat", id=chat)["pageConsent"] == {pid: card["audience"]}
+    site.mock = Script(at_end(pid, "接下来的一句。"), "新增预览")
+    body = append_req(pid, chat=chat, approval="page", runId="once0099", prompt="再加一行")
+    result = request(c, "generate", **body)[-1]["finished"]
+    follow = result["plan"]
+    assert follow["automatic"] and follow["usedPageConsent"] and follow["status"] == "已执行"
+    doc = post(c, "sync")["doc"]
+    assert len(doc["pages"][pid]["blocks"]) == 82
+    assert doc["pages"][pid]["blocks"][-1]["html"] == "接下来的一句。"
+    request(c, "generate", 409, **body)
+    request(c, "undo", id=follow["id"])
+    assert len(post(c, "sync")["doc"]["pages"][pid]["blocks"]) == 81
+    request(c, "forget-edit", chat=chat, page=pid)
+    assert not request(c, "chat", id=chat)["pageConsent"]
+    site.mock = Script(at_end(pid), "新增预览")
+    next_plan = request(c, "generate", **{**body, "runId": "once0011"})[-1]["finished"]["plan"]
+    assert not next_plan.get("automatic")
+    assert len(post(c, "sync")["doc"]["pages"][pid]["blocks"]) == 81
+
+
+def test_grant_is_not_transferable_or_retroactive(models):
+    app, c, site, _ = models
+    pid = example(c)
+    child = add(app, c, "separate")
+    chat, card = authorize(site, c, pid)
+    request(child, "chat", 403, id=chat)
+    before = post(c, "sync")["doc"]
+    requests = [
+        append_req(pid, approval="page", runId="notSameThread"),
+        append_req(pid, approval="ask", chat=chat, runId="newAsk"),
+        append_req(pid, approval="page", chat=chat, runId="suggest", prompt="不要加，给我建议"),
+        append_req(pid, approval="page", chat=chat, runId="retry", prompt="再试试呢"),
+        append_req(pid, approval="page", chat=chat, runId="disabled", selected="材料"),
+    ]
+    for body in requests:
+        site.mock = Script(at_end(pid), "准备预览")
+        card = request(c, "generate", **body)[-1]["finished"]["plan"]
+        assert not card.get("automatic")
+    assert post(c, "sync")["doc"] == before
+    public(app, c, pid)
+    assert not request(c, "chat", id=chat)["pageConsent"]
+    site.mock = Script(at_end(pid), "准备预览")
+    card = request(c, "generate", **append_req(pid, approval="page", chat=chat, runId="afterSharing"))[-1][
+        "finished"
+    ]["plan"]
+    assert card["audience"] == "public" and not card.get("automatic")
+
+
+def test_modified_addition_cannot_be_overwritten(models):
+    _, c, site, _ = models
+    pid = example(c)
+    key, plan = authorize(site, c, pid, remember=False)
+    assert request(c, "chat", id=key)["pageConsent"] == {}
+    state = post(c, "sync")
+    page = state["doc"]["pages"][pid]
+    page["blocks"][-1]["html"] = "此句后来被编辑过"
+    commit(c, state, {pid: page})
+    request(c, "undo", 409, id=plan["id"])
+    assert post(c, "sync")["doc"]["pages"][pid]["blocks"][-1]["html"] == "此句后来被编辑过"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_undo_append_preserves_all_previous_blocks_and_new_typing(models, legacy):
+    app, c, site, _ = models
+    pid = example(c)
+    public(app, c, pid)
+    original = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    key, plan = authorize(site, c, pid)
+    state = post(c, "sync")
+    page = state["doc"]["pages"][pid]
+    assert page["blocks"][:80] == original
+    assert page["blocks"][-1]["id"] == plan["operations"][0]["block"]
+    if legacy:
+        with site.db(True) as db:
+            data = site.open(db.execute("SELECT data FROM ai_undo WHERE id=?", (plan["id"],)).fetchone()[0])
+            del data["appendStarts"]
+            db.execute("UPDATE ai_undo SET data=? WHERE id=?", (site.seal(data), plan["id"]))
+    trailing = make_block("text", "" if legacy else "这行保留")
+    page["blocks"].append(trailing)
+    if not legacy:
+        page["blocks"][1]["html"] = "同时改了旧段落"
+    commit(c, state, {pid: page})
+    request(c, "undo", id=plan["id"])
+    updated = post(c, "sync")["doc"]["pages"][pid]
+    assert updated["blocks"] == page["blocks"][:80] + [trailing]
+    assert request(c, "chat", id=key)["messages"][-1]["plan"]["status"] == "已撤销"
+    request(c, "undo", 409, id=plan["id"])
+
+
+def test_model_reply_without_edit_gets_one_corrective_tool_turn(models):
+    _, c, site, _ = models
+    pid = example(c)
+    site.mock = Script("我没法直接修改。", at_end(pid), "请核对结果")
+    packet = request(c, "generate", **append_req(pid, agentStream=True))
+    assert "我没法直接修改" not in str(packet)
+    assert packet[-1]["finished"]["plan"]["operations"][0]["tool"] == "append_markdown"
+    assert site.mock.calls[1]["tool_choice"]["function"]["name"] == "propose"
+    assert len(site.mock.calls) == 3
+    site.mock = Script("可以手动输入", "已写入")
+    result = request(c, "generate", **append_req(pid))
+    assert len(site.mock.calls) == 2 and "没有提交修改" in result[-1]["error"]
+    assert len(post(c, "sync")["doc"]["pages"][pid]["blocks"]) == 80
+
+
+def test_explicit_end_request_cannot_change_another_page_or_overwrite(models):
+    _, c, site, _ = models
+    pid = example(c)
+    site.mock = Script(proposal("wrong"), "给你一页")
+    res = request(c, "generate", **append_req(pid))
+    assert "未写入" in res[-1]["error"]
+    assert len(post(c, "sync")["doc"]["pages"]) == 1
+
+
+def test_response_tool_choice_does_not_repeat_a_successful_call(models):
+    _, c, site, _ = models
+    pid = example(c)
+
+    def response(output):
+        return httpcore.Response(
+            200, content=json.dumps({"status": "completed", "output": [output]}).encode()
+        )
+
+    msg = response({"type": "message", "content": [{"type": "output_text", "text": "没有加"}]})
+    add = response(
+        {
+            "type": "function_call",
+            "call_id": "c1",
+            "name": "propose",
+            "arguments": at_end(pid)["function"]["arguments"],
+        }
+    )
+    done = response({"type": "message", "content": [{"type": "output_text", "text": "已准备预览"}]})
+    site.mock = Script(msg, add, done)
+    plan = request(c, "generate", **append_req(pid, model="gpt-6.3-astra"))[-1]["finished"]["plan"]
+    assert len(plan["operations"]) == 1
+    assert site.mock.calls[1]["tool_choice"] == dict(type="function", name="propose")
+    assert "tool_choice" not in site.mock.calls[2]
+
+
+def test_explicit_requests_are_distinct_from_explanations():
+    for query in [
+        "加一句“你还有什么问题？”",
+        "在这个页面最后随便加一句话",
+        "我让你加啊 不是我自己动手",
+        "末尾加一行",
+        "再加一行",
+        "加文字",
+    ]:
+        assert edit_kind(query) == "append"
+    for query in [
+        "别给我加字",
+        "我上次添加了一段",
+        "不要加文字",
+        "如何在末尾加一句话",
+        "你能不能改写",
+        "帮我加密",
+        "再试试呢",
+    ]:
+        assert not edit_kind(query)
+
+
+@pytest.mark.parametrize("tool", ["edit_block", "replace_text"])
+def test_public_edit_grant_allows_one_text_change_and_retains_other_blocks(models, tool):
+    app, c, site, _ = models
+    pid = example(c)
+    public(app, c, pid)
+    chat, _ = authorize(site, c, pid)
+    original = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    bid = original[-1]["id"]
+    args = dict(page_id=pid, block_id=bid)
+    if tool == "edit_block":
+        args["text"] = "替换后的句子。"
+    else:
+        args.update(old=original[-1]["html"], new="替换后的句子。")
+    site.mock = Script(call("propose", dict(operation=tool, arguments_json=args)), "修改预览")
+    body = append_req(
+        pid, chat=chat, approval="page", runId="editOneNow", prompt="把刚才那句话改为「替换后的句子。」"
+    )
+    plan = request(c, "generate", **body)[-1]["finished"]["plan"]
+    assert plan.get("usedPageConsent") and plan["status"] == "已执行"
+    edited = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    assert original[:-1] == edited[:-1] and edited[-1]["html"] == "替换后的句子。"
+    assert request(c, "review-result", runId="editOneNow")["applied"]
+    request(c, "undo", id=plan["id"])
+    assert post(c, "sync")["doc"]["pages"][pid]["blocks"] == original
+
+
+def test_permission_does_not_grant_bulk_changes_or_deletion(models):
+    _, c, site, _ = models
+    pid = example(c)
+    chat, _ = authorize(site, c, pid)
+    old = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    for i, args in enumerate(
+        [{"old": "已有内容", "new": "多处修改", "all": True}, {"old": old[-1]["html"], "new": ""}]
+    ):
+        site.mock = Script(
+            call("propose", dict(operation="replace_text", arguments_json={"page_id": pid, **args})),
+            "修改预览",
+        )
+        req = append_req(pid, chat=chat, approval="page", runId=f"unsafe{i}", prompt="帮我改写最后一句")
+        plan = request(c, "generate", **req)[-1]["finished"]["plan"]
+        assert not plan.get("automatic") and not plan.get("rememberPage")
+        assert post(c, "sync")["doc"]["pages"][pid]["blocks"] == old
+
+
+def expire_legacy_line(site, key, plan):
+    """Only local test data. No rollback snapshot or multi-block metadata survives."""
+    with site.db(True) as db:
+        db.execute("DELETE FROM ai_undo WHERE id=?", (plan["id"],))
+        history = site.open(db.execute("SELECT data FROM chats WHERE id=?", (key,)).fetchone()[0])
+        history[-1]["plan"]["undoUntil"] = 5
+        history[-1]["plan"]["operations"][0].pop("blocks", None)
+        db.execute("UPDATE chats SET data=? WHERE id=?", (site.seal(history), key))
+
+
+def test_expired_single_line_is_a_new_confirmed_edit_on_current_revision(models):
+    app, c, site, _ = models
+    pid = example(c)
+    public(app, c, pid)
+    original = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    chat, plan = authorize(site, c, pid, remember=False)
+    state = post(c, "sync")
+    body = dict(
+        id=plan["id"],
+        page=pid,
+        revision=state["versions"]["pages"][pid],
+        block=plan["operations"][0]["block"],
+        confirmed=True,
+    )
+    request(c, "remove-saved-line", 409, **body)
+    expire_legacy_line(site, chat, plan)
+    request(c, "undo", 409, id=plan["id"])
+    request(c, "remove-saved-line", 422, **{**body, "confirmed": False})
+    request(c, "remove-saved-line", 403, **{**body, "block": original[0]["id"]})
+    page = state["doc"]["pages"][pid]
+    page["blocks"].append(make_block())
+    commit(c, state, {pid: page})
+    request(c, "remove-saved-line", 409, **body)
+    body["revision"] = post(c, "sync")["versions"]["pages"][pid]
+    request(c, "remove-saved-line", **body)
+    actual = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    assert actual == original + [page["blocks"][-1]]
+    assert request(c, "chat", id=chat)["messages"][-1]["plan"]["status"] == "已撤销"
+    request(c, "remove-saved-line", 409, **body)
+
+
+@pytest.mark.parametrize("change", ["edit", "comment", "child", "sharing"])
+def test_expired_line_removal_fails_closed(models, change):
+    app, c, site, _ = models
+    pid = example(c)
+    chat, plan = authorize(site, c, pid)
+    state = post(c, "sync")
+    page = state["doc"]["pages"][pid]
+    bid = page["blocks"][-1]["id"]
+    if change == "edit":
+        page["blocks"][-1]["html"] = "同事有改动"
+        commit(c, state, {pid: page})
+    elif change == "child":
+        page["blocks"].append(make_block("text", "子段落", depth=1))
+        commit(c, state, {pid: page})
+    elif change == "comment":
+        with site.db(True) as db:
+            db.execute("INSERT INTO discussion(id,pid,bid) VALUES(?,?,?)", ("reply", pid, bid))
+        request(c, "undo", 409, id=plan["id"])
+    else:
+        public(app, c, pid)
+    expire_legacy_line(site, chat, plan)
+    current = post(c, "sync")
+    body = dict(
+        id=plan["id"], page=pid, revision=current["versions"]["pages"][pid], block=bid, confirmed=True
+    )
+    request(c, "remove-saved-line", 409, **body)
+    assert post(c, "sync")["doc"] == current["doc"]
+
+
+def test_retry_is_confined_to_the_unfinished_edit_in_this_chat():
+    prior = [{"role": "user"}, {"sources": ["note"]}, {"role": "user"}, {"sources": ["note"]}]
+    history = SimpleNamespace(
+        turns={1: ("在这个页面最后随便加一句话", "只能回答"), 2: ("我让你加啊 不是我自己动手", "仍未写入")}
+    )
+    assert request_kind("再试试呢", prior, history, "note") == "append"
+    assert not request_kind("再试试呢", prior, history, "other")
+    assert not request_kind("再试试呢", [], SimpleNamespace(turns={}), "note")
+    prior[-1]["plan"] = {"status": "已执行"}
+    assert not request_kind("再试试呢", prior, history, "note")
+    prior[-1] = {"sources": ["note"], "readonly": True}
+    assert not request_kind("再试试呢", prior, history, "note")
+
+
+def test_cannot_silently_restore_a_permission_revoked_in_another_tab(models):
+    _, c, site, _ = models
+    pid = example(c)
+    key, _ = authorize(site, c, pid)
+    request(c, "forget-edit", chat=key, page=pid)
+    site.mock = Script(at_end(pid, "这条需要重新确认。"), "已准备")
+    body = append_req(pid, chat=key, approval="page", runId="afterLostConsent")
+    result = request(c, "generate", **body)[-1]["finished"]
+    assert result["forgetPage"] == pid and result["plan"]["approval"] == "ask"
+    assert not result["plan"].get("automatic")
+    assert not request(c, "chat", id=key)["pageConsent"]
+    assert len(post(c, "sync")["doc"]["pages"][pid]["blocks"]) == 81
+
+
+@pytest.mark.parametrize("model", ["quill", "gpt-6.3-astra"])
+def test_two_undone_appends_then_page_styling_uses_real_layout_proposal(models, model):
+    app, c, site, _ = models
+    pid = example(c)
+    public(app, c, pid)
+    before = post(c, "sync")["doc"]
+    key, first = authorize(site, c, pid)
+    request(c, "undo", id=first["id"])
+    site.mock = Script(at_end(pid), "已准备追加")
+    body = append_req(pid, chat=key, approval="page", runId="addLineNext", prompt="然后再加一句")
+    second = request(c, "generate", **body)[-1]["finished"]["plan"]
+    assert second["usedPageConsent"]
+    request(c, "undo", id=second["id"])
+    change = call(
+        "propose",
+        {"operation": "format_page", "arguments_json": {"page_id": pid, "font": "mono", "full": True}},
+    )
+    if model == "gpt-6.3-astra":
+
+        def frame(output):
+            return httpcore.Response(
+                200, content=json.dumps({"status": "completed", "output": [output]}).encode()
+            )
+
+        def answer(text):
+            return frame({"type": "message", "content": [{"type": "output_text", "text": text}]})
+
+        site.mock = Script(
+            answer("无法直接修改"),
+            frame(
+                {
+                    "type": "function_call",
+                    "name": "propose",
+                    "call_id": "q1",
+                    "arguments": change["function"]["arguments"],
+                }
+            ),
+            answer("请查看新版式"),
+        )
+    else:
+        site.mock = Script("无法直接修改", change, "请查看新版式")
+    body.update(
+        prompt="把这个页面做的超级美观规整 直接上手改",
+        model=model,
+        runId="changeThisLayout",
+        agentStream=True,
+    )
+    packets = request(c, "generate", **body)
+    assert "无法直接修改" not in str(packets)
+    result = packets[-1]["finished"]
+    card = result["plan"]
+    assert card["operations"][0]["tool"] == "format_page" and result["historyCount"] == 2
+    assert card["audience"] == "public" and not card.get("automatic") and not card.get("rememberPage")
+    assert len(site.mock.calls) == 3 and site.mock.calls[1]["tool_choice"]["type"] == "function"
+    assert post(c, "sync")["doc"] == before
+    request(c, "approve", 409, id=card["id"])
+    request(c, "approve", id=card["id"], shared=True)
+    modified = post(c, "sync")["doc"]["pages"][pid]
+    assert modified["font"] == "mono" and modified["blocks"] == before["pages"][pid]["blocks"]
+    request(c, "undo", id=card["id"])
+    assert post(c, "sync")["doc"] == before
+
+
+def test_legacy_refusal_can_retry_without_replaying_a_successful_turn(models):
+    _, c, site, _ = models
+    pid = example(c)
+    site.mock = Script("我无法直接修改页面。")
+    old = request(c, "generate", **append_req(pid, mode="chat", prompt="帮我弄漂亮些，直接上手改"))[-1][
+        "finished"
+    ]["chat"]
+    site.mock = Script(
+        "我只能回答",
+        call("propose", {"operation": "format_page", "arguments_json": {"page_id": pid, "small": True}}),
+        "请查看预览",
+    )
+    result = request(c, "generate", **append_req(pid, chat=old, prompt="再试试呢"))[-1]["finished"]
+    assert result["plan"]["operations"][0]["tool"] == "format_page"
+    assert not result["plan"].get("automatic")
+
+
+def test_style_request_never_rewrites_text_and_question_does_not_force_edit(models):
+    _, c, site, _ = models
+    pid = example(c)
+    before = post(c, "sync")["doc"]
+    site.mock = Script(at_end(pid), "已经更新")
+    result = request(c, "generate", **append_req(pid, prompt="帮我把这页变好看一些"))
+    assert "未写入" in result[-1]["error"]
+    assert post(c, "sync")["doc"] == before
+    for question in ["怎么把这页变好看？", "只要排版建议，不要改页面", "你好", "这个页面上都有什么？"]:
+        site.mock = Script("正常回答")
+        result = request(c, "generate", **append_req(pid, prompt=question))[-1]["finished"]
+        assert not result.get("plan") and len(site.mock.calls) == 1
+
+
+def test_snippet_agent_has_no_page_or_write_tools(models):
+    _, c, site, _ = models
+    state = post(c, "sync")
+    pid = state["doc"]["home"]
+    page = state["doc"]["pages"][pid]
+    page["blocks"] = [make_block("text", "草莓工坊的菜单是甜点。"), make_block("text", "不相关的隐私笔记。")]
+    commit(c, state, {pid: page})
+    site.mock = Script("甜点 [1]")
+    result = request(
+        c,
+        "generate",
+        mode="agent",
+        remember=True,
+        pages=[pid],
+        search=True,
+        approval="page",
+        prompt="草莓工坊",
+    )[-1]["finished"]
+    assert result["citations"] and result["sources"] == [pid] and not result.get("plan")
+    body = site.mock.calls[0]
+    assert not {"read_page", "query_database", "search_notes", "propose"}.intersection(
+        t["function"]["name"] for t in body["tools"]
+    )
+    assert "不相关的隐私笔记" not in json.dumps(body, ensure_ascii=False)
+    assert "草莓工坊的菜单" in json.dumps(body, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("model", ["quill", "gpt-6.3-astra"])
+def test_image_turn_is_agent_scoped_and_no_image_in_later_turn(models, model):
+    _, c, site, _ = models
+
+    def answer():
+        if model == "quill":
+            return "一张图"
+        return httpcore.Response(
+            200,
+            content=json.dumps(
+                {
+                    "status": "completed",
+                    "output": [{"type": "message", "content": [{"type": "output_text", "text": "一张图"}]}],
+                }
+            ).encode(),
+        )
+
+    photo = "data:image/png;base64,QUJD"
+    site.mock = Script(answer(), answer(), answer())
+    body = dict(
+        mode="agent", prompt="看一下", approval="readonly", model=model, remember=True, transientReadOnly=True
+    )
+    key = request(c, "generate", **body)[-1]["finished"]["chat"]
+    request(c, "generate", **body, chat=key, images=[photo])
+    wire = site.mock.calls[1]
+    assert photo in str(wire) and "propose" not in [
+        item.get("function", item)["name"] for item in wire["tools"]
+    ]
+    messages = wire.get("input", wire.get("messages"))
+    assert messages[-1]["content"][1]["type"] == ("input_image" if model != "quill" else "image_url")
+    assert photo not in str(messages[:-1])
+    stored = request(c, "chat", id=key)["messages"]
+    assert photo not in str(stored) and stored[-1]["transientReadOnly"]
+    request(c, "generate", **body, chat=key)
+    assert photo not in str(site.mock.calls[2])
+    request(c, "generate", 422, **body, images=["https://images.invalid/remote.png"])

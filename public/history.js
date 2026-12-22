@@ -13,6 +13,13 @@ function previewText(doc,p,b){
   const prefix=b.type==='todo'?(b.checked?'✓ ':'□ '):b.type==='bullet'?'• ':b.type==='quote'?'▎':''
   return prefix+plain(b.html)
 }
+function previewLine(b,text){
+  if(b.type==='divider')return h('hr')
+  const name=b.type==='database'?'table':['page','link'].includes(b.type)?'arrowUpRight':
+    b.media?'clip':b.type==='todo'?(b.checked?'checkSquare':'square'):
+    b.type==='bullet'?'bullet':b.type==='quote'?'quote':null
+  return name?[icon(name,16),' ',text.slice(b.type==='quote'?1:2)]:text
+}
 function restoreContent(p,old){
   const container=b=>b.type==='database'||b.type==='page'
   const stillPresent=new Map(p.blocks.filter(container).map(b=>[b.id,b]))
@@ -52,10 +59,10 @@ export async function pageHistory(p){
         preview.replaceChildren(note(L('此时还没有这个页面。','This page did not exist yet.')))
         return
       }
-      const entries=old.blocks.map(b=>({type:b.type,text:previewText(doc,old,b)}))
+      const entries=old.blocks.map(b=>({b,text:previewText(doc,old,b)}))
       const time=new Date(v.edited).toLocaleString(L('zh-CN','en-US'))
       preview.replaceChildren(span('muted',time+' · v'+v.rev),h('h2','version-title',old.icon||'',title(old)),
-        ...entries.map(x=>div('version-block kind-'+x.type,x.text)))
+        ...entries.map(x=>div('version-block kind-'+x.b.type,previewLine(x.b,x.text))))
       preview.scrollTop=0
       footer.append(btn('duplicate',L('复制纯文本','Copy text'),()=>copyText([title(old),...entries.map(x=>x.text)].join('\n')),'btn subtle'),
         grow(),btn(null,L('工作区版本','Workspace history'),showHistory,'btn border'))

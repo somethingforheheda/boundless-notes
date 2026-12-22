@@ -33,9 +33,17 @@
 .b-callout>.block-handle{margin-top:15px}
 .notion-layout .b-callout.bg-mark>.block-handle{margin-top:20px}
 .b-page>.block-handle,.b-link>.block-handle{height:30px}
-.block:hover>.block-handle,.block:focus-within>.block-handle,.block-handle:hover{opacity:1}
+/* A text caret is independent of the pointer. Only keyboard focus on a
+   handle itself should make that control visible outside the hovered row. */
+@media (hover:hover){.block:hover>.block-handle{opacity:1}}
+.block-handle:has(>button:focus-visible){opacity:1}
 .block-handle .grip{cursor:grab}.block-handle:active .grip{cursor:grabbing}
-.block.drag-source{opacity:.34}.block.drop-left{box-shadow:inset 3px 0 var(--line-blue)}.block.drop-right{box-shadow:inset -3px 0 var(--line-blue)}
+.block.drag-source{opacity:.34}
+/* Include the one-pixel margin between siblings in the lower block's hit area.
+   This transparent strip is stable for the whole drag, independent of the marker. */
+.blocks:has(.block.drag-source,.block.motion-drag) .block+.block::before{
+  content:'';position:absolute;bottom:100%;height:1px;left:0;right:0
+}
 .block.flash,.db-row.flash{animation:flash 1.65s}
 @keyframes flash{0%,60%{background:var(--focus)}100%{background:transparent}}
 .block-comment{position:absolute;left:100%;top:3px;color:var(--t-yellow);font-family:var(--sans)}
@@ -44,7 +52,7 @@
 .rich[contenteditable]:focus:before,.rich[contenteditable].first:before,.b-h1 .rich:before,.b-h2 .rich:before,.b-h3 .rich:before,.b-toggle .rich:before,.b-todo .rich:before{visibility:visible}
 .rich a,.simple-edit a{cursor:pointer;color:color-mix(in srgb,currentColor 80%,var(--hint));text-decoration:underline;text-decoration-color:var(--hint);text-underline-offset:3px}
 .rich a:hover,.simple-edit a:hover{color:var(--fg)}.rich a.mention{font-weight:550;color:var(--fg);background:var(--hover);border-radius:4px;padding:1px 3px}
-.rich a.mention:before{content:'↗';padding-right:4px;color:var(--muted)}
+.rich a.mention:before{content:'';display:inline-block;width:.94em;height:.94em;vertical-align:-.11em;margin-right:4px;background-color:var(--muted);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 19 19 5M6 5h13v13' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
 .rich code,.simple-edit code{background:var(--active);color:var(--t-red);border-radius:4px;padding:.14em .36em;font:85%/1.5 var(--mono)}
 .rich mark,.simple-edit mark{color:inherit;background:var(--yellow)}
 .fg-mark{color:var(--ink)}.bg-mark{background:color-mix(in srgb,var(--tag) 42%,var(--bg));border-radius:3px}
@@ -54,7 +62,7 @@
 .b-h1{font-size:1.875em;margin-top:1.08em;margin-bottom:4px}.b-h2{font-size:1.5em;margin-top:1.1em}.b-h3{font-size:1.25em;margin-top:1em}
 .rich-wrap{display:flex;align-items:flex-start;position:relative}
 .marker{width:1.48em;min-height:1.5em;flex:none;display:flex;align-items:center;justify-content:center;margin-right:3px;user-select:none}
-.bullet-marker{font-family:Arial,sans-serif;font-size:1.25em;width:1.19em;min-height:1.2em;line-height:1.2}
+.bullet-marker{width:1.48em;min-height:1.5em;line-height:1.5}.bullet-marker .ic{width:1.2em;height:1.2em}
 .number-marker{width:auto;min-width:1.48em;font-variant-numeric:tabular-nums}
 .toggle-marker{border-radius:4px}.toggle-marker:hover{background:var(--hover)}
 .toggle-marker .ic{fill:currentColor;stroke-width:3}
@@ -102,7 +110,7 @@
 .format-bar .icon-btn{color:var(--text)}.color-list{display:flex;justify-content:space-between;padding:4px 6px;gap:3px}
 .color-swatch{height:26px;width:26px;border:1px solid var(--border2);border-radius:5px;display:grid;place-items:center;font-weight:600}
 .color-swatch:hover{outline:1px solid var(--muted)}
-.slash-menu{max-height:min(54vh,490px);padding:5px}.slash-menu>.pad{position:sticky;top:-5px;z-index:2;background:var(--pop)}
+.slash-menu{padding:5px}.slash-menu>.pad{position:sticky;top:-5px;z-index:2;background:var(--pop)}
 .slash-item{min-height:47px;gap:11px}.block-type-icon{width:35px;height:35px;display:grid;place-items:center;border-radius:6px;box-shadow:0 0 0 1px var(--border2);background:var(--alt)}
 .slash-copy{display:flex;flex-direction:column;gap:4px;min-width:0}.slash-copy .sub{font-size:11.5px;color:var(--muted)}
 .simple-table{position:relative;max-width:calc(100% + 40px);margin:-16px -22px -15px -18px;padding:22px 20px 22px 18px;overflow:auto}
@@ -187,12 +195,11 @@
   .block-comment{padding:1px}.block-comment .ic{display:none}
 }
 @media(hover:none){.doc-options,.simple-tools,.media-tools,.cover-actions,.code-head .btn{opacity:1!important}
-  .block:focus-within .block-handle,.block:active .block-handle{opacity:1}.media-handle{opacity:1;touch-action:none}}
+  .media-handle{opacity:1;touch-action:none}}
 @media print{.doc,.page-content,.doc.full .page-content{--inset:0;padding-top:0!important;margin:0!important}.doc{container-type:normal}.page-title{font-size:31px}.block{break-inside:avoid}.starter,.media-tools{display:none!important}.cover{max-height:180px}}
 .block.block-picked{box-shadow:inset 0 0 0 999px var(--focus);outline:1px solid var(--focus)}
 .block-toolbar.format-bar{left:50%;transform:translateX(-50%);bottom:28px;height:42px;padding:5px 9px;gap:3px;white-space:nowrap}
 .block-toolbar .bulk-count{margin-right:3px}
-.block-picked .block-handle{opacity:1}
 
 /* Preserve the type scale, line spacing and inter-column gutters of imported pages. */
 .doc.notion-layout{--measure:720px;--gutter:clamp(56px,7.2%,96px)}
@@ -204,7 +211,7 @@
 .notion-layout .block:is(.b-text,.b-page,.b-link){margin-block:0;padding-block:8px}
 .notion-layout .page-link{height:auto;min-height:30px;line-height:22px;padding-inline:2px;font-weight:580;gap:5px}
 .notion-layout .rich a.mention{background:none;border-radius:0;text-decoration:underline;text-decoration-color:var(--border2)}
-.notion-layout .rich a.mention[data-icon]:before{content:attr(data-icon);color:inherit}
+.notion-layout .rich a.mention[data-icon]:before{content:attr(data-icon);display:inline;width:auto;height:auto;vertical-align:baseline;color:inherit;background:none;mask:none}
 .notion-layout .columns{gap:46px;padding:12px 0}
 .notion-layout .column{padding-bottom:0}
 .notion-layout .column>.b-h2:first-child{margin:0 -2px;padding-block:8px 9px}
@@ -233,12 +240,6 @@
   .doc.notion-layout.full-db:not(.with-icon):not(.with-cover) .page-content{padding-top:4px}
   .notion-layout.full-db .page-title{font-size:32px}
 }
-@container (min-width:710px){
-  .notion-layout .single-toolbar>.db-title-row{width:calc(100% - 320px);margin-bottom:0}
-  .notion-layout .single-toolbar>.db-toolbar>.toolbar{margin-top:-35px;margin-left:auto;width:310px}
-  .notion-layout .single-toolbar .db-tabs{opacity:0}
-  .notion-layout .single-toolbar .db-tabs:is(:hover,:focus-within){opacity:1}
-}
 .doc.peek-doc.notion-layout{--measure:680px}
 .peek-panel .doc.peek-doc.notion-layout .page-content{--inset:max(36px,calc((100% - 680px)/2));padding-top:36px}
 .peek-panel .doc.peek-doc.notion-layout .doc-options{position:absolute;top:-34px;left:0;margin:0}
@@ -253,3 +254,10 @@
 .notion-layout .record-discussion .btn{font-weight:400;padding:0;color:var(--hint)}
 @media(max-width:680px){.peek-panel .doc.peek-doc.notion-layout .page-content{--inset:26px}}
 
+.block-marquee{position:fixed;pointer-events:none;z-index:55;background:color-mix(in srgb,var(--line-blue) 10%,transparent);border:1px solid color-mix(in srgb,var(--line-blue) 60%,transparent);border-radius:3px}
+.block-sweeping,.block-sweeping *{user-select:none!important;-webkit-user-select:none!important;cursor:default}
+.block-sweeping .block-handle{visibility:hidden}
+.block-toolbar.format-bar{max-width:calc(100vw - 20px);overflow-x:auto;scrollbar-width:none;z-index:58}
+.block-toolbar>*{flex:none}
+#workspace:has(.bl-pane[data-pane="chat"])~.block-toolbar{bottom:18px}
+@media(max-width:980px){body:has(.bl-pane[data-pane="chat"]) .block-toolbar{display:none}}

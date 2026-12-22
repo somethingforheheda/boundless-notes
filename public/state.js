@@ -7,7 +7,7 @@ import {L,pref,preferences,toast,modal,closeModal,isModal,hasPop,dismiss,btn,div
 export const S={
   doc:null,store:null,editSerial:0,rev:0,base:null,pageId:null,peekId:null,peekMode:'side',peekFrom:null,expanded:null,
   render:()=>{},navigate:()=>{},openRow:()=>{},newPage:()=>{},search:()=>{},emoji:()=>{},media:()=>{},export:()=>{},
-  status:'opening',query:{},rows:new Map(),cell:null,drag:null,month:{},limits:{},showFilters:new Set(),
+  status:'opening',query:{},rows:new Map(),cell:null,drag:null,month:{},limits:{},showFilters:new Map(),
   collapsed:new Set(),pageLocked:false
 }
 export const page=()=>S.doc.pages[S.pageId]
@@ -32,6 +32,7 @@ function connectionStatus(connected){
 }
 let probe
 export function checkConnection(){
+  if(S.team)return S.team.connected()
   if(!S.store?.private)return Promise.resolve(true)
   if(!probe){
     const controller=new AbortController()
@@ -78,6 +79,7 @@ function keepDraft(){
   S.store.draft({base:S.rev,doc:S.doc,label:reason}).catch(()=>{})
 }
 export function change(label,fn,refresh=true,p=editing(),group=''){
+  if(S.team)return S.team.change(label,fn,refresh,p,group)
   if(!S.doc||paused)return
   checkpoint(group)
   try{fn()}catch(err){
@@ -100,13 +102,15 @@ export function finishUpload(id,result){
   const updated=applyUploads(S.doc,new Map([[id,result]]))
   if(updated.length){
     for(const {p} of updated)p.updated=Date.now()
-    schedule(L('上传附件','Upload attachment'))
+    if(S.team)S.team.uploaded(id,result)
+    else schedule(L('上传附件','Upload attachment'))
   }
   return updated
 }
-export const canUndo=()=>undoStack.length>0
-export const canRedo=()=>redoStack.length>0
+export const canUndo=()=>S.team?S.team.canUndo(false):undoStack.length>0
+export const canRedo=()=>S.team?S.team.canUndo(true):redoStack.length>0
 export function undo(redo=false){
+  if(S.team)return S.team.undo(redo)
   if(paused)return
   dismiss()
   const from=redo?redoStack:undoStack,to=redo?undoStack:redoStack
@@ -159,6 +163,7 @@ async function conflict(){
       {width:470,strict:true,cls:'strict'})
 }
 export async function flush(){
+  if(S.team)return S.team.flush()
   clearTimeout(saveTimer)
   if(!changed()||paused)return
   if(saving){await saving;if(changed()&&!paused&&S.status!=='offline')return flush();return}
@@ -207,6 +212,7 @@ async function checkOtherTab(){
   }catch{connectionStatus(false)}finally{checking=false}
 }
 export async function initialize(){
+  if(S.team)return S.team.initialize()
   S.store=await NotebookStore.open()
   if(S.store.config.authenticated){
     if('BroadcastChannel' in window){
@@ -246,6 +252,7 @@ export async function exportAll(doc=S.doc){
 }
 export function replaceWorkspace(doc,label){
   validateDoc(doc)
+  if(S.team)return S.team.importCopy(doc)
   dismiss();closeModal()
   change(label,()=>{S.doc=clone(doc);S.peekId=null;S.expanded=null;S.rows.clear();S.cell=null
     S.pageId=(!trashed(doc,doc.pages[S.pageId])?S.pageId:null)||doc.home||pages(doc,false)[0]?.id||null
@@ -254,6 +261,7 @@ export function replaceWorkspace(doc,label){
   flush()
 }
 export async function showHistory(){
+  if(S.team)return S.team.history(editing())
   try{
     await flush()
     const list=await S.store.history()

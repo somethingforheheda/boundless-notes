@@ -16,9 +16,9 @@ ROOT=Path(__file__).resolve().parents[1]
 # Keep release inputs explicit, even inside docs and tests.
 PUBLIC = """
 app.js archive.js base.css blocks.js cells.js database.css database.js editor.css editor.js
-formula.js history.js icons.js index.html boundless.svg layouts.js media.js motion.js motion.css migration.js model.js
-navigation.js properties.js recents.js rich.js seed.js simple.js state.js storage.js
-transfer.js ui.js uploads.js views.js
+formula.js history.js icons.js index.html boundless.svg apple-touch-icon.png favicon.ico layouts.js media.js motion.js motion.css migration.js model.js
+navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simple.js state.js storage.js
+transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
 agents.md deploy.md guide.md migrate.md openapi.json
@@ -27,13 +27,37 @@ TESTS = """
 browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
 formulas.test.js large_upload.py migration.test.js model.test.js recents.test.js test_api.py
 test_backup.py test_media_store.py test_release.py test_server.py test_tunnel.py
-test_web_access.py uploads.test.js motion.test.js browser-motion.js
+test_web_access.py uploads.test.js motion.test.js picker.test.js panels.test.js view-filters.test.js browser-motion.js
 """.split()
 RUNTIME={'server.py','web_access.py','access.html','access.js','media_store.py','notebook_api.py','boundless.py','ops/__init__.py','ops/linux.py','ops/tunnel.py','ops/backup.py','ops/standalone.py','LICENSE'}
 SOURCE={'README.md','README.en.md','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md','.gitignore',
         '.dockerignore','package.json','Dockerfile','compose.yaml','ops/package.py','ops/deploy.py',
         'ops/verify.py','ops/backup.py','ops/standalone.py','ops/boundless-private.service','ops/boundless-browser.service',
         'ops/boundless-nginx.conf.example','ops/boundless-notes-private.service'}
+
+
+# The opt-in team service has its own Python and frontend build. Only its source
+# is included in a source release. The single-user deployment bundle is unchanged.
+TEAM = """
+__init__.py __main__.py access.py agent_graph.py agent_model.py agents.py anchors.py ai.py ai_edits.py ai_review.py automation.py chat_trace.py conversation.py core.py extraction.py files.py
+http.py inline_refs.py maintenance.py page_design.py permissions.py portraits.py providers.py retrieval.py rich.py schema.py social.py
+tools.py usage.py workspace.py
+""".split()
+TEAM_UI = """
+ai-config.ts agent-ui.ts answer.ts assistant.ts attachments.ts changes.ts chat.ts composer.ts entry.ts equations.ts inline.ts legacy.d.ts login.ts math.ts
+draft.ts draft-model.ts trace.ts mentions.ts agent.css append-preview.ts members.ts net.ts panels.ts page-context.ts portraits.ts portrait-variants.ts portrait-editor.ts portrait.css social.ts sync.ts tasks.ts team.css team.ts widgets.ts
+""".split()
+TEAM_TESTS = """
+client.test.mjs conftest.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py
+""".split()
+TEAM_LAB = """
+fake_provider.py qa_team.py team_load.py team_mcp.py paint.js agent-bench/README.md agent-bench/benchmark.py
+agent-bench/package-lock.json agent-bench/package.json agent-bench/requirements.in agent-bench/vercel.mjs
+""".split()
+SOURCE.update({'package-lock.json','ops/team-build.mjs','tsconfig.json','pytest.ini','requirements-team.in',
+               'requirements-team.txt','requirements-team-dev.txt','docs/team.md','docs/team-validation.md'})
+for prefix,names in [('team/',TEAM),('client/',TEAM_UI),('tests/team/',TEAM_TESTS),('lab/',TEAM_LAB)]:
+    SOURCE.update(prefix+name for name in names)
 
 
 def manifest(runtime=False):

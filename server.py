@@ -31,7 +31,8 @@ MAX_FILE = max(0, int(os.environ.get('INK_MAX_FILE_BYTES', '0')))
 PART = 4 * 1024 * 1024
 MIN_FREE = max(0, int(os.environ.get('INK_DISK_RESERVE_BYTES', str(128 * 1024 * 1024))))
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-        '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2'}
+        '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+        '.ico':'image/x-icon', '.png':'image/png'}
 IMAGES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'}
 MEDIA = IMAGES | {'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4',
                   'video/mp4', 'video/webm', 'video/ogg', 'video/quicktime', 'audio/aac', 'audio/flac'}
@@ -544,7 +545,8 @@ def make_server(mode, port, data, public_bind='127.0.0.1', *, shared=None, gate=
         server.settings['authenticated']=True
     server.bundles=web_assets(server.settings)
     server.web = {'/' + p.name: p for p in WEB.iterdir()
-                  if p.is_file() and not p.is_symlink() and p.suffix in MIME}
+                  if p.is_file() and not p.is_symlink() and p.suffix in MIME
+                  and (p.suffix not in ('.png','.ico') or p.name in ('favicon.ico','apple-touch-icon.png'))}
     server.web['/'] = WEB / 'index.html'
     return server
 

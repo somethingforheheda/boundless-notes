@@ -122,6 +122,19 @@ export const sourceBlock=(doc,db)=>doc.pages[db?.page]?.blocks.find(b=>b.type===
 export function allViews(doc,db) {
   return Object.values(doc.pages).flatMap(p=>p.blocks.filter(b=>b.db===db.id&&b.views).flatMap(b=>b.views))
 }
+// The displayed order of a linked view can differ from the database schema.
+// Resolve the adjacent column by ID in each order before inserting.
+export function insertColumn(doc,db,c,near=null,after=true){
+  const index=db.columns.findIndex(col=>col.id===near)
+  for(const view of allViews(doc,db)){
+    if(!view.columnOrder)continue
+    const order=[...view.columnOrder,...db.columns.map(k=>k.id).filter(id=>!view.columnOrder.includes(id))]
+    const at=order.indexOf(near)
+    order.splice(at<0?order.length:at+Number(after),0,c.id)
+    view.columnOrder=order
+  }
+  db.columns.splice(index<0?db.columns.length:index+Number(after),0,c)
+}
 export function moveTo(arr,from,to,after=false){
   const i=arr.indexOf(from)
   if(i<0||from===to)return
@@ -314,14 +327,14 @@ export function value(doc,p,c,stack=new Set()){
         .map(x=>value(doc,x,prop,stack)),c.aggregation||'count')
     }finally{stack.delete(key)}
   }
-  return v??(['multi','file','relation'].includes(c.type)?[]:'')
+  return v??(['multi','file','relation','person'].includes(c.type)?[]:'')
 }
 export function cell(doc,p,c){
   try{return value(doc,p,c)}catch(e){return '⚠ '+e.message}
 }
 export function display(doc,p,c){
   let v=cell(doc,p,c)
-  return c?.type==='relation'?v.map(id=>doc.pages[id]?.title||'').join(', '):stringify(v)
+  return c?.type==='person'?(v||[]).map(id=>globalThis.boundlessName?.(id)||id).join(', '):c?.type==='relation'?v.map(id=>doc.pages[id]?.title||'').join(', '):stringify(v)
 }
 export function setCell(doc,p,c,v){
   if(!p||!c||readOnly.includes(c.type))return
@@ -345,7 +358,7 @@ export function setCell(doc,p,c,v){
 }
 export function parseCell(doc,c,raw,{add=true}={}){
   const s=stringify(raw).trim()
-  if(empty(s))return ['multi','relation','file'].includes(c.type)?[]:c.type==='check'?false:''
+  if(empty(s))return ['multi','relation','file','person'].includes(c.type)?[]:c.type==='check'?false:''
   if(c.type==='number'){
     const n=Number(s.replace(/[,，¥￥$%]/g,''))
     return Number.isFinite(n)?(s.endsWith('%')?n/100:n):''
@@ -365,7 +378,7 @@ export function parseCell(doc,c,raw,{add=true}={}){
     if(!db)return []
     return s.split(/[,，]/).map(t=>db.order.find(id=>id===t.trim()||doc.pages[id]?.title===t.trim())).filter(Boolean)
   }
-  if(c.type==='file')return []
+  if(c.type==='file'||c.type==='person')return []
   if(tagTypes.includes(c.type)){
     const list=c.type==='multi'?[...new Set(s.split(/[,，]/).map(x=>x.trim()).filter(Boolean))]:[s]
     for(const name of list)if(add&&!c.options.some(o=>o.name===name))c.options.push({name,color:colors[(c.options.length+4)%colors.length]})
@@ -418,7 +431,7 @@ export function pruneFilters(rules,id){
   }
   return result
 }
-const unaryFilters=['empty','notEmpty','checked','unchecked','next7','last7','thisWeek','thisMonth','lastMonth']
+export const unaryFilters=['empty','notEmpty','checked','unchecked','next7','last7','thisWeek','thisMonth','lastMonth']
 export function activeFilters(rules){
   const result=[]
   for(const f of rules){

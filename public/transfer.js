@@ -104,9 +104,13 @@ function exportMenu(p){
 }
 async function importBackup(file){
   try{
+    if(S.team&&!S.team.info.canCreate)throw Error('需要成员权限才能导入工作区')
     await flush()
     const doc=await S.store.importBackup(file,(i,n)=>toast(L('导入附件 ','Importing files ')+(i+1)+' / '+n))
     const count=Object.values(doc.pages).filter(x=>!x.db&&!x.trash).length
+    if(S.team)return confirmAction('将备份导入个人空间？',
+      '将新增 '+count+' 个页面和 '+Object.keys(doc.dbs).length+' 个数据库。原有笔记保持不变。人员和共享权限需在导入后重新指定。',
+      ()=>S.team.importCopy(doc).catch(fail),'导入副本')
     confirmAction(L('用备份替换此工作区？','Replace this workspace?'),
       div('stack',span('',L('备份包含 ','Backup contains ')+count+L(' 个页面，',' pages, ')+Object.keys(doc.dbs).length+L(' 个数据库。',' databases.')),
         note(L('当前内容会保留在工作区历史版本中。也可以先下载一份备份。','The current workspace is kept in version history. You may also download it first.')),
@@ -135,8 +139,8 @@ function csvDialog(file,text,ctx){
   function draw(){
     controls.replaceChildren(...fields.map((f,i)=>{
       const name=input(f.name,L('名称','Name'),v=>f.name=v)
-      const kind=select((!db&&!i?['title']:typesList).map(k=>[k,typeName(k)]),f.type,next=>f.type=next)
-      const mapping=db?select([['',L('新建列','New property')],['skip',L('跳过','Skip')],...db.columns.filter(c=>!readOnly.includes(c.type)&&!['file','relation'].includes(c.type)).map(c=>[c.id,c.name])],f.target,id=>{f.target=id;draw()}):null
+      const kind=select((!db&&!i?['title']:typesList).map(k=>[k,typeName(k),{icon:types[k]?.[2]}]),f.type,next=>f.type=next,'input',{label:L('列类型','Column type')+' · '+f.name})
+      const mapping=db?select([['',L('新建列','New property')],['skip',L('跳过','Skip')],...db.columns.filter(c=>!readOnly.includes(c.type)&&!['file','relation'].includes(c.type)).map(c=>[c.id,c.name,{icon:types[c.type]?.[2]}])],f.target,id=>{f.target=id;draw()},'input',{label:L('导入到','Import into')+' · '+f.name}):null
       return div('row',name,mapping,!f.target?kind:null)
     }))
   }

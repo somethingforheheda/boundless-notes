@@ -13,6 +13,8 @@
 !public/*.css
 !public/*.js
 !public/*.svg
+!public/apple-touch-icon.png
+!public/favicon.ico
 !ops/
 !ops/__init__.py
 !ops/backup.py

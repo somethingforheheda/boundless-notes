@@ -1,5 +1,6 @@
 // Motion never gates an edit, navigation, or a save. CSS handles local press
 // feedback. These helpers coordinate transitions across DOM replacements.
+import {icon} from './icons.js'
 const ease='cubic-bezier(.2,.78,.22,1)'
 const active=new Set(),drivers=new Set(),outgoing=new Map()
 let reduced=false
@@ -69,13 +70,151 @@ export function pulse(el,star=false){
 export function reveal(el,x=0,y=5,duration=205){
   animateUI(el,[{opacity:.28,translate:x+'px '+y+'px'},{opacity:1,translate:'0 0'}],duration)
 }
+// Map screen-space rectangles to local transforms. A control inside a moving
+// frame needs the inverse of that frame's *current* scale, not the inverse
+// interpolated between two endpoints. This keeps text and icons at 1:1.
+export function surfaceFrames(from,to,outerFrom,outerTo){
+  // Sample the reciprocal curve more densely near the smaller endpoint.
+  // A pure translation (or a small resize) needs only two keyframes.
+  const frames=[],offsets=new Set([0,1])
+  if(outerFrom)for(const axis of ['width','height']){
+    const ratio=outerTo[axis]/outerFrom[axis]
+    const steps=Math.min(48,Math.ceil(Math.abs(Math.log(ratio))/.095))
+    for(let i=1;i<steps;i++)offsets.add((ratio**(i/steps)-1)/(ratio-1))
+  }
+  for(const t of [...offsets].sort((a,b)=>a-b)){
+    const mix=(a,b)=>a+(b-a)*t
+    const sx=outerFrom?mix(outerFrom.width,outerTo.width)/outerTo.width:1
+    const sy=outerFrom?mix(outerFrom.height,outerTo.height)/outerTo.height:1
+    const x=outerFrom?mix(outerFrom.left,outerTo.left):0
+    const y=outerFrom?mix(outerFrom.top,outerTo.top):0
+    const dx=(mix(from.left,to.left)-x)/sx-(to.left-(outerTo?.left||0))
+    const dy=(mix(from.top,to.top)-y)/sy-(to.top-(outerTo?.top||0))
+    const w=mix(from.width,to.width)/to.width/sx,h=mix(from.height,to.height)/to.height/sy
+    frames.push({offset:t,transformOrigin:'0 0',transform:'translate('+dx+'px,'+dy+'px) scale('+w+','+h+')'})
+  }
+  return frames
+}
+export const surfaceEase='cubic-bezier(.32,.09,.18,1)'
+// When the database moves between a block and a page we re-render it, but
+// its left column, view tabs and page scroll position should stay continuous.
+// Only the heading, toolbar and table viewport move, never individual rows.
+let inlinePosition
+function databaseParts(scroll,id){
+  const root=scroll.querySelector('.database[data-block="'+CSS.escape(id)+'"]')
+  if(!root)return
+  return {root,title:root.querySelector('.db-title-row'),bar:root.querySelector(':scope > .db-toolbar'),
+    table:root.querySelector(':scope > .db-canvas'),tabs:root.querySelector('.db-tabs'),tools:root.querySelector('.db-actions')}
+}
+export function databaseBefore(scroll,page,expand,target){
+  if(!page||scroll.firstElementChild?.dataset.doc!==page){inlinePosition=null;return}
+  const expanded=scroll.querySelector('.database.expanded')?.dataset.block
+  if(!!expand===!!expanded||target&&target!==expanded)return
+  const id=expand||expanded,parts=databaseParts(scroll,id)
+  if(!parts?.table||!parts.root.offsetWidth)return
+  const top=scroll.getBoundingClientRect().top
+  const here=parts.root.getBoundingClientRect().top-top
+  if(expand)inlinePosition={page,id,here}
+  const home=inlinePosition?.page===page&&inlinePosition.id===id?inlinePosition.here:40
+  const boxes={}
+  if(moving())for(const key of ['title','bar','table','tools']){
+    const rect=parts[key]?.getBoundingClientRect()
+    if(rect?.width&&rect.height)boxes[key]=rect
+  }
+  return {id,expand,home,boxes,left:parts.table.scrollLeft,tabs:parts.tabs?.scrollLeft||0}
+}
+export function databaseAfter(scroll,state){
+  if(!state)return false
+  const {id,expand,home,boxes,left,tabs}=state,parts=databaseParts(scroll,id)
+  if(!parts?.table||parts.root.classList.contains('expanded')!==!!expand)return false
+  parts.table.scrollLeft=left
+  if(parts.tabs)parts.tabs.scrollLeft=tabs
+  if(!expand){
+    const y=parts.root.getBoundingClientRect().top-scroll.getBoundingClientRect().top
+    scroll.scrollTop+=y-Math.min(home,Math.max(0,scroll.clientHeight-96))
+    inlinePosition=null
+  }
+  if(!moving())return true
+  const plans=[]
+  for(const key of ['title','bar','table','tools']){
+    const el=parts[key],before=boxes[key]
+    if(!el||!el.offsetWidth)continue
+    if(!before){plans.push(()=>reveal(el,0,5,220));continue}
+    // The same canvas can be retained across a quick reversal.
+    if(key==='table')for(const a of el.getAnimations())a.cancel()
+    const to=el.getBoundingClientRect()
+    // The toolbar actions are right-aligned within the moving bar.
+    const parent=(key==='tools'||key==='title'&&parts.bar?.contains?.(el))&&boxes.bar&&parts.bar?.getBoundingClientRect()
+    const x=before.left-to.left-(parent?boxes.bar.left-parent.left:0)
+    const y=before.top-to.top-(parent?boxes.bar.top-parent.top:0)
+    if(Math.abs(y)>innerHeight){plans.push(()=>reveal(el,0,9,230));continue}
+    const scale=key==='title'&&to.height&&before.height<70&&to.height<70?before.height/to.height:1
+    const first={transformOrigin:'0 0',transform:'translate('+x+'px,'+y+'px) scale('+scale+')'}
+    const last={transformOrigin:'0 0',transform:'translate(0px,0px) scale(1)'}
+    if(key==='table'&&to.width>before.width+2){
+      first.clipPath='inset(0 '+(to.width-before.width)+'px 0 0)'
+      last.clipPath='inset(0)'
+    }
+    plans.push(()=>animateUI(el,[first,last],385,surfaceEase))
+  }
+  plans.forEach(run=>run())
+  return true
+}
+const surfaceRuns=new WeakMap()
+function endSurface(el){
+  const run=surfaceRuns.get(el)
+  if(!run)return
+  surfaceRuns.delete(el)
+  el.classList.remove('surface-moving')
+  for(const a of run)a.cancel()
+}
+export function surfaceState(el){
+  if(!el||!moving()||!el.isConnected||el.matches('.motion-sheet,.lightbox'))return null
+  const rect=el.getBoundingClientRect()
+  if(!rect.width||!rect.height)return null
+  const parts=[...el.children].filter(x=>!x.matches('.peek-resize,.peek-edge,.pick-layer')).map(x=>({el:x,r:x.getBoundingClientRect()})).filter(x=>x.r.width&&x.r.height)
+  return {rect,parts,radius:getComputedStyle(el).borderRadius}
+}
+export function morphSurface(el,before,ms=370,replace=false){
+  if(!before||!el||!moving())return false
+  endSurface(el)
+  const after=surfaceState(el)
+  if(!after||!after.parts.length||after.parts.length>6)return false
+  const from=before.rect,to=after.rect
+  const run=[]
+  surfaceRuns.set(el,run)
+  el.classList.add('surface-moving')
+  // Clip at the moving edge and keep the document, titles and toolbar
+  // unscaled. Switching a tall modal must not stretch a short input field.
+  for(const [i,part] of after.parts.entries()){
+    const r=part.r,prior=before.parts[i]?.r||from
+    const start={left:prior.left+(prior.width-r.width)/2,top:prior.top,width:r.width,height:r.height}
+    const frames=surfaceFrames(start,r,from,to)
+    const a=animateUI(part.el,frames,ms,surfaceEase)
+    if(a)run.push(a)
+    if(replace)animateUI(part.el,[{opacity:.14},{opacity:1}],Math.min(ms,245),surfaceEase)
+  }
+  const frames=surfaceFrames(from,to)
+  frames[0].borderRadius=before.radius
+  frames[1].borderRadius=after.radius
+  const main=animateUI(el,frames,ms,surfaceEase,()=>{
+    if(surfaceRuns.get(el)!==run)return
+    surfaceRuns.delete(el)
+    el.classList.remove('surface-moving')
+  })
+  if(main)run.push(main)
+  return true
+}
 export function menuIn(box,rect){
   const sheet=box.classList.contains('motion-sheet')
-  const above=box.offsetTop+box.offsetHeight<=rect.top+1
-  const left=Math.min(box.offsetWidth,Math.max(0,rect.left+rect.width/2-box.offsetLeft))
-  box.style.transformOrigin=sheet?'50% 100%':left+'px '+(above?'100%':'0%')
-  box.style.setProperty('--lift',above?'5px':'-5px')
-  animateUI(box,[{opacity:.15,transform:sheet?'translateY(65%)':'translateY(var(--lift)) scale(.96)'},{opacity:1,transform:'none'}],sheet?300:165)
+  const x=box.offsetLeft,y=box.offsetTop,w=box.offsetWidth,h=box.offsetHeight
+  const left=Math.min(w,Math.max(0,rect.left+rect.width/2-x))
+  const top=Math.min(h,Math.max(0,rect.top+rect.height/2-y))
+  const dx=left<=0?-7:left>=w?7:0,dy=top<=0?-7:top>=h?7:0
+  box.style.transformOrigin=sheet?'50% 100%':left+'px '+top+'px'
+  box.style.setProperty('--menu-exit','translate('+dx+'px,'+dy+'px) scale(.968)')
+  const start=sheet?'translateY(58%)':'translate('+dx+'px,'+dy+'px) scale(.953)'
+  animateUI(box,[{opacity:0,transform:start},{opacity:1,transform:'none'}],sheet?305:222,'cubic-bezier(.2,.82,.24,1)')
 }
 // The logical close happens synchronously. Retiring surfaces are never
 // interactive or part of the next dialog's focus order.
@@ -91,14 +230,14 @@ export function retire(root,kind){
   const sheet=box?.classList.contains('motion-sheet')
   const pos=el.getBoundingClientRect()
   const cs=getComputedStyle(box),transform=cs.transform,opacity=getComputedStyle(el).opacity
-  const end=sheet?'translateY(102%)':kind==='menu'?'translateY(var(--lift,0px)) scale(.97)':
+  const end=sheet?'translateY(102%)':(kind==='menu'||kind==='flyout')?(box.style.getPropertyValue('--menu-exit')||'scale(.968)'):
     kind==='toast'?'translateY(6px)':'translateY(7px) scale(.982)'
   el.inert=true;el.setAttribute('aria-hidden','true');el.classList.add('leaving')
   if(kind==='toast')Object.assign(el.style,{position:'fixed',left:pos.left+'px',top:pos.top+'px',width:pos.width+'px',zIndex:'110'})
-  el.getAnimations({subtree:true}).forEach(a=>a.cancel())
+  el.getAnimations?.({subtree:true}).forEach(a=>a.cancel())
   document.body.append(el);outgoing.set(kind,el)
   const zoom=box.returnImage?.()
-  const endTime=zoom?235:sheet?220:kind==='modal'?155:120
+  const endTime=zoom?235:sheet?220:kind==='modal'?155:kind==='menu'?155:120
   if(!box.classList.contains('lightbox'))animateUI(box,[{transform},{transform:end}],endTime,'cubic-bezier(.45,0,.75,.55)')
   animateUI(el,[{opacity},{opacity:0}],endTime,'ease-in',()=>{
     el.remove()
@@ -108,14 +247,15 @@ export function retire(root,kind){
 export function cancelRetired(kind){
   outgoing.get(kind)?.remove();outgoing.delete(kind)
 }
-export function modalIn(dim,box){
+export function modalIn(dim,box,prior){
+  if(prior&&morphSurface(box,prior,310,true))return
   animateUI(dim,[{opacity:0},{opacity:1}],180)
   if(box.classList.contains('lightbox'))return
   animateUI(box,[{transform:box.classList.contains('motion-sheet')?'translateY(65%)':'translateY(12px) scale(.965)'},{transform:'none'}],270)
 }
-export function bindSheet(el,close){
+export function bindSheet(el,close,cls='motion-sheet'){
   if(!matchMedia('(max-width:680px)').matches)return
-  el.classList.add('motion-sheet')
+  el.classList.add(cls)
   const grip=document.createElement('div')
   grip.className='sheet-handle';grip.setAttribute('aria-hidden','true')
   el.prepend(grip)
@@ -157,6 +297,17 @@ export function dragAxis(el,axis,allow,move){
     }
     move((type==='pointerup'?at(e):d.last)-d.start,e.timeStamp-d.time>90?0:d.v,type==='pointerup'?'end':'cancel')
   })
+}
+const dropEdges=['drop-before','drop-after','drop-left','drop-right']
+// Repeated dragover events are common even over the same pixel. Keep the current
+// marker mounted until the edge actually changes, including over nested links.
+export function markEdge(el,edge){
+  const next=edge&&'drop-'+edge
+  if(next&&el.classList.contains(next))return
+  const last=dropEdges.find(k=>el.classList.contains(k))
+  if(last&&next)el.classList.replace(last,next)
+  else if(last)el.classList.remove(last)
+  else if(next)el.classList.add(next)
 }
 export function initMotion(pref){
   const sync=()=>motionPreference(pref.reduceMotion)
@@ -246,14 +397,25 @@ export function editorMove(before,root){
 const indicators=new WeakMap()
 export function viewBefore(root){
   const tabs=root.querySelector('.db-tabs'),tab=tabs?.querySelector('.active')
-  if(!tab||!moving())return null
+  if(!moving())return null
+  if(!tab)return {single:true,layout:root.className,rows:positions(root,'[data-row]','row'),search:!!root.querySelector('.db-search')}
   const dot=indicators.get(tabs)
   return {id:tab.dataset.view,left:dot?.x.value??tab.offsetLeft,width:dot?.w.value??tab.offsetWidth,dot,
     layout:root.className,rows:positions(root,'[data-row]','row'),search:!!root.querySelector('.db-search')}
 }
 export function viewAfter(previous,root){
   const tabs=root.querySelector('.db-tabs'),tab=tabs?.querySelector('.active')
-  if(!previous||!tab||!moving())return
+  if(!previous||!moving())return
+  if(!tab||previous.single){
+    if(root.className!==previous.layout){
+      reveal(root.querySelector('.db-toolbar'),0,-3,190)
+      reveal(root.querySelector('.db-canvas'),0,5,210)
+    }else{
+      reorder(previous.rows,root,'[data-row]','row')
+      if(!previous.search)reveal(root.querySelector('.db-search'),6,0)
+    }
+    return
+  }
   const switched=previous.id!==tab.dataset.view
   if(switched&&!tab.offsetWidth)reveal(root.querySelector('.mobile-view'),0,2,160)
   if(tab.offsetWidth&&(switched||previous.dot)){
@@ -301,11 +463,11 @@ const peekDrive=spring(0,v=>{
   overlay.style.opacity=center||distance<100?String(p):'1'
   panel.style.transform=center?'translateY('+(1-p)*15+'px) scale('+(.96+.04*p)+')':'translateX('+distance*(1-p)+'%)'
 },26)
-export function peekIn(overlay,center,id,close){
+export function peekIn(overlay,center,id,close,before){
   const panel=overlay.querySelector('.peek-panel')
   const prior=peekSurface
   const first=!prior||prior.closing
-  const rect=prior&&prior.center!==center&&!first?prior.rect:null
+  const swap=prior&&prior.center!==center&&!first
   if(prior?.closing)prior.overlay.remove()
   peekSurface={panel,overlay,center,id,rect:panel.getBoundingClientRect()}
   if(first||peekDrive.value!==1){
@@ -313,9 +475,10 @@ export function peekIn(overlay,center,id,close){
     overlay.style.opacity=String(v)
     if(!center)panel.style.transform='translateX('+((1-v)*(matchMedia('(max-width:680px)').matches?100:18))+'%)'
     peekDrive.to(1,()=>{panel.style.transform='';overlay.style.opacity=''})
-  }else if(rect){
-    const now=peekSurface.rect
-    animateUI(panel,[{transform:'translate('+(rect.left-now.left)+'px,'+(rect.top-now.top)+'px) scale('+rect.width/now.width+','+rect.height/now.height+')',transformOrigin:'0 0',opacity:.7},{transform:'none',transformOrigin:'0 0',opacity:1}],280)
+  }else if(swap){
+    morphSurface(panel,before,385)
+    const veil=getComputedStyle(overlay).getPropertyValue('--veil')
+    animateUI(overlay,[{backgroundColor:center?'transparent':veil},{backgroundColor:center?veil:'transparent'}],320,surfaceEase)
   }else if(prior.id!==id)reveal(panel.querySelector('.peek-scroll'),0,9,215)
   const handle=panel.querySelector('.peek-bar')
   const edge=document.createElement('div')
@@ -335,6 +498,7 @@ export function peekOut(root,instant=false){
   if(current.closing&&!instant)return
   current.closing=true
   const {overlay,panel}=current
+  endSurface(panel)
   overlay.inert=true;overlay.classList.add('leaving')
   for(const media of overlay.querySelectorAll('video,audio'))media.pause()
   const finish=()=>{
@@ -369,7 +533,9 @@ export function slideSidebar(closed,small,instant=false){
   const was=root.classList.contains('closed'),floating=root.classList.contains('float')
   root.classList.remove('float')
   if(was===closed&&!instant)return
-  const left=main.getBoundingClientRect().left
+  const anchor=!small&&!instant&&moving()&&main.querySelector('.bl-chat-page .bl-askbox, #scroll > .doc .page-header')
+  const origin=anchor&&anchor.offsetWidth?anchor:main
+  const left=origin.getBoundingClientRect().left
   sideMobile=small
   if(floating)sideProgress?.set(1)
   root.classList.toggle('closed',closed)
@@ -390,7 +556,7 @@ export function slideSidebar(closed,small,instant=false){
   if(small)shade.style.opacity=String(value)
   sideProgress.to(closed?0:1,clean)
   if(!small){
-    const dx=left-main.offsetLeft
+    const dx=left-origin.getBoundingClientRect().left+desktopOffset.value
     desktopOffset.set(dx)
     desktopOffset.to(0,()=>{main.style.translate=''})
   }
@@ -508,7 +674,8 @@ export function touchMove(handle,source,kind,start,stop,selector,menu){
       if(Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return
       dragged=true;start();source.classList.add('motion-drag')
       ghost=document.createElement('div');ghost.className='move-preview';ghost.inert=true
-      ghost.textContent=(source.querySelector('.card-name,.row-name,.rich,.page-link-name,.db-title')?.textContent||handle.ariaLabel||'⋮⋮').slice(0,56)
+      ghost.textContent=(source.querySelector('.card-name,.row-name,.rich,.page-link-name,.db-title')?.textContent||handle.ariaLabel||'').slice(0,56)
+      if(!ghost.textContent)ghost.append(icon('grip',16))
       document.body.append(ghost)
       reveal(ghost,0,6,140)
     }
@@ -550,7 +717,7 @@ export function touchMove(handle,source,kind,start,stop,selector,menu){
     else{
       const r=mark.getBoundingClientRect()
       const before=e.clientY<r.top+r.height/2
-      mark.classList.toggle('drop-before',before);mark.classList.toggle('drop-after',!before)
+      markEdge(mark,before?'before':'after')
     }
   }
   function release(e){

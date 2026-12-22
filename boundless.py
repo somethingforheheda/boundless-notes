@@ -35,9 +35,23 @@ class Client:
             raise ValueError('Port out of range')
         self.port=port
         self.read_only=read_only
+        self.team_token=None
+        token=os.environ.get('BOUNDLESS_TEAM_TOKEN')
+        team_port=os.environ.get('BOUNDLESS_TEAM_PORT')
+        if token or team_port:
+            if not token or team_port!=str(port):
+                raise ValueError('Specify a team token and a matching BOUNDLESS_TEAM_PORT and --port.')
+            # Never send the team token to a single-user or unrelated local service.
+            if self.request('GET','/mode.json').get('team') is not True:
+                raise ValueError('This port does not serve Boundless Team.')
+            self.team_token=token
+            allowed={spec['name'] for spec in self.request('GET','/api/v1/tools')['tools']}
+            self.read_only=read_only or not (allowed-READS)
 
     def request(self,method,url,data=None,media='application/json',length=None,content_range=None):
         headers={'X-Boundless':'1','Content-Type':media}
+        if self.team_token:
+            headers['Authorization']='Bearer '+self.team_token
         if length is not None:
             headers['Content-Length']=str(length)
         if content_range:
@@ -187,6 +201,9 @@ class Bridge:
         else:
             return error_response(req_id,-32601,'Method not found')
         if modern:
+            # Discovery and tool lists vary with the bridge's read-only mode.
+            if method in ('server/discover','tools/list'):
+                result.update(ttlMs=0,cacheScope='private')
             result.update(resultType='complete',_meta={'io.modelcontextprotocol/serverInfo':IDENTITY})
         return {'jsonrpc':'2.0','id':req_id,'result':result}
 

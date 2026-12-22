@@ -50,6 +50,10 @@ async function phoneTable(){
     await delay(300)
     const field=$('.b-text .rich')
     field.focus()
+    if(!field.closest('.block').matches(':hover')){
+      await delay(140)
+      check(getComputedStyle(field.closest('.block').querySelector('.block-handle')).opacity==='0','text focus never pins a block handle')
+    }
     const a=box('.block-handle .grip'),b=box('.b-text .rich')
     check(Math.abs((a.top+a.bottom)/2-b.top-parseFloat(getComputedStyle(field).lineHeight)/2)<1,'centered edit handle')
     touch(field,'start');await delay(480);touch(field,'end')
@@ -69,6 +73,51 @@ function click(sel){
   if(!el)throw Error('Missing '+sel)
   el.click()
 }
+async function checkDatabaseMenus(){
+  S.navigate(S.doc.pages.desk)
+  await delay(360)
+  const bar=$('#scroll .db-toolbar')
+  const trigger=$('.db-actions .i-settings',bar).closest('button')
+  const activate=button=>{
+    button.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'mouse',button:0}))
+    button.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'mouse',button:0}))
+    button.click()
+  }
+  const blocked=()=>!$('#scroll').dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:32}))
+  activate(trigger)
+  const menu=$('#pop .popover')
+  check(menu&&trigger.getAttribute('aria-expanded')==='true'&&blocked(),'settings captures page scroll')
+  check(!$('.view-tab',bar)&&!$('.mobile-view',bar)&&$('.db-title',bar).textContent==='项目与任务','one source heading for a single view')
+  check($('.view-name',menu)?.value==='进行中','view identity stays accessible in settings')
+  if(bar.offsetWidth>625){
+    const title=$('.db-title-row',bar).getBoundingClientRect(),tools=$('.db-actions',bar).getBoundingClientRect()
+    check(Math.abs((title.top+title.bottom-tools.top-tools.bottom)/2)<3&&title.right<=tools.left,'inline heading shares the action row')
+  }
+  await delay(320)
+  const rect=menu.getBoundingClientRect()
+  check(rect.top>=-1&&rect.bottom<=(window.visualViewport?.height||innerHeight)+1,'menu stays inside viewport')
+  if(innerWidth>760&&innerHeight>835)check(menu.scrollHeight<=menu.clientHeight+1,'no unnecessary scrollbar')
+  activate(trigger)
+  check(!hasPop()&&!blocked(),'second click closes and releases scroll')
+  activate($('.filter-action',bar))
+  const chip=()=>$('.filter-rule[data-col=status]',bar)
+  check(chip()&&chip().textContent.includes('进行中'),'existing predicate shown beneath list tab')
+  activate(chip())
+  const selected=$('#pop .quick-choice[aria-checked=true]')
+  check(selected?.textContent==='进行中','correct status selection')
+  activate(selected)
+  activate($('#pop .quick-choice[aria-label="未开始"]'))
+  check($$('.filter-rule',bar).length===1&&chip().textContent.includes('未开始'),'replace a status in-place')
+  check($('.db-title',bar).textContent==='项目与任务'&&!$('.view-tab',bar)&&$$('#scroll .record-list').length===3&&
+    $$('#scroll .record-list').every(el=>S.doc.pages[el.dataset.row].props.status==='未开始'),'name and results remain independent')
+  activate(chip())
+  check(!hasPop()&&!blocked(),'rebuilt filter chip closes the current editor')
+  activate(chip())
+  activate($('#pop .quick-choice[aria-label="未开始"]'))
+  activate($('#pop .quick-choice[aria-label="进行中"]'))
+  dismiss()
+  activate($('.filter-action',bar))
+}
 go.onclick=async()=>{
   go.disabled=true;report.textContent='';ui.style.pointerEvents='none'
   const collapsed=pref.collapsed,narrow=matchMedia('(max-width:760px)').matches
@@ -81,6 +130,7 @@ go.onclick=async()=>{
     check(!$('#workspace').classList.contains('closed')&&!$('#sidebar').inert&&!$('.side-moving'),'reverse drawer')
     sidebarClosed(true)
     if(innerWidth<=680)await phoneTable()
+    await checkDatabaseMenus()
     S.navigate(S.doc.pages.tasks);await delay(430)
     const tabs=()=>$$('#scroll .view-tab')
     check(tabs().length===5,'all views')

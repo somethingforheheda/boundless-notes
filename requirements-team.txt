@@ -1,0 +1,222 @@
+# Python 3.12 • generated from requirements-team.in
+annotated-types==0.8.0
+    # via pydantic
+anthropic==2.24.0
+    # via langchain-anthropic
+anyio==4.16.0
+    # via
+    #   anthropic
+    #   google-genai
+    #   httpx
+    #   httpx2
+    #   langsmith
+    #   pycrdt
+    #   starlette
+bracex==3.4
+    # via wcmatch
+certifi==2026.11.20
+    # via
+    #   httpcore
+    #   httpx
+    #   langchain-core
+    #   requests
+cffi==2.1.1
+    # via cryptography
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via uvicorn
+cryptography==51.0.1
+    # via
+    #   -r requirements-team.in
+    #   google-auth
+deepagents==0.7.54
+    # via -r requirements-team.in
+distro==1.9.0
+    # via
+    #   google-genai
+    #   langsmith
+docstring-parser==0.18.0
+    # via anthropic
+filetype==1.2.0
+    # via langchain-google-genai
+google-auth==2.63.7
+    # via google-genai
+google-genai==3.12.0
+    # via langchain-google-genai
+h11==0.16.0
+    # via
+    #   httpcore
+    #   httpcore2
+    #   uvicorn
+httpcore==1.0.9
+    # via
+    #   -r requirements-team.in
+    #   httpx
+httpcore2==2.18.1
+    # via httpx2
+httpx==0.29.0
+    # via
+    #   -r requirements-team.in
+    #   langchain-core
+    #   langgraph-sdk
+httpx2==2.18.1
+    # via
+    #   anthropic
+    #   google-genai
+    #   langsmith
+idna==3.22
+    # via
+    #   anyio
+    #   httpx
+    #   httpx2
+    #   requests
+jiter==0.21.0
+    # via anthropic
+jsonpatch==1.49
+    # via langchain-core
+jsonpointer==3.12
+    # via
+    #   jsonpatch
+    #   langchain-core
+langchain==1.7.1
+    # via
+    #   -r requirements-team.in
+    #   deepagents
+langchain-anthropic==1.9.2
+    # via deepagents
+langchain-core==1.9.6
+    # via
+    #   -r requirements-team.in
+    #   deepagents
+    #   langchain
+    #   langchain-anthropic
+    #   langchain-google-genai
+    #   langgraph
+    #   langgraph-checkpoint
+    #   langgraph-prebuilt
+    #   langgraph-sdk
+langchain-google-genai==4.6.1
+    # via deepagents
+langchain-protocol==0.0.22
+    # via
+    #   langchain-core
+    #   langgraph-sdk
+langgraph==1.3.5
+    # via
+    #   -r requirements-team.in
+    #   deepagents
+    #   langchain
+langgraph-checkpoint==4.4.1
+    # via
+    #   langgraph
+    #   langgraph-prebuilt
+langgraph-prebuilt==1.2.0
+    # via langgraph
+langgraph-sdk==0.4.17
+    # via langgraph
+langsmith==0.18.2
+    # via
+    #   -r requirements-team.in
+    #   deepagents
+    #   langchain-core
+meteorjson==3.13.0
+    # via
+    #   langgraph-sdk
+    #   langsmith
+opentelemetry-api==1.46.2
+    # via anthropic
+ormsgpack==1.13.1
+    # via langgraph-checkpoint
+packaging==26.4
+    # via
+    #   deepagents
+    #   langchain-core
+    #   langsmith
+pyasn1==0.6.5
+    # via pyasn1-modules
+pyasn1-modules==0.4.2
+    # via google-auth
+pycparser==3.12
+    # via cffi
+pycrdt==0.14.13
+    # via -r requirements-team.in
+pydantic==2.14.4
+    # via
+    #   -r requirements-team.in
+    #   anthropic
+    #   google-genai
+    #   langchain
+    #   langchain-anthropic
+    #   langchain-core
+    #   langchain-google-genai
+    #   langgraph
+    #   langsmith
+pydantic-core==2.50.5
+    # via pydantic
+pypdf==7.4.2
+    # via -r requirements-team.in
+pyyaml==6.0.5
+    # via langchain-core
+requests==2.34.2
+    # via
+    #   google-auth
+    #   google-genai
+    #   langsmith
+    #   requests-toolbelt
+requests-toolbelt==1.0.0
+    # via langsmith
+sniffio==1.3.1
+    # via
+    #   anthropic
+    #   google-genai
+    #   langsmith
+starlette==1.11.2
+    # via -r requirements-team.in
+tenacity==9.1.4
+    # via
+    #   google-genai
+    #   langchain-core
+truststore==0.10.5
+    # via
+    #   anthropic
+    #   httpcore2
+    #   httpx2
+typing-extensions==4.16.0
+    # via
+    #   anthropic
+    #   anyio
+    #   google-genai
+    #   httpx2
+    #   langchain-core
+    #   langchain-protocol
+    #   langsmith
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via pydantic
+urllib3==2.8.1
+    # via requests
+uuid-utils==1.3.0
+    # via
+    #   langchain-core
+    #   langsmith
+uvicorn==0.58.0
+    # via -r requirements-team.in
+wcmatch==13.0.2
+    # via deepagents
+websockets==17.4
+    # via
+    #   -r requirements-team.in
+    #   google-genai
+    #   langgraph-sdk
+    #   langsmith
+xxhash==4.1.0
+    # via
+    #   langgraph
+    #   langsmith
+zstandard==0.26.0
+    # via langsmith

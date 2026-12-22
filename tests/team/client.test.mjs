@@ -1,0 +1,676 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import { exampleWorkspace } from '../../public/seed.js'
+import { validateDoc, types, layouts } from '../../public/model.js'
+import { icon, iconNames } from '../../public/icons.js'
+
+const bundled = await build({ entryPoints: ['client/changes.ts'], bundle: true, format: 'esm', write: false })
+const { softUndo, privateCopy, textDifference } = await import(
+  'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64')
+)
+
+test('a restored backup is a private independent copy with new IDs', () => {
+  const original = exampleWorkspace(),
+    snap = JSON.stringify(original)
+  let n = 0
+  const copied = privateCopy(original, () => 'new' + ++n)
+  assert.equal(JSON.stringify(original), snap)
+  validateDoc({ ...original, ...copied })
+  assert.equal(Object.keys(copied.pages).length, Object.keys(original.pages).length)
+  for (const p of Object.values(copied.pages)) {
+    assert.ok(!original.pages[p.id])
+    if (p.parent) assert.ok(copied.pages[p.parent])
+    if (p.db) assert.ok(copied.dbs[p.db])
+    for (const b of p.blocks) {
+      if (b.page) assert.ok(copied.pages[b.page])
+      if (b.db) assert.ok(copied.dbs[b.db])
+    }
+  }
+  for (const db of Object.values(copied.dbs)) {
+    assert.ok(!original.dbs[db.id] && copied.pages[db.page])
+    for (const id of db.order) assert.equal(copied.pages[id].db, db.id)
+  }
+})
+test('undo a saved insertion keeps record identities and sequence numbers for redo', () => {
+  const before = { pages: {}, dbs: { d: { seq: 8, order: [] } } }
+  const after = { pages: { p: { id: 'p', db: 'd' } }, dbs: { d: { seq: 9, order: ['p'] } } }
+  softUndo(after, before, { pages: { p: null } }, () => true)
+  assert.ok(before.pages.p.trash > 0)
+  assert.deepEqual(before.dbs.d, after.dbs.d)
+  assert.equal(after.pages.p.trash, undefined)
+})
+test('undo before persistence removes only the local creation', () => {
+  const before = { pages: {}, dbs: {} }
+  const after = { pages: { p: { id: 'p' } }, dbs: {} }
+  softUndo(after, before, { pages: { p: null } }, () => false)
+  assert.deepEqual(before, { pages: {}, dbs: {} })
+})
+test('diff preview preserves both texts including CJK and Unicode emoji', () => {
+  for (const [a, b] of [
+    ['', '新增'],
+    ['蓝鸟计划完成', '白鹭计划完成了'],
+    ['🦉☕咖啡', '🦉🌱咖啡馆'],
+    ['不变', '不变'],
+    ['x'.repeat(4500), 'y'.repeat(9000)],
+  ]) {
+    const parts = textDifference(a, b)
+    assert.equal(
+      parts
+        .filter((p) => p.style !== 'ins')
+        .map((p) => p.text)
+        .join(''),
+      a,
+    )
+    assert.equal(
+      parts
+        .filter((p) => p.style !== 'del')
+        .map((p) => p.text)
+        .join(''),
+      b,
+    )
+  }
+})
+test('import remaps links in simple tables and detaches identity and agent bindings', () => {
+  let id = 0
+  const mention =
+    '<span data-person="u1" contenteditable="false">@甲</span> <span data-bl-private="0">无权限的页面</span>'
+  const source = {
+    pages: {
+      a: {
+        id: 'a',
+        blocks: [
+          { type: 'callout', html: mention, agentId: 'agent-1' },
+          { type: 'table', cells: [['<a href="#/b">目标</a>', mention]] },
+        ],
+      },
+      b: { id: 'b', blocks: [] },
+    },
+    dbs: {},
+  }
+  const copy = privateCopy(source, () => String(++id))
+  assert.equal(copy.pages['1'].blocks[1].cells[0][0], '<a href="#/2">目标</a>')
+  assert.doesNotMatch(JSON.stringify(copy), /agent-1|data-person|data-bl-private|contenteditable/)
+  assert.match(JSON.stringify(copy), /@甲/)
+})
+test('math is a separate on-demand native MathML renderer', async () => {
+  const result = await build({ entryPoints: ['client/math.ts'], bundle: true, format: 'esm', write: false })
+  const { renderFormula } = await import(
+    'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64')
+  )
+  const html = renderFormula(String.raw`\sqrt{2}+\frac{1}{3}`)
+  assert.match(html, /<math /)
+  assert.match(html, /<msqrt>/)
+  assert.match(html, /<mfrac>/)
+  assert.throws(() => renderFormula('x'.repeat(2049)))
+  assert.throws(() => renderFormula('x^{'))
+  let blocked = ''
+  try {
+    blocked = renderFormula(String.raw`\href{https://demo.example}{test}`)
+  } catch {}
+  assert.doesNotMatch(blocked, /<a |href=|<img /)
+})
+const previewBundle = await build({
+  entryPoints: ['client/draft-model.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { previewModel } = await import(
+  'data:text/javascript;base64,' + Buffer.from(previewBundle.outputFiles[0].contents).toString('base64')
+)
+
+test('draft uses database filters, order, hidden columns and status defaults without mutating the document', () => {
+  const doc = { pages: {}, dbs: {} }
+  const ops = [
+    {
+      tool: 'create_database',
+      target: 'page',
+      database: 'd',
+      arguments: { title: '项目' },
+      columns: [
+        { id: 'title', name: '名称', type: 'title' },
+        { id: 'score', name: '分值', type: 'number' },
+        {
+          id: 'progress',
+          name: '进度',
+          type: 'status',
+          options: [
+            { name: '待办', color: 'blue' },
+            { name: '完成', color: 'green' },
+          ],
+        },
+      ],
+    },
+    {
+      tool: 'create_view',
+      database: 'd',
+      arguments: { name: '优先级' },
+      view: {
+        id: 'v',
+        name: '优先级',
+        layout: 'board',
+        group: 'progress',
+        hidden: ['score'],
+        sorts: [{ col: 'score', desc: true }],
+        filters: [{ col: 'score', op: 'gt', value: '3' }],
+      },
+    },
+    ...[2, 8, 12].map((n) => ({
+      tool: 'create_record',
+      target: 'r' + n,
+      database: 'd',
+      arguments: { title: '第' + n + '项', properties: { 分值: n } },
+    })),
+  ]
+  const before = JSON.stringify({ doc, ops })
+  const initial = previewModel(doc, 'd', ops)
+  assert.equal(initial.rows[0].fields.progress, '待办')
+  assert.deepEqual(
+    initial.rows.map((x) => x.key),
+    ['r2', 'r8', 'r12'],
+  )
+  const board = previewModel(doc, 'd', ops, 1)
+  assert.equal(board.group.name, '进度')
+  assert.deepEqual(
+    board.columns.map((x) => x.id),
+    ['title', 'progress'],
+  )
+  assert.deepEqual(
+    board.rows.map((x) => x.key),
+    ['r12', 'r8'],
+  )
+  assert.equal(JSON.stringify({ doc, ops }), before)
+})
+test('editing a row in a draft preserves existing values and references, even for multiple partial updates', () => {
+  const doc = {
+    dbs: {
+      d: {
+        id: 'd',
+        page: 'host',
+        title: '任务',
+        columns: [
+          { id: 'title', name: '标题', type: 'title' },
+          { id: 'memo', name: '说明', type: 'text' },
+          { id: 'done', name: '完成', type: 'check' },
+        ],
+        order: ['p', 'q'],
+      },
+    },
+    pages: {
+      host: {
+        id: 'host',
+        blocks: [{ type: 'database', db: 'd', views: [{ id: 'v', layout: 'list', name: '全表' }] }],
+      },
+      p: { id: 'p', db: 'd', parent: 'host', title: '第一行', props: { memo: '旧值' } },
+      q: { id: 'q', db: 'd', parent: 'host', title: '第二行', props: { memo: '保留' } },
+    },
+  }
+  const ops = [
+    { tool: 'update_record', arguments: { page_id: 'p', properties: { memo: '新值' } } },
+    { tool: 'update_record', arguments: { page_id: 'p', properties: { 完成: true } } },
+  ]
+  const original = JSON.stringify(doc)
+  let model = previewModel(doc, 'd', ops)
+  assert.equal(model.rows.length, 1)
+  assert.equal(model.rows[0].fields.title, '第一行')
+  assert.equal(model.rows[0].fields.memo, '新值')
+  assert.equal(model.rows[0].raw.done, true)
+  ops.push({ tool: 'update_view', arguments: { view_id: 'v', name: '列表' } })
+  model = previewModel(doc, 'd', ops, 1)
+  assert.equal(model.active.layout, 'list')
+  assert.equal(model.rows.length, 2)
+  assert.equal(model.rows[1].fields.memo, '保留')
+  assert.equal(JSON.stringify(doc), original)
+})
+test('the historical preview accepts former plans with only page and record ids', () => {
+  const model = previewModel(
+    { dbs: {}, pages: {} },
+    'd',
+    [{ tool: 'create_record', record: 'new', arguments: { database_id: 'd', title: '草稿' } }],
+    9,
+  )
+  assert.equal(model.rows[0].fields.title, '草稿')
+  assert.equal(model.idx, 0)
+  assert.equal(model.changes, 1)
+})
+const panelBundle = await build({
+  entryPoints: ['client/panels.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { paneLive, changePane, exitPane } = await import(
+  'data:text/javascript;base64,' + Buffer.from(panelBundle.outputFiles[0].contents).toString('base64')
+)
+
+test('resizing long chat history preserves the first visible message without scanning every row', (t) => {
+  const old = globalThis.document
+  globalThis.document = { hidden: true }
+  t.after(() => {
+    if (old === undefined) delete globalThis.document
+    else globalThis.document = old
+  })
+  let height = 80,
+    reads = 0
+  const feed = {
+    isConnected: true,
+    clientHeight: 600,
+    scrollTop: 130 * height + 31,
+    get scrollHeight() {
+      return this.children.length * height
+    },
+    getBoundingClientRect: () => ({ top: 50 }),
+    children: [],
+  }
+  feed.children = Array.from({ length: 5000 }, (_, i) => ({
+    parentElement: feed,
+    getBoundingClientRect() {
+      reads++
+      const top = 50 + i * height - feed.scrollTop
+      return { top, bottom: top + height }
+    },
+  }))
+  const pane = { isConnected: true, classList: { contains: () => false }, querySelector: () => feed }
+  changePane(pane, () => {
+    height = 155
+  })
+  assert.equal(feed.scrollTop, 130 * 155 + 31)
+  assert.ok(reads < 20)
+  feed.scrollTop = feed.scrollHeight - feed.clientHeight - 5
+  changePane(pane, () => {
+    height = 80
+  })
+  assert.ok(feed.scrollTop >= feed.scrollHeight - feed.clientHeight)
+})
+
+test('a closing chat cannot accept responses even while the exit element is still connected', (t) => {
+  const old = globalThis.matchMedia
+  globalThis.matchMedia = () => ({ matches: false })
+  t.after(() => {
+    if (old === undefined) delete globalThis.matchMedia
+    else globalThis.matchMedia = old
+  })
+  let active = true,
+    closing = 0
+  const pane = {
+    isConnected: true,
+    classList: { contains: () => false },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 414, height: 720 }),
+    hasAttribute: (name) => name === 'data-pane' && active,
+    removeAttribute: (name) => {
+      if (name === 'data-pane') active = false
+    },
+    dispatchEvent(event) {
+      assert.equal(event.type, 'bl:closing')
+      assert.equal(this.isConnected, true)
+      assert.equal(paneLive(this), false)
+      closing++
+    },
+    remove() {
+      this.isConnected = false
+    },
+  }
+  assert.equal(paneLive(pane), true)
+  exitPane(pane, true)
+  assert.equal(closing, 1)
+  assert.equal(pane.isConnected, false)
+})
+const contextBundle = await build({
+  entryPoints: ['client/page-context.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { layoutModel, pageIntent, scopeFor, agentTurn, routineTime } = await import(
+  'data:text/javascript;base64,' + Buffer.from(contextBundle.outputFiles[0].contents).toString('base64')
+)
+const { paneLimits } = await import(
+  'data:text/javascript;base64,' + Buffer.from(panelBundle.outputFiles[0].contents).toString('base64')
+)
+test('current-page hints recognize short references without silently expanding the scope', () => {
+  for (const prompt of [
+    '整个页面啊',
+    '直接设计修改就行',
+    '总结一下左边的整个页面',
+    '美化这个页面',
+    '替我优化当前页',
+    'summarize this page',
+    '左边的页面',
+  ])
+    assert.equal(pageIntent(prompt).suggest, true, prompt)
+  for (const prompt of [
+    '你好',
+    '请新建一个笔记页面',
+    '不要读取当前页面',
+    '只写一首诗',
+    '帮我查找另一个页面',
+    'Create a new page',
+  ])
+    assert.equal(pageIntent(prompt).suggest, false, prompt)
+  assert.equal(pageIntent('把整个页面重新排版').layout, true)
+  assert.equal(pageIntent('怎么美化整个页面').edit, false)
+  assert.equal(pageIntent('把这些标题和正文重写一下').layout, false)
+})
+test('previewing a redesign does not mutate text or touch a linked database', () => {
+  const page = {
+    id: 'p',
+    title: '项目',
+    blocks: [
+      { id: 'a', type: 'text', html: '<strong>标题</strong>' },
+      { id: 'b', type: 'link', page: 'child' },
+      { id: 'c', type: 'database', db: 'table', views: [{ name: '全部' }] },
+    ],
+  }
+  const before = structuredClone(page)
+  const design = layoutModel(page, [
+    {
+      tool: 'format_page',
+      arguments: {
+        page_id: 'p',
+        font: 'serif',
+        full: true,
+        blocks: [{ block_id: 'a', type: 'h2', color: 'blue', background: true }],
+        columns: [{ left: ['a'], right: ['b'] }],
+      },
+    },
+    { tool: 'format_page', arguments: { page_id: 'other', small: true } },
+  ])
+  assert.deepEqual(before, page)
+  assert.equal(design.blocks[0].html, before.blocks[0].html)
+  assert.equal(design.blocks[0].type, 'h2')
+  assert.equal(design.blocks[0].bg, true)
+  assert.equal(design.blocks[1].side, 1)
+  assert.equal(design.blocks[0].columns, design.blocks[1].columns)
+  assert.ok(!design.small)
+  assert.deepEqual(design.blocks[2], page.blocks[2])
+})
+test('right-side panel width limits leave space for writing and respect small screens', () => {
+  for (const width of [660, 810, 988, 1135, 1394, 1910]) {
+    const { min, max } = paneLimits(width)
+    assert.equal(min, 322)
+    assert.ok(min <= max && width - max >= 305)
+    if (width >= 820) assert.ok(width - paneLimits(width, true).max >= 316)
+  }
+  assert.deepEqual(paneLimits(860, false, true), { min: 322, max: 808 })
+})
+test('sidebar follows the page and narrows to the drag selection unless the user asks for the whole page', () => {
+  const selection = { page: 'one', ids: ['b1', 'b3'] }
+  assert.equal(scopeFor('概括要点', 'one', null, 'follow').id, 'one')
+  for (const prompt of [
+    '润色这两段',
+    '只改所选区块',
+    '总结选中的内容',
+    '把选中部分改成蓝色，整页不动',
+    '解释这部分',
+  ])
+    assert.deepEqual(scopeFor(prompt, 'one', selection, 'follow').ids, selection.ids, prompt)
+  for (const prompt of ['重新设计整个页面', '调整全页的布局', '改一下全文', 'format the whole page'])
+    assert.deepEqual(scopeFor(prompt, 'one', selection, 'follow').ids, [], prompt)
+  assert.deepEqual(scopeFor('改整页', 'one', selection, 'blocks').ids, selection.ids)
+  assert.deepEqual(scopeFor('总结', 'two', selection, 'follow').ids, [])
+  assert.equal(scopeFor('改选中的区块', 'two', selection, 'follow').missing, true)
+  assert.equal(scopeFor('改选中的区块', 'one', null, 'blocks').missing, true)
+  assert.equal(scopeFor('改整页', 'one', selection, 'off').id, '')
+  assert.equal(scopeFor('不要发送当前页面', 'one', selection, 'follow').id, '')
+  for (const task of ['请总结当前页面', '请深度剖析当前页面', '请把当前页面翻译成英语'])
+    assert.equal(scopeFor(task, 'one', null, 'follow').missing, false)
+})
+test('a literal request prefills a local routine, questions and cancellations do not schedule anything', () => {
+  const friday = new Date(2026, 11, 25, 17, 12, 31)
+  for (const [text, day, h, m, interval, weekdays] of [
+    ['每周一上午九点汇总这页', 28, 9, 0, 10080, false],
+    ['每个工作日早上8点半生成摘要', 28, 8, 30, 1440, true],
+    ['每天晚上八点整理这页', 25, 20, 0, 1440, false],
+    ['每天 00:10 生成汇报', 26, 0, 10, 1440, false],
+    ['每小时检查此页', 25, 18, 0, 60, false],
+    ['每周五 17:12 复盘', 32, 17, 12, 10080, false],
+  ]) {
+    const scheduled = routineTime(text, friday)
+    assert.equal(scheduled.requested, true, text)
+    assert.deepEqual(
+      [scheduled.next, scheduled.interval, scheduled.weekdays],
+      [new Date(2026, 11, day, h, m).getTime(), interval, weekdays],
+      text,
+    )
+  }
+  for (const text of [
+    '怎么安排任务',
+    '请暂停每天的提醒',
+    '总结一下这页',
+    '每天都要写文章吗？',
+    '我每周一读书',
+    '整理这页',
+  ])
+    assert.equal(routineTime(text, friday).requested, false, text)
+})
+test('marquee preserves column boundaries, upward drags and the blank margin', async () => {
+  const { blockHits } = await import('../../public/blocks.js')
+  const hits = (...rect) =>
+    blockHits(
+      [
+        { id: 'title', left: 50, right: 420, top: 2, bottom: 20 },
+        { id: 'left', left: 50, right: 220, top: 22, bottom: 40 },
+        { id: 'right', left: 250, right: 420, top: 22, bottom: 40 },
+        { id: 'end', left: 50, right: 420, top: 42, bottom: 60 },
+      ],
+      ...rect,
+    ).map((b) => b.id)
+  assert.deepEqual(hits(40, 1, 31, 30), ['title', 'left'])
+  assert.deepEqual(hits(440, 32, 445, 13), ['title', 'right'])
+  assert.deepEqual(hits(44, 21, 430, 41), ['left', 'right'])
+  assert.deepEqual(hits(316, 56, 320, 33), ['right', 'end'])
+  assert.deepEqual(hits(8, 88, 87, 99), [])
+})
+test('a layout preview scoped to a few blocks preserves every other column and record position', () => {
+  const page = {
+    id: 'p',
+    blocks: [
+      { id: 'a', columns: 'orig', side: 0 },
+      { id: 'b', columns: 'orig', side: 1 },
+      { id: 'c' },
+      { id: 'd' },
+      { id: 'e' },
+    ],
+  }
+  const out = layoutModel(page, [
+    { tool: 'reorder_blocks', arguments: { page_id: 'p', block_ids: ['d', 'c'] }, selection: ['c', 'd'] },
+    {
+      tool: 'format_page',
+      arguments: { page_id: 'p', columns: [{ left: ['d'], right: ['c'] }] },
+      selection: ['c', 'd'],
+    },
+  ])
+  assert.deepEqual(
+    out.blocks.map((b) => b.id),
+    ['a', 'b', 'd', 'c', 'e'],
+  )
+  assert.deepEqual(out.blocks.slice(0, 2), page.blocks.slice(0, 2))
+  assert.deepEqual(
+    out.blocks.slice(2, 4).map((b) => b.side),
+    [0, 1],
+  )
+  assert.equal(page.blocks[2].columns, undefined)
+})
+
+test('all requests use one agent, independent of wording, scope and review choice', () => {
+  for (const policy of ['ask', 'review', 'page', 'readonly']) {
+    assert.equal(agentTurn(policy).mode, 'agent')
+    assert.equal(agentTurn(policy).approval, policy)
+    assert.equal(agentTurn(policy).transientReadOnly, undefined)
+    for (const turn of [
+      agentTurn(policy, 'answer'),
+      agentTurn(policy, 'research'),
+      agentTurn(policy, '', true),
+    ]) {
+      assert.equal(turn.mode, 'agent')
+      assert.equal(turn.approval, 'readonly')
+      assert.equal(turn.transientReadOnly, policy === 'readonly' ? undefined : true)
+    }
+  }
+})
+
+test('a casual styling request narrows the tools without changing the target or widening a selection', () => {
+  for (const prompt of [
+    '把这个页面做的超级美观规整 直接上手改',
+    '帮我弄漂亮些',
+    '请让这一页更好看',
+    '把版式收拾得清爽一点',
+    'Make this page look better',
+    '按你的想法重新排版',
+    '让左边整体更美观一点',
+  ]) {
+    assert.equal(pageIntent(prompt).layout, true, prompt)
+    const src = scopeFor(prompt, 'doc', { page: 'doc', ids: ['a', 'c'] }, 'blocks')
+    assert.equal(src.design, true)
+    assert.deepEqual(src.ids, ['a', 'c'])
+    assert.equal(scopeFor(prompt, 'doc', null, 'off').id, '')
+  }
+  for (const prompt of [
+    '先不要改页面，给点布局建议',
+    '怎么排版才好看？',
+    '把标题改成“清爽的布局”',
+    '请在页尾加一句话',
+    '先帮我美化再重写正文',
+    '只是问问如何做得更好看',
+    'How do I redesign this page?',
+  ]) {
+    assert.equal(pageIntent(prompt).layout, false, prompt)
+  }
+})
+
+const portraitsBuild = await build({
+  entryPoints: ['client/portraits.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const art = await import(
+  'data:text/javascript;base64,' + Buffer.from(portraitsBuild.outputFiles[0].contents).toString('base64')
+)
+
+test('all four avatar libraries are editable, versioned, safe SVG and retain choices on style changes', () => {
+  assert.deepEqual(art.styleKeys, ['a', 'b', 'c', 'd'])
+  assert.equal(art.encodeLook(art.preset(0))[0], 'a')
+  const library = new Set()
+  for (const style of art.styleKeys) {
+    assert.equal(art.presets[style].length, 64)
+    for (const code of art.presets[style]) {
+      library.add(code)
+      const look = art.decodeLook(code)
+      assert.equal(art.encodeLook(look, style, code.endsWith('1')), code)
+      for (const other of art.styleKeys) {
+        assert.deepEqual(art.decodeLook(art.encodeLook(look, other, true)), look)
+      }
+      const src = art.portraitUrl(code)
+      assert.ok(src.startsWith('data:image/svg+xml;charset=utf-8,'))
+      const svg = decodeURIComponent(src.slice(src.indexOf(',') + 1))
+      assert.match(svg, /^<svg /)
+      assert.doesNotMatch(svg, /<(?:image|text|script|foreignObject)|\bhref=|\bon\w+=|undefined|NaN/i)
+    }
+    for (const [key, , options] of art.parts) {
+      const palette = art.palettes[style][key]
+      if (palette) assert.equal(palette.length, options.length)
+      assert.throws(() => art.encodeLook({ ...art.preset(0), [key]: options.length }, style))
+    }
+    // Count actual distinct drawings while keeping the palette and outfit fixed.
+    const drawings = new Set()
+    const base = { ...art.preset(0), detail: 0 }
+    for (let face = 0; face < 4; face++)
+      for (let hair = 0; hair < 12; hair++)
+        for (let eyes = 0; eyes < 4; eyes++)
+          for (let frames = 0; frames < 3; frames++)
+            for (let mouth = 0; mouth < 5; mouth++) {
+              drawings.add(art.portraitSvg({ ...base, face, hair, eyes, frames, mouth }, style))
+            }
+    assert.equal(drawings.size, 2880, style)
+  }
+  assert.equal(library.size, 256)
+  for (const invalid of [
+    '',
+    'gxx',
+    'a1:fffffffffff0',
+    'a1:00000000000x',
+    '<svg onload="x">',
+    'https://example.invalid/test',
+  ]) {
+    assert.equal(art.portraitUrl(invalid), '')
+  }
+})
+
+test('guest appearance remains consistent across refreshes and varies even for the same base preset', () => {
+  const styles = new Set()
+  for (let i = 0; i < 256; i++) {
+    const key = 'g' + i.toString(16).padStart(2, '0')
+    const first = art.resolvePortrait(key + '000001')
+    assert.ok(art.decodeLook(first))
+    assert.equal(art.resolvePortrait(key + '000001'), first)
+    assert.notEqual(art.resolvePortrait(key + '000002'), first)
+    styles.add(first[0])
+  }
+  assert.equal(styles.size, 4)
+})
+
+test('functional icons and dynamic database symbols always use SVG paths or circles', () => {
+  const known = new Set(iconNames)
+  for (const key of [
+    ...Object.keys(layouts),
+    ...Object.values(types).map((t) => t[2]),
+    'boundlessAI',
+    'classicAgent',
+    'square',
+    'collaboration',
+    'person',
+    'mirror',
+    'shuffle',
+  ]) {
+    assert.ok(known.has(key), key)
+  }
+  class Element {
+    constructor(namespaceURI, name) {
+      this.namespaceURI = namespaceURI
+      this.name = name
+      this.attributes = {}
+      this.children = []
+    }
+    setAttribute(k, v) {
+      this.attributes[k] = v
+    }
+    append(node) {
+      this.children.push(node)
+    }
+  }
+  const oldDocument = globalThis.document,
+    oldNode = globalThis.Node
+  try {
+    globalThis.Node = Element
+    globalThis.document = { createElementNS: (ns, name) => new Element(ns, name) }
+    for (const key of known) {
+      const el = icon(key, 16)
+      assert.equal(el.name, 'svg', key)
+      assert.equal(el.attributes['aria-hidden'], 'true')
+      assert.ok(el.children.length > 0)
+      for (const item of el.children)
+        assert.ok(item.name === 'circle' || (item.name === 'path' && item.attributes.d), key)
+    }
+    for (const size of [16, 22, 24, 28, 33, 36, 46, 64]) {
+      const mark = icon('boundlessAI', size)
+      assert.equal(mark.attributes['data-mark'], 'dawn')
+      assert.equal(mark.attributes.viewBox, '0 0 120 120')
+      assert.equal(mark.attributes.width, size)
+      assert.equal(mark.attributes.height, size)
+      assert.equal(mark.children[0].attributes.d.match(/M/g).length, 13)
+      assert.equal(mark.children.filter((node) => node.name === 'circle').length, 3)
+      assert.doesNotMatch(JSON.stringify(mark), /NaN|undefined|<image|foreignObject|portraitUrl/)
+    }
+    const classic = icon('classicAgent', 22)
+    assert.equal(classic.attributes.viewBox, '0 0 24 24')
+    assert.equal(classic.attributes['data-mark'], undefined)
+    assert.equal(classic.children.length, 1)
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document
+    else globalThis.document = oldDocument
+    if (oldNode === undefined) delete globalThis.Node
+    else globalThis.Node = oldNode
+  }
+})
