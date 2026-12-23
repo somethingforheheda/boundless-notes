@@ -7,6 +7,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { SCENARIOS, generateWorkspace } from './dataset.mjs'
 
@@ -25,10 +26,23 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
 }
 
+// Share the page's actual state/model modules. Keep the transport out of this
+// CPU/render benchmark; browser-team-v3 measures a real commit and peer update.
+const syncBundle = await build({
+  entryPoints: [path.join(ROOT,'client/sync.ts')], bundle: true, format: 'esm', write: false,
+  plugins: [{name:'shared-public',setup(b) {
+    b.onResolve({filter:/^\.\.\/public\//}, ({path}) => ({path:path.slice('../public'.length),external:true}))
+  }}],
+})
 function startStaticServer(datasets) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1')
+      if (url.pathname === '/bench-sync.js') {
+        res.writeHead(200, { 'Content-Type': MIME['.js'] })
+        res.end(syncBundle.outputFiles[0].contents)
+        return
+      }
       if (url.pathname === '/mode.json') {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' })
         res.end(JSON.stringify({ app: 'boundless-notes', mode: 'browser', maxFile: 0, maxDocument: 0, partBytes: 0, delta: false, version: '1.4.0' }))
@@ -66,7 +80,8 @@ function startStaticServer(datasets) {
             import * as stateMod from './state.js';
             import * as modelMod from './model.js';
             import * as dbMod from './database.js';
-            window.__BOUNDLESS__ = { stateMod, modelMod, dbMod };
+            import {Sync} from './bench-sync.js';
+            window.__BOUNDLESS__ = { stateMod, modelMod, dbMod, Sync };
           </script>
           <script type="module" src="./app.js"></script>`,
         )
@@ -258,26 +273,26 @@ async function runScenario(browser, baseUrl, key, scenarioMeta, { screenshotDir,
       const jankFrames = frames.filter((dt) => dt > 20).length // >20ms drops below 50fps
       const jankRatioPct = +((jankFrames / frames.length) * 100).toFixed(1)
 
-      // 7. Cell edit latency (20 edits on visible rows, measuring data + render + paint)
+      // Time change/undo bookkeeping + synchronous UI separately from frame latency.
+      // There is no server here. Suppress the debounce callback after each edit.
       const qtyCol = column(db, 'c_qty')
-      const editTimes = []
-      const editIterations = rowCount >= 50000 ? 6 : 15
-      for (let i = 0; i < editIterations; i++) {
-        const p = S.doc.pages[db.order[i % Math.min(20, rowCount)]]
+      const editTimes = [], editSyncTimes = []
+      const sync = new window.__BOUNDLESS__.Sync()
+      sync.info = { roles: {}, records: {} }
+      for (let i = 0; i < 30; i++) {
+        const p = S.doc.pages[db.order[i % 10]]
+        const hint = { type:'db', db:db.id, kind:'cell', rows:[p], colId:qtyCol.id, delta:true }
         const t0 = performance.now()
-        setCell(S.doc, p, qtyCol, 10 + i)
-        S.render('db:' + db.id)
+        sync.change('bench', () => setCell(S.doc,p,qtyCol,100+i), hint, p)
+        editSyncTimes.push(performance.now()-t0)
+        clearTimeout(sync.timer)
+        sync.timer = 0
         await new Promise((r) => requestAnimationFrame(r))
-        editTimes.push(+(performance.now() - t0).toFixed(2))
+        editTimes.push(performance.now()-t0)
       }
-
-      // 8. Persistence cost (JSON.stringify snapshot size & time, matching single-user checkpoint)
-      let persistMs = 0
-      if (rowCount <= 50000) {
-        const tP0 = performance.now()
-        JSON.stringify(S.doc)
-        persistMs = +(performance.now() - tP0).toFixed(2)
-      }
+      if (sync.undoStack.length !== editTimes.length || sync.fullCheck || sync.affected.size !== 10)
+        throw Error('Unexpected undo history or full-workspace fallback')
+      const serializeMs = rowCount <= 50000 ? measure(() => JSON.stringify(S.doc).length).ms : null
 
       const heapEnd = performance.memory?.usedJSHeapSize || 0
       const domNodesEnd = document.querySelectorAll('*').length
@@ -295,7 +310,8 @@ async function runScenario(browser, baseUrl, key, scenarioMeta, { screenshotDir,
         scrollFps,
         jankRatioPct,
         editTimes,
-        persistMs,
+        serializeMs,
+        editSyncTimes,
         heapEndMB: +(heapEnd / 1048576).toFixed(2),
         domNodesEnd,
         longTasksTotal,
@@ -314,7 +330,8 @@ async function runScenario(browser, baseUrl, key, scenarioMeta, { screenshotDir,
     result.jankRatioPct = opMetrics.jankRatioPct
     result.editP50Ms = percentile(opMetrics.editTimes, 50)
     result.editP95Ms = percentile(opMetrics.editTimes, 95)
-    result.persistMs = opMetrics.persistMs
+    result.editSyncP95Ms = percentile(opMetrics.editSyncTimes, 95)
+    result.serializeMs = opMetrics.serializeMs
     result.heapEndMB = opMetrics.heapEndMB
     result.heapDeltaMB = +(opMetrics.heapEndMB - result.heapAfterMB).toFixed(2)
     result.domNodesEnd = opMetrics.domNodesEnd
@@ -380,6 +397,7 @@ async function main() {
     fs.writeFileSync(outFile, text)
   }
   console.log(text)
+  if (results.some(r=>r.status !== 'ok')) process.exitCode=1
 }
 
 main().catch((err) => {

@@ -21,7 +21,7 @@ navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simpl
 transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
-agents.md deploy.md guide.md migrate.md openapi.json
+agents.md database-v3.md deploy.md guide.md migrate.md openapi.json
 """.split()
 TESTS = """
 browser-e2e-v3.mjs browser-team-v3.mjs browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
