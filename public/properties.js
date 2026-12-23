@@ -1,5 +1,5 @@
 import {S,change,typing,title,page,editing} from './state.js'
-import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn,invalidateDB} from './model.js'
+import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn,invalidateDB,same} from './model.js'
 import {filteredView} from './view-filters.js'
 import {compileFormula,functionNames,analyzeFormula,functionCatalog,getFunctionMeta,inspectFormulaCaret} from './formula.js'
 import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,stop,focusSoon,prettyTime,submenu} from './ui.js'
@@ -98,6 +98,12 @@ export function cellContent(ctx,p,c,options={}){
 }
 function commit(ctx,rows,c,v,after){
   if(ctx.locked||readOnly.includes(c.type)||S.team?.columnLocked(ctx,c))return
+  // A remote patch can replace a record while the picker stays mounted.
+  const db=S.doc.dbs[ctx.db.id]
+  if(!db||db.trash||column(db,c.id)?.type!==c.type)return
+  rows=rows.map(r=>S.doc.pages[r.id])
+  if(rows.some(r=>!r||r.db!==db.id||trashed(S.doc,r)))return
+  c=column(db,c.id)
   const hint={type:'db',db:ctx.db.id,kind:'cell',rows,colId:c.id,delta:!after&&rows.length===1&&c.type!=='relation'}
   change(c.name,()=>{
     for(const p of rows)if(!p.locked)setCell(S.doc,p,c,clone(v))
@@ -139,7 +145,7 @@ function tagsPicker(ctx,rows,c,target,initial=''){
     const prev=selected()
     let next=multi?prev.includes(name)?prev.filter(x=>x!==name):[...prev,name]:remove?'':name
     if(!multi)dismiss()
-    commit(ctx,rows,c,next,()=>{if(newName)c.options.push({name,color:colors[(c.options.length+4)%colors.length]})})
+    commit(ctx,rows,c,next,newName?()=>c.options.push({name,color:colors[(c.options.length+4)%colors.length]}):null)
     if(multi){text.value='';draw();text.focus()}
   }
   function draw(){
@@ -323,7 +329,23 @@ export function editCell(ctx,p,c,target,options={}){
     const raw=control.value
     const next=parseCell(S.doc,c,raw)
     if(c.type==='number'&&raw.trim()&&next===''){toast(L('数字格式无效，已保留原值','Invalid number. Original value kept.'));return}
-    commit(ctx,rows,c,next)
+    function submit(expected){
+      const live=S.doc.pages[p.id],db=S.doc.dbs[ctx.db.id]
+      if(!live||live.locked||trashed(S.doc,live)||!db||db.trash||column(db,c.id)?.type!==c.type){
+        toast(L('记录或属性已变更，无法保存。','The record or property has changed.'))
+        return
+      }
+      const latest=cell(S.doc,live,c)
+      if(rows.length===1&&!same(latest,expected)){
+        if(same(latest,next))return
+        return confirmAction(L('此单元格已被其他人修改','This cell has changed'),
+          div('stack',note(L('当前内容','Current value')),div('',stringify(latest)),
+            note(L('我的输入','My draft')),div('',raw)),
+          ()=>submit(latest),L('使用我的输入','Use my draft'))
+      }
+      commit(ctx,rows,c,next)
+    }
+    submit(v)
   }
   const body=[control]
   if(['url','email','phone'].includes(c.type)&&v)body.push(line(),div('row pad',linkNode(v,c.type),grow(),ib('duplicate',L('复制','Copy'),()=>copyText(v),'tiny',16)))

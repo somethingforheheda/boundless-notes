@@ -24,7 +24,7 @@ DOCS = """
 agents.md deploy.md guide.md migrate.md openapi.json
 """.split()
 TESTS = """
-browser-e2e-v3.mjs browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
+browser-e2e-v3.mjs browser-team-v3.mjs browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
 formula-engine.test.js formulas.test.js interaction.test.js large_upload.py migration.test.js model.test.js query-engine.test.js recents.test.js stress-consistency.test.js test_api.py
 test_backup.py test_media_store.py test_release.py test_server.py test_tunnel.py
 test_web_access.py uploads.test.js motion.test.js picker.test.js panels.test.js view-filters.test.js virtual-engine.test.js browser-motion.js
@@ -48,7 +48,7 @@ ai-config.ts agent-ui.ts answer.ts assistant.ts attachments.ts changes.ts chat.t
 draft.ts draft-model.ts trace.ts mentions.ts agent.css append-preview.ts members.ts net.ts panels.ts page-context.ts portraits.ts portrait-variants.ts portrait-editor.ts portrait.css social.ts sync.ts tasks.ts team.css team.ts widgets.ts
 """.split()
 TEAM_TESTS = """
-client.test.mjs conftest.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py
+client.test.mjs sync.test.mjs conftest.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py
 """.split()
 TEAM_LAB = """
 fake_provider.py qa_team.py team_load.py team_mcp.py paint.js agent-bench/README.md agent-bench/benchmark.py

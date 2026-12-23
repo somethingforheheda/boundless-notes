@@ -257,7 +257,18 @@ export class Sync {
       toast('当前页面没有编辑权限')
       return
     }
-    const single = !!(group && p && !p.database && p === S.doc.pages[p.id])
+    // A plain cell edit has the same one-record write set as typing, but
+    // remains a separate undo step. A mirror or new option also mutates other data.
+    const cellOnly =
+      !!p &&
+      refresh?.type === 'db' &&
+      refresh.kind === 'cell' &&
+      refresh.delta === true &&
+      refresh.rows?.length === 1 &&
+      refresh.rows[0] === p &&
+      p.db === refresh.db &&
+      S.doc.dbs[p.db]?.columns.some((c: Data) => c.id === refresh.colId && c.type !== 'relation')
+    const single = !!((group || cellOnly) && p && !p.database && p === S.doc.pages[p.id])
     const snap = () => (single ? { pages: { [p!.id]: clone(p!) }, dbs: {} } : clone(S.doc))
     const before = snap()
     try {
