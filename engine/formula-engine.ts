@@ -1141,6 +1141,8 @@ export interface GraphColumn {
   rel?: string
   prop?: string
   target?: string
+  aggregation?: string
+  prefix?: string
 }
 
 export interface GraphDatabase {
@@ -1175,9 +1177,11 @@ export class FormulaDependencyGraph {
     let sig = String(db.columns.length)
     for (let i = 0; i < db.columns.length; i++) {
       const c = db.columns[i]
-      sig += '|' + c.id + ':' + c.name + ':' + c.type + ':' + (c.formula || '') + ':' + (c.rel || '') + ':' + (c.prop || '') + ':' + (c.target || '')
+      sig += '|' + c.id + ':' + c.name + ':' + c.type + ':' + (c.formula || '') + ':' + (c.rel || '') + ':' + (c.prop || '') + ':' + (c.target || '') + ':' + (c.aggregation || '') + ':' + (c.prefix || '')
     }
     if (sig === this.schemaSig) return
+    // Schema edits do not change record timestamps. Cached errors also depend on the schema.
+    valueCacheRegistry.delete(db)
     this.schemaSig = sig
     this.deps.clear()
     this.dependents.clear()
@@ -1233,6 +1237,10 @@ export class FormulaDependencyGraph {
           }
         }
       }
+    }
+
+    for (const id of this.volatileCols) {
+      for (const downstream of this.getAffectedColumns(id)) this.volatileCols.add(downstream)
     }
 
     // 3-color DFS cycle detection with readable Chinese cycle path

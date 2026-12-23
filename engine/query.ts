@@ -396,7 +396,7 @@ export class TableIndex {
     let s = String(this.db.columns.length)
     for (let i = 0; i < this.db.columns.length; i++) {
       const c = this.db.columns[i]
-      s += '|' + c.id + ':' + c.type + ':' + (c.formula || '') + ':' + (c.rel || '') + ':' + (c.prop || '') + ':' + (c.aggregation || '')
+      s += '|' + c.id + ':' + c.name + ':' + (c.target || '') + ':' + (c.prefix || '') + ':' + c.type + ':' + (c.formula || '') + ':' + (c.rel || '') + ':' + (c.prop || '') + ':' + (c.aggregation || '')
       if (c.options?.length) {
         s += '[' + c.options.map((o) => o.name).join(',') + ']'
       }

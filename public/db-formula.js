@@ -1008,9 +1008,10 @@ var FormulaDependencyGraph = class {
     let sig = String(db.columns.length);
     for (let i = 0; i < db.columns.length; i++) {
       const c = db.columns[i];
-      sig += "|" + c.id + ":" + c.name + ":" + c.type + ":" + (c.formula || "") + ":" + (c.rel || "") + ":" + (c.prop || "") + ":" + (c.target || "");
+      sig += "|" + c.id + ":" + c.name + ":" + c.type + ":" + (c.formula || "") + ":" + (c.rel || "") + ":" + (c.prop || "") + ":" + (c.target || "") + ":" + (c.aggregation || "") + ":" + (c.prefix || "");
     }
     if (sig === this.schemaSig) return;
+    valueCacheRegistry.delete(db);
     this.schemaSig = sig;
     this.deps.clear();
     this.dependents.clear();
@@ -1063,6 +1064,9 @@ var FormulaDependencyGraph = class {
           }
         }
       }
+    }
+    for (const id of this.volatileCols) {
+      for (const downstream of this.getAffectedColumns(id)) this.volatileCols.add(downstream);
     }
     const state = /* @__PURE__ */ new Map();
     const path = [];

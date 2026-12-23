@@ -255,9 +255,15 @@ async function runTests() {
         await new Promise((r) => requestAnimationFrame(r))
         const sigVisible = !document.querySelector('.formula-sig-bar')?.hidden
         const previewText = document.querySelector('.formula-result')?.textContent || ''
-        document.querySelector('#dialog .modal-head button')?.click()
-        return { hasTokens, errText, hasWavy, sigVisible, previewText }
+        // Save a new formula after the original cells have already been rendered.
+        ta.value = '1234567'
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+        document.querySelector('#dialog .modal-foot .primary').click()
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        const saved = document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_total"]')?.textContent
+        return { hasTokens, errText, hasWavy, sigVisible, previewText, saved }
       })
+      assert.equal(fCheck.saved?.replaceAll(',', ''), '1234567')
       assert.equal(fCheck.hasTokens, true)
       assert.equal(fCheck.hasWavy, true)
       assert.equal(fCheck.sigVisible, true)

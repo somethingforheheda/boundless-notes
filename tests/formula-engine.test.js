@@ -144,3 +144,21 @@ test('custom function registration and editor caret/bracket/signature inspection
   assert.equal(propStr.wordAtCaret.inPropString, true)
   assert.equal(propStr.wordAtCaret.text, '工')
 })
+
+test('formula edits invalidate warmed cells, dependents and cached errors without touching rows', () => {
+  const doc = workspace(), page = newPage('Budget')
+  doc.pages[page.id] = page
+  const qty = col('number','N')
+  const amount = col('formula','F',100,{formula:'prop("N") * 2'})
+  const total = col('formula','G',100,{formula:'prop("F") + 1'})
+  const db = doc.dbs[createDB(doc,page,'Budget',[col('title'),qty,amount,total]).db]
+  const p = row(doc,db,'x',{[qty.id]:10})
+  const values = () => [cell(doc,p,amount),cell(doc,p,total)]
+  assert.deepEqual(values(),[20,21])
+  amount.formula = 'prop("N") * 3'
+  assert.deepEqual(values(),[30,31])
+  amount.formula = 'prop("missing")'
+  assert.match(cell(doc,p,total),/^⚠/)
+  amount.formula = '1234567'
+  assert.deepEqual(values(),[1234567,1234568])
+})
