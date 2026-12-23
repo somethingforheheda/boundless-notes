@@ -1,12 +1,12 @@
 # Boundless
 
-[▶ Watch the 48-second demo](#48-second-demo) · [简体中文](README.md) · [MIT](LICENSE) · [Security](SECURITY.md) · [Team edition and model setup (Chinese)](docs/team.md)
+[▶ Watch the 48-second demo](#48-second-demo) · [简体中文](README.md) · [Connect Codex](#connect-codex-to-the-team-edition) · [MIT](LICENSE) · [Security](SECURITY.md) · [Team edition and model setup (Chinese)](docs/team.md)
 
 Boundless is an open-source, self-hosted alternative to Notion with large file uploads and MCP support. Each database record opens as an editable page. Tables, boards, lists, galleries, calendars, timelines, charts and forms share the same data. Write in blocks, paste a spreadsheet range, attach media or use a local AI client to edit individual blocks.
 
 ## Copy this prompt to deploy with an AI agent
 
-Choose the team edition for invitations, real-time collaboration and built-in AI. The single-user prompt follows below.
+Choose the team edition for remote MCP with browser sign-in, invitations, real-time collaboration and built-in AI. For local notes and stdio MCP, use the [single-user prompt](#single-user-deployment-prompt).
 
 <details>
 <summary><strong>Team deployment prompt</strong></summary>
@@ -14,7 +14,7 @@ Choose the team edition for invitations, real-time collaboration and built-in AI
 ```text
 Deploy the Boundless team edition over my existing SSH connection.
 Repository https://github.com/somethingforheheda/boundless-notes
-Read docs/team.md and SECURITY.md. Confirm the host, project directory and domain first.
+Read docs/team.md, docs/remote-mcp.md and SECURITY.md. Confirm the host, project directory and domain first.
 Identify existing data and back it up. Keep other projects untouched. Never reboot the host.
 Ask before installing software, creating credentials or changing shared services or security settings.
 Keep passwords, private keys and model credentials out of chat.
@@ -27,7 +27,10 @@ Keep passwords, private keys and model credentials out of chat.
    --origin https://<host>. Preserve Host, enable WebSocket upgrades for /live and /s/<code>/live,
    and pass streaming responses through the HTTPS reverse proxy without buffering.
    Allow complete 4 MiB attachment chunks. Check import, sync and transcription limits separately.
-4. Verify unauthenticated requests cannot access private notes or AI. Test live collaboration and upload resumption.
+4. If remote MCP is enabled, follow docs/remote-mcp.md for discovery and authorization routes.
+   Forward authentication headers. Check the advertised origin and verify that unauthenticated MCP requests return 401.
+   Let me choose permissions in my browser.
+5. Verify unauthenticated requests cannot access private notes or AI. Test live collaboration and upload resumption.
    Report the URL, commit, storage paths, key backup procedure and rollback steps.
 ```
 
@@ -115,9 +118,24 @@ In **AI & Models**, add a provider and check the Base URL before entering your A
 
 AI and MCP can edit separate blocks while other people work on the same page. A conflicting write stops for review. Model settings, keys and conversations are private to each account. Anonymous visitors cannot use built-in AI.
 
-### MCP and the command line
+### Share a custom agent
 
-For the team edition, open Settings → MCP, choose Codex desktop or CLI, then copy the setup prompt into the corresponding chat. On first use, sign in to grant access to selected pages and databases. Review writes and revoke each connection independently. [Remote MCP and personal tokens](docs/remote-mcp.md). The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
+In **AI & Models → Agents & Tasks**, choose sources and let individual members read or propose edits. Sharing an agent grants no extra access to notes. Manual runs use each member’s model and quota. Scheduled and event-driven runs use the creator’s model and produce private drafts. [Agent settings and run history (Chinese)](docs/team.md#自定义代理与共享).
+
+### Connect Codex to the team edition
+
+With remote MCP over HTTPS, each member signs in with their own account. No personal token is required.
+
+1. Open **Settings & Members → MCP**. Choose **Desktop** for the app or **Command line** for Codex CLI.
+2. Select **Copy setup prompt** and send it in the corresponding Codex chat. The prompt asks Codex to reuse a working connection.
+3. In your browser, choose the pages, databases and actions to allow. Enable page and record creation if you want Codex to add notes.
+4. Try “Use boundless to list the pages I authorized. Show only titles.” Return to MCP settings to review pending changes, undo edits, narrow access or disconnect.
+
+The app and CLI may store credentials separately. If you use both, you may need to authorize each once. See the [remote MCP guide (Chinese)](docs/remote-mcp.md) for other clients, local scripts and SSH connections.
+
+### Single-user tools
+
+The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
 
 ```sh
 python3 -B boundless.py info
