@@ -114,6 +114,13 @@ function keepDraft(){
   S.store.draft({base:S.rev,doc:S.doc,label:reason}).catch(()=>{})
 }
 export function change(label,fn,refresh=true,p=editing(),group=''){
+  if(p?.db&&refresh?.kind!=='cell'){
+    const apply=fn,priorTitle=p.title
+    fn=()=>{
+      apply()
+      if(p.title!==priorTitle)invalidateDB(S.doc.dbs[p.db],S.doc)
+    }
+  }
   if(S.team)return S.team.change(label,fn,refresh,p,group)
   if(!S.doc||paused)return
   const deltaHint=refresh&&typeof refresh==='object'&&refresh.delta&&refresh.rows?.length===1?{p:refresh.rows[0],db:null}:

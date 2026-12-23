@@ -352,6 +352,7 @@ export class TableIndex {
   private nested = false
   private schemaSig = ''
   private activeRecords: DatabaseRecord[] = []
+  private titles: string[] = []
   private idToActivePos = new Map<string, number>()
   private colMap = new Map<string, DatabaseColumn>()
   // Pre-classified column groups for zero-overhead type-pruned full-text search
@@ -446,6 +447,7 @@ export class TableIndex {
       posMap.set(id, active.length)
       active.push(p)
     }
+    this.titles = active.map((p) => p.title)
     this.activeRecords = active
     this.idToActivePos = posMap
   }
@@ -482,6 +484,7 @@ export class TableIndex {
       return
     }
     this.activeRecords[pos] = p
+    this.titles[pos] = p.title
     this.version++
     this.queryLRU.length = 0
     this.aggCache.clear()
@@ -585,15 +588,10 @@ export class TableIndex {
         numericMemo.set(col.id, false)
         return false
       }
-      if (
-        /\b(?:format|concat|join|style|slice|substring|replace|replaceAll|upper|lower|trim|padStart|padEnd|repeat|if|ifs|link|name|email|test|match|split|map|filter|flat|at|first|last|unique|sort|reverse|dateAdd|dateSubtract|formatDate|fromTimestamp|parseDate|now|today)\s*\(/i.test(
-          stripped,
-        )
-      ) {
-        numericMemo.set(col.id, false)
-        return false
-      }
-      const res = /^[0-9a-zA-Z_+\-*/%^().,?\s:<>!=&|]+$/.test(stripped)
+      // Comparisons, boolean constants and unknown functions may return text.
+      // Only prune a known arithmetic subset. Everything else is evaluated.
+      const math = stripped.replace(/\b(?:round|floor|ceil|abs|min|max|sqrt|pow)\s*(?=\()/gi, '')
+      const res = /^[0-9+*/%^().,\s-]+$/.test(math)
       numericMemo.set(col.id, res)
       return res
     }
@@ -631,13 +629,13 @@ export class TableIndex {
     canMatchId: boolean
     canMatchNumericComputed: boolean
   } {
-    const hasCase = /[a-z\u00c0-\u024f\u0400-\u04ff]/i.test(q)
+    const hasCase = q.toUpperCase() !== q
     const canMatchNum = /^[0-9e.+\-%, ]+$/.test(q)
     const canMatchBool = 'true'.includes(q) || 'false'.includes(q)
     const canMatchDate = /^[0-9t:.\-z→ ]+$/.test(q)
     const canMatchId =
       canMatchNum ||
-      this.idCols.some((ic) => (ic.prefixLower ? ic.prefixLower.includes(q) || q.startsWith(ic.prefixLower) : false))
+      this.idCols.some((ic) => (ic.prefixLower ? ic.prefixLower.includes(q) || q.includes('-') : false))
     const canMatchNumericComputed = canMatchNum || q.includes('⚠')
     return { q, hasCase, canMatchNum, canMatchBool, canMatchDate, canMatchId, canMatchNumericComputed }
   }
@@ -679,6 +677,7 @@ export class TableIndex {
       const c = arrCols[i]
       const raw = props[c.id]
       if (!Array.isArray(raw) || !raw.length) continue
+      if (raw.length > 1 && q.includes(',') && evaluator.display(doc, p, c).toLowerCase().includes(q)) return true
       const t = c.type
       if (t === 'multi') {
         for (let j = 0; j < raw.length; j++) {
@@ -711,6 +710,7 @@ export class TableIndex {
           if (hasCase ? raw.toLowerCase().includes(q) : raw.includes(q)) return true
         } else if (typeof raw === 'object') {
           const d = raw as DateRangeValue
+          if (q.includes('→') && stringifyValue(d).toLowerCase().includes(q)) return true
           if (d.start && (hasCase ? d.start.toLowerCase().includes(q) : d.start.includes(q))) return true
           if (d.end && (hasCase ? d.end.toLowerCase().includes(q) : d.end.includes(q))) return true
         }
@@ -848,6 +848,12 @@ export class TableIndex {
 
   query(doc: WorkspaceDoc, view: DatabaseView, evaluator: CellEvaluator, opts: QueryOptions = {}): DatabaseRecord[] {
     this.ensureSynced(doc, evaluator)
+    // A record can be renamed through the page editor, outside setCell.
+    // Check the exact title before consulting either the LRU or prefix candidates.
+    for (let i = 0; i < this.activeRecords.length; i++) {
+      const p = this.activeRecords[i]
+      if (p.title !== this.titles[i]) this.invalidateRecord(doc, p.id)
+    }
     const q = (opts.search || '').trim().toLowerCase()
     const filters = activeFilterNodes(view.filters)
     const logic = view.logic === 'or' ? 'or' : 'and'

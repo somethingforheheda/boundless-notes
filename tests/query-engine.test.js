@@ -405,3 +405,31 @@ test('middle-only board reorders survive warm queries and stable sorts', () => {
   moveTo(db.order,rows[1].id,rows[2].id)
   assert.equal(order(),'0123456789')
 })
+
+test('direct title edits invalidate empty and prefix searches even within the same millisecond', () => {
+  const doc = workspace(), page = newPage('search')
+  doc.pages[page.id] = page
+  const db = doc.dbs[createDB(doc,page,'Search',[col('title')]).db]
+  const p = row(doc,db,'old')
+  const hits = q => query(doc,db,{},q).length
+  assert.equal(hits('新'),0)
+  p.title = '新标题'
+  assert.equal(hits('新标'),1)
+  assert.equal(hits('新'),1)
+  p.title = 'other'
+  assert.equal(hits('新标'),0)
+})
+
+test('search respects boolean formulas, Unicode case, ID suffixes and displayed compound values', () => {
+  const doc = workspace(), page = newPage('search')
+  doc.pages[page.id] = page
+  const f = col('formula','test',120,{formula:'2 > 1'})
+  const tags = col('multi'), date = col('date')
+  const db = doc.dbs[createDB(doc,page,'Search',[col('title'),f,tags,date,col('id','ID',100,{prefix:'PROJ'})]).db]
+  const p = row(doc,db,'ΔΟΚΙΜΗ',{[tags.id]:['甲','乙'], [date.id]:{start:'2026-01-10',end:'2026-01-11'}})
+  for(const q of ['true','δοκι','j-1','甲, 乙','10 → 2026']){
+    assert.equal(query(doc,db,{},q)[0]?.id,p.id,q)
+  }
+  f.formula = '1 == 2'
+  assert.equal(query(doc,db,{},'false').length,1)
+})
