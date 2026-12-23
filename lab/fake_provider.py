@@ -230,6 +230,20 @@ class Fake:
             elif "演示分步" in prompt and steps == 1 and source.get("can_propose"):
                 tool = "propose"
                 args = dict(operation="create_page",arguments_json=json.dumps({"title":"设计周工作计划","markdown":"## 重点安排\n- [ ] 确定方向\n- [ ] 核对范围\n- [ ] 交付评审"}))
+            elif source.get("current_page") and "列表数据库" in prompt:
+                if self.write and source.get("can_propose") and steps < 3:
+                    page_id = source["current_page"]["page_id"]
+                    if not steps:
+                        op, params = "rewrite_page", {"page_id": page_id, "markdown": "## 待处理"}
+                    elif steps == 1:
+                        op, params = "create_database", {
+                            "page_id": page_id, "title": "Bug 清单", "title_column": "问题",
+                            "columns": [{"name": "状态", "type": "status"}],
+                        }
+                    else:
+                        reply = json.loads(msgs[-1]["content"])
+                        op, params = "create_record", {"database_id": reply["database_id"], "title": "示例列表记录"}
+                    tool, args = "propose", {"operation": op, "arguments_json": json.dumps(params)}
             elif source.get("current_page") and "第一行插入" in prompt:
                 if not steps and self.write and source.get("can_propose"):
                     tool = "propose"

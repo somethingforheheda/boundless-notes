@@ -67,7 +67,13 @@ append_markdown: page_id,markdown,optional after_block_id. edit_block: page_id,b
 replace_text: page_id,old,new,optional block_id and all (boolean, only if explicitly requested).
 update_table: page_id,block_id,cells (array of {row,column,text} using zero-based indices) or
 append_rows (array of plain text arrays) on a simple table, never a database. trash_page: page_id (only if explicitly requested).
-create_database: title, optional page_id, title_column, columns (array of {name,type,options?}).
+create_database: title, optional page_id, title_column, columns (array of {name,type,options?}), layout, replace_body.
+For an inline database use current_page.page_id. For a list database use layout="list" directly. For example:
+{"page_id":"CURRENT_ID","title":"Bug 清单","layout":"list","title_column":"问题","columns":[{"name":"状态","type":"status"}]}.
+The title column is automatic. Do not include it in columns. For a request to turn the current page into just
+a database, set replace_body=true to fold the previous body in the same operation. Otherwise omit it.
+You can also combine rewrite_page, create_database, create_record, and other changes in one plan.
+Use the returned database_id and view_id for subsequent changes. Do not create a duplicate list view.
 Types: text, number, date, select, multi, check, status, url. options is a list of strings.
 add_property: database_id,column. create_record: database_id,title,properties (keyed by column name),markdown.
 update_record: page_id,title or properties. create_view: database_id,name,layout (table,board,gallery,calendar,list).
@@ -94,8 +100,7 @@ update_block: page_id, block_id and applicable fields: caption for media, alt fo
 emoji for callouts, closed (boolean) for toggles. Use update_table for simple table cells.
 Only act on explicit user requests. Block operations require review. Never claim a proposal is already applied."""
 
-REWRITE_GUIDE = """The user explicitly requested new page content. Read current_page, then call propose exactly once.
-Only rewrite_page is available. arguments_json must encode {page_id: current_page.page_id, markdown: the complete NEW body}.
+REWRITE_GUIDE = """The user explicitly requested new page content. Read current_page.\nFor rewrite_page, arguments_json must encode {page_id: current_page.page_id, markdown: the complete NEW body}.
 Write substantive, editable Markdown. Do not restyle or rearrange the old text. Do not duplicate the old body.
 The page title stays. The app folds the original blocks under 改写前的内容 and requires manual approval.
 Do not invent real issues, owners or status. If details are missing provide a useful template with labeled examples.
@@ -244,6 +249,8 @@ class Proposal:
         self.guest = bool(getattr(s, "u", None) and not s.u.member)
         self.intent = ""
         self.rewrite = ""
+        self.archive = None
+        self.prefer_list = False
         self.images = ()
         self.excerpts_only = False
         self.operations = []
@@ -377,48 +384,42 @@ class Proposal:
     def prepare(self, operation, args):
         need(self.can_write and operation in ALLOWED)
         need(isinstance(args, dict) and len(self.operations) < 32, "计划最多包含 32 个操作", 422)
+        if operation == "create_database":
+            # Normalize common model output before validating it against the same
+            # schema as a hand-created database. Never guess a different page ID.
+            args = dict(args)
+            if self.archive is not None and "page_id" not in args:
+                args["page_id"] = self.whole
+            if self.prefer_list and not args.get("layout"):
+                args["layout"] = "list"
+            cols = args.get("columns")
+            if isinstance(cols, list):
+                titles = [col for col in cols if isinstance(col, dict) and col.get("type") == "title"]
+                if (
+                    len(titles) == 1
+                    and set(titles[0]) == {"type", "name"}
+                    and args.get("title_column", titles[0]["name"]) == titles[0]["name"]
+                ):
+                    args["title_column"] = titles[0]["name"]
+                    args["columns"] = [c for c in cols if c is not titles[0]]
         if self.guest:
+            table = self.doc["dbs"].get(args.get("database_id"))
             need(
                 self.whole
-                and args.get("page_id") == self.whole
-                and operation not in ("trash_page", "create_database", "update_record"),
-                "受邀账号仅能修改当前页面正文",
+                and operation != "trash_page"
+                and (args.get("page_id") == self.whole or (table and table["page"] == self.whole)),
+                "只能修改当前授权页面及其数据库",
             )
         if operation in ("edit_blocks", "update_block"):
             need(self.writable_body and args.get("page_id") == self.whole, "只能修改当前可编辑页面")
-        if self.rewrite or operation == "rewrite_page":
+        if operation == "rewrite_page" or (operation == "create_database" and args.get("replace_body")):
             need(
-                self.writable_body
-                and operation == "rewrite_page"
-                and self.whole
-                and not self.block_ids
-                and not self.layout_only
-                and not self.operations
-                and args.get("page_id") == self.whole,
-                "整页改写只允许针对当前整页提交一份新正文",
+                self.writable_body and not self.block_ids and args.get("page_id") == self.whole,
+                "整页改写需要选中当前可编辑整页",
                 422,
             )
-        if self.intent == "prepend":
-            first = self.doc["pages"][self.whole]["blocks"][0]
-            need(
-                operation == "edit_blocks"
-                and args.get("action") == "before"
-                and args.get("block_ids") == [first["id"]]
-                and not self.operations,
-                "请在首行前插入，保留原首行",
-                422,
-            )
-        if self.intent == "append":
-            need(
-                operation == "append_markdown"
-                and isinstance(args, dict)
-                and args.get("page_id") == self.whole
-                and not args.get("after_block_id")
-                and not self.operations,
-                "本次仅允许在当前页面末尾追加一次",
-                422,
-            )
-        need(not any(op["tool"] == "rewrite_page" for op in self.operations), "整页改写需单独确认")
+        if self.intent == "prepend" and not self.operations and operation == "edit_block":
+            need(False, "插入首行应保留原文，请使用 edit_blocks 在首块前插入", 422)
         layout = operation in ("format_page", "reorder_blocks")
         need(not self.layout_only or layout, "只允许调整排版")
         if layout:
@@ -432,6 +433,8 @@ class Proposal:
             )
         if operation not in ("format_page", "rewrite_page", "edit_blocks", "update_block"):
             _, fields, required = api.SPEC[operation]
+            if operation == "create_database":
+                fields = {**fields, "layout": api.VIEW_OPTIONS["layout"], "replace_body": api.B}
             api.check_schema(
                 args, dict(type="object", properties=fields, required=required, additionalProperties=False)
             )
@@ -475,6 +478,19 @@ class Proposal:
                 "dbs": {**candidate["dbs"], did: {"page": parent}},
                 "pages": {parent: {"id": parent, "locked": False}, **candidate["pages"]},
             }
+        pid = args.get("page_id")
+        inline = operation == "create_database" and pid == self.whole and bool(pid)
+        replacing = operation == "rewrite_page" or (inline and args.get("replace_body"))
+        archive = self.archive
+        if replacing:
+            body = {"page_id": pid, "markdown": ""} if inline else args
+            rewrite, archive = rewrite_page(
+                view,
+                body,
+                "database" if inline else self.rewrite,
+                self.original["pages"][pid]["blocks"],
+                archive,
+            )
         if operation == "edit_blocks":
             result = edit_blocks(view, args, self.block_ids)
         elif operation == "update_block":
@@ -482,12 +498,38 @@ class Proposal:
         elif self.block_ids:
             result = change_selection(view, self.whole, self.block_ids, operation, args)
         elif operation == "rewrite_page":
-            result = rewrite_page(view, args, self.rewrite)
+            result = rewrite
+        elif operation == "create_database":
+            result = api.write_note(
+                view, operation, {k: v for k, v in args.items() if k not in ("layout", "replace_body")}, None
+            )
+            did = result["database_id"]
+            layout = args.get("layout", "table")
+            names = {
+                "table": "表格",
+                "list": "列表",
+                "board": "看板",
+                "calendar": "日历",
+                "gallery": "画廊",
+                "timeline": "时间线",
+                "chart": "图表",
+                "form": "表单",
+            }
+            settings = {
+                "database_id": did,
+                "view_id": result["view_id"],
+                "layout": layout,
+                "name": names[layout],
+            }
+            result["view"] = api.configure_view(view, settings, False)["view"]
+            if replacing:
+                result["preserved"] = rewrite["preserved"]
         elif operation == "format_page":
             result = format_page(view, args)
         else:
             result = api.write_note(view, operation, args, None)
         op = operation_info(operation, args, result, candidate)
+        self.archive = archive
         if layout and self.block_ids and (operation == "reorder_blocks" or "columns" in args):
             op["selection"] = sorted(self.block_ids)
         self.visible.update(candidate["pages"].keys() - self.doc["pages"].keys())
@@ -501,7 +543,12 @@ class Proposal:
             return None
         need(s.access == self.access, "权限已发生变化，请重新生成", 409)
         # The partial tool document has a synthetic home. It must not replace anyone's homepage.
-        delta = {k: v for k, v in diff(self.original, self.doc).items() if k in ("pages", "dbs")}
+        proposed = self.doc
+        if self.archive is not None:
+            page = self.doc["pages"][self.whole]
+            page = {**page, "blocks": [*page["blocks"], *self.archive]}
+            proposed = {**self.doc, "pages": {**self.doc["pages"], self.whole: page}}
+        delta = {k: v for k, v in diff(self.original, proposed).items() if k in ("pages", "dbs")}
         if not delta:
             return None
         guard_write(site, s, delta, self.whole)
@@ -518,7 +565,7 @@ class Proposal:
         if any(op["tool"] == "edit_blocks" for op in self.operations):
             pid = self.whole
             before = {b["id"] for b in self.original["pages"][pid]["blocks"]}
-            gone = before - {b["id"] for b in self.doc["pages"][pid]["blocks"]}
+            gone = before - {b["id"] for b in proposed["pages"][pid]["blocks"]}
             if gone:
                 unreferenced(s.db, pid, gone)
                 removed[pid] = sorted(gone)
@@ -604,12 +651,16 @@ def approve(
     msg = data["message"]
     if not s.u.member:
         target = data.get("whole")
+        databases = msg["delta"].get("dbs", {})
         need(
             s.u.kind == "guest"
             and target
             and not (automatic or using_chat or remember)
-            and set(msg["delta"].get("pages", {})) == {target}
-            and not msg["delta"].get("dbs")
+            and all(d and d["page"] == target for d in databases.values())
+            and all(
+                pid == target or (p and p.get("db") in databases)
+                for pid, p in msg["delta"].get("pages", {}).items()
+            )
             and s.can_write(target),
             "只能确认当前可编辑页的修改",
         )
@@ -878,15 +929,29 @@ async def run_agent(
         """Stage one operation for review. No changes are committed. Provide a JSON object as a string."""
         try:
             result = plan.prepare(operation, json.loads(arguments_json))
-        except (api.APIError, Problem, ValueError, KeyError, TypeError, AttributeError):
-            expected = {"rewrite": "rewrite_page", "prepend": "edit_blocks", "append": "append_markdown"}
-            pending_corrections.add(expected.get(plan.intent, operation))
-            await progress("correction", "核对修改范围与参数")
-            if plan.intent == "prepend":
-                return "Use edit_blocks action before, block_ids=[first block ID], page_id and markdown."
-            if plan.rewrite:
-                return "Rejected. Use only rewrite_page on current_page with page_id and complete markdown. Use '- [ ] item' for checklists. Retry with valid content."
-            return "Rejected. Check the allowed scope, identifiers, field names and JSON schema. Correct this operation before finishing. Do not report success."
+        except (api.APIError, Problem, ValueError, KeyError, TypeError, AttributeError) as exc:
+            # A correction refers to the failed operation, not to an earlier rewrite.
+            expected = operation
+            hint = "Check the selected scope, IDs and schema. Correct this operation before finishing."
+            if plan.intent == "prepend" and operation == "edit_block":
+                expected = "edit_blocks"
+                hint = (
+                    "Insert via edit_blocks action before, block_ids=[first block ID], page_id and markdown."
+                )
+            elif operation == "create_database":
+                hint = "Use title, page_id, layout (e.g. list), title_column (string), columns (array of {name,type,options?}). The title column already exists. Omit unsupported options and retry only the database."
+            elif operation == "rewrite_page" and plan.rewrite == "checklist":
+                hint = "Include '- [ ] item' in markdown for a checklist."
+            pending_corrections.add(expected)
+            label = NAMES.get(operation, "修改")
+            await progress(
+                "correction",
+                "核对" + label + "参数",
+                operation=operation if operation in ALLOWED else "unknown",
+            )
+            # Only return scoped validation errors, never internal exception text.
+            reason = str(exc)[:180] if isinstance(exc, (api.APIError, Problem)) else "Invalid JSON arguments."
+            return f"Rejected. {reason} {hint} Do not repeat successful operations."
         pending_corrections.discard(operation)
         await progress("draft", NAMES[operation], index=len(plan.operations) - 1, op=plan.operations[-1])
         encoded = dump(result)
@@ -907,12 +972,14 @@ async def run_agent(
         tools.append(propose)
         if plan.layout_only:
             extra += "Use propose(operation, arguments_json) with a JSON-encoded object. Only format_page and reorder_blocks are allowed. Submit a concrete visual improvement, preserve wording and do not print a substitute document. The app handles approvals."
-        elif plan.rewrite:
-            extra += REWRITE_GUIDE
-            if plan.rewrite == "checklist":
-                extra += "\nUse Markdown '- [ ] task' checklist lines with actionable items. A heading alone is invalid."
         else:
             extra += GUIDE
+            if plan.rewrite:
+                extra += "\n" + REWRITE_GUIDE
+                if plan.rewrite == "checklist":
+                    extra += "\nUse Markdown '- [ ] task' checklist lines with actionable items. A heading alone is invalid."
+            if plan.prefer_list:
+                extra += "\nThe user wants a simple list database. Use create_database with layout=list and current page_id, a title column and minimal fields. Prefer replace_body=true if converting the entire page. Do not add redundant sections or sample records unless asked."
     else:
         extra += "Read-only task. You can analyze or suggest changes, never claim to have made any."
     if plan.excerpts_only:
@@ -928,22 +995,24 @@ async def run_agent(
             "scope": "selected_blocks" if plan.block_ids else "whole_page",
             **json.loads(page_slice(plan.source_doc(), plan.whole, cap=48000, labels=plan.labels)),
         }
-        if plan.writable_body and not plan.rewrite and plan.intent != "append":
+        if plan.writable_body:
             extra += "\n" + BLOCK_GUIDE
             if not plan.block_ids:
                 extra += "\nFor explicit full-content transformations, propose rewrite_page once with page_id and markdown containing the complete new body. Original blocks fold at the end. Use this for content changes, not styling."
         if plan.guest and plan.can_write:
-            extra += "\nOnly the attached current page may be edited. No creation, trash, cross-page changes or database administration."
+            extra += "\nOnly the attached current page and its inline databases may be edited. Do not trash pages or create standalone pages."
         if plan.block_ids and plan.can_write:
             extra += "\nOnly selected blocks of current_page are in scope. Only use edit_block, edit_blocks, update_block, replace_text, update_table, format_page (blocks or columns only) or reorder_blocks on those IDs. Never change page-level settings or other notes. References are read-only."
         if plan.layout_only:
             extra += "\nThe user chose 美化整页. Only format_page and reorder_blocks are available. Adjust the design without changing content."
     if plan.intent:
         extra += "\nThe user asked you to actually edit the attached page. Do the work with propose now. Do not hand back instructions, ask for a second confirmation, or report success without a tool result. The app handles approval."
+        if plan.intent == "layout" and not plan.layout_only:
+            extra += "\nPrefer visual changes for a style request. Preserve content unless the user also asks for content changes."
         if plan.intent == "prepend":
-            extra += "\nInsert once using edit_blocks action before with block_ids containing only the first block ID, page_id and markdown. Preserve the original first block."
+            extra += "\nInsert using edit_blocks action before with block_ids containing only the first block ID, page_id and markdown. Preserve the original first block."
         if plan.intent == "append":
-            extra += "\nAppend exactly once via propose(operation=append_markdown, arguments_json={page_id: current_page.page_id, markdown: the new text only}). Omit after_block_id. Leave existing blocks untouched. If asked for an arbitrary sentence, choose one yourself. For a retry use the prior requested line, not your explanation."
+            extra += "\nAppend via propose(operation=append_markdown, arguments_json={page_id: current_page.page_id, markdown: the new text only}). Omit after_block_id. Leave existing blocks untouched. If asked for an arbitrary sentence, choose one yourself. For a retry use the prior requested line, not your explanation."
     remaining = 260000
     task = bounded(dump(task_data))
     if conversation and conversation.compacted:
@@ -975,13 +1044,35 @@ async def run_agent(
         missing_edit=lambda: bool(plan.intent and not plan.operations and not pending_corrections),
         images=plan.images,
     )
+    if pending_corrections:
+        labels = "、".join(sorted({NAMES.get(op, "修改") for op in pending_corrections}))
+        need(False, f"「{labels}」未通过校验，整组修改均未写入。", 422)
+    if (
+        plan.intent == "layout"
+        and plan.operations
+        and all(op["tool"] == "append_markdown" for op in plan.operations)
+    ):
+        need(False, "只生成了追加文字，没有调整排版，未写入笔记。", 422)
+    if plan.intent == "append" and not any(op["target"] == plan.whole for op in plan.operations):
+        need(False, "模型没有向当前页面追加内容，未写入笔记。", 422)
     if plan.rewrite:
         need(
-            not pending_corrections and plan.operations,
+            any(
+                op["target"] == plan.whole
+                and op["tool"]
+                in (
+                    "rewrite_page",
+                    "create_database",
+                    "edit_blocks",
+                    "edit_block",
+                    "replace_text",
+                    "update_table",
+                )
+                for op in plan.operations
+            ),
             "模型未提交有效的新正文，原页面保持不变。请重试整页改写。",
             422,
         )
-    need(not pending_corrections, "有修改超出所选范围或参数不正确，未写入笔记。请重新核对目标。", 422)
     return result
 
 

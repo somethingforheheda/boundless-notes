@@ -120,6 +120,18 @@ const { previewModel } = await import(
   'data:text/javascript;base64,' + Buffer.from(previewBundle.outputFiles[0].contents).toString('base64')
 )
 
+test('inline list preview uses the real first view ID and updates it in place', () => {
+  const doc = { pages: {}, dbs: {} }
+  const view = { id: 'first', layout: 'list', name: '列表' }
+  const creation = { tool: 'create_database', target: 'page', database: 'd', arguments: { title: '问题' }, view }
+  const preview = previewModel(doc, 'd', [creation])
+  assert.equal(preview.active.layout, 'list')
+  const update = { tool: 'update_view', database: 'd', arguments: { view_id: 'first' }, view: { ...view, name: '待处理' } }
+  const next = previewModel(doc, 'd', [creation, update])
+  assert.equal(next.views.length, 1)
+  assert.equal(next.active.name, '待处理')
+})
+
 test('draft uses database filters, order, hidden columns and status defaults without mutating the document', () => {
   const doc = { pages: {}, dbs: {} }
   const ops = [

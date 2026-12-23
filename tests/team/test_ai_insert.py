@@ -708,7 +708,7 @@ def rewrite(pid, md="## Bug 清单\n- [ ] 登录页按钮无响应\n- [x] 修复
 
 
 @pytest.mark.parametrize("shared", [False, True])
-def test_rewrite_rejects_cosmetic_changes_and_preserves_dashboard(models, shared):
+def test_rewrite_with_styling_preserves_dashboard(models, shared):
     from test_ai import sample_dashboard
 
     app, c, site, _ = models
@@ -729,9 +729,9 @@ def test_rewrite_rejects_cosmetic_changes_and_preserves_dashboard(models, shared
     assert "finished" in packets[-1], packets[-1]
     card = packets[-1]["finished"]["plan"]
     assert "rewrite_page" in json.dumps(site.mock.calls[0]["messages"])
-    assert any(p.get("activity", {}).get("kind") == "correction" for p in packets)
     assert not card.get("rememberPage") and not card.get("automatic")
-    (op,) = card["operations"]
+    style, op = card["operations"]
+    assert style["tool"] == "format_page"
     assert op["tool"] == "rewrite_page" and op["preserved"] == len(old["blocks"])
     assert post(c, "sync")["doc"] == before
     if shared:
@@ -739,7 +739,7 @@ def test_rewrite_rejects_cosmetic_changes_and_preserves_dashboard(models, shared
     request(c, "approve", id=card["id"], shared=shared)
     after = post(c, "sync")["doc"]
     page = after["pages"][pid]
-    assert page["title"] == old["title"]
+    assert page["title"] == old["title"] and page["font"] == "mono"
     assert after["dbs"] == before["dbs"]
     assert all(after["pages"][key] == before["pages"][key] for key in (*links, *records))
     blocks = page["blocks"]
@@ -906,6 +906,16 @@ def test_registered_guest_uses_actual_page_rights(models, role):
     assert post(c, "sync")["doc"]["pages"][pid]["blocks"][0]["html"] == "首行"
     request(guest, "undo", id=plan["id"])
     assert post(c, "sync")["doc"] == before
+    site.mock = Script(database_call(pid, layout="list", replace_body=True), "预览")
+    combined = request(guest, "generate", **append_req(pid, prompt="把本页换成一个列表数据库"))[-1][
+        "finished"
+    ]["plan"]
+    assert not combined.get("automatic")
+    request(guest, "approve", id=combined["id"], shared=True)
+    assert post(c, "sync")["doc"]["pages"][pid]["blocks"][0]["type"] == "database"
+    request(guest, "undo", id=combined["id"])
+    assert post(c, "sync")["doc"]["pages"][pid]["blocks"] == before["pages"][pid]["blocks"]
+    before = post(c, "sync")["doc"]
     site.mock = Script(rewrite(pid), "预览")
     card = request(guest, "generate", **append_req(pid, prompt="把整页改成清单"))[-1]["finished"]["plan"]
     post(c, "grant", page=pid, target=post(guest, "me")["user"]["id"], role=2)
@@ -980,3 +990,131 @@ def test_removing_entire_selection_never_widens_next_read(models):
         plan = Proposal(s, [pid], [], whole=pid, block_ids=[block])
         plan.prepare("edit_blocks", {"page_id": pid, "action": "delete", "block_ids": [block]})
         assert json.loads(plan.read_slice(pid, 0))["blocks"] == []
+
+
+def database_call(pid, **overrides):
+    args = {
+        "page_id": pid,
+        "title": "Bug 列表",
+        "title_column": "问题",
+        "columns": [{"name": "状态", "type": "status"}],
+        **overrides,
+    }
+    return call("propose", {"operation": "create_database", "arguments_json": args})
+
+
+@pytest.mark.parametrize("mode", ["rewrite_first", "db_first", "only_db", "corrected", "extended"])
+def test_inline_database_rewrite_as_one_plan(models, mode):
+    from test_ai import sample_dashboard
+    from team.chat_trace import inspect_chat
+
+    app, c, site, _ = models
+    pid, did, children, records = sample_dashboard(c)
+    public(app, c, pid)
+    state = post(c, "sync")
+    old = state["doc"]["pages"][pid]["blocks"]
+    old.append(make_block())
+    commit(c, state, {pid: state["doc"]["pages"][pid]})
+    before = post(c, "sync")["doc"]
+    body = rewrite(pid, "## 缺陷")
+    db = database_call(pid)
+
+    def insert_row(payload):
+        result = next(
+            json.loads(m["content"])
+            for m in payload["messages"]
+            if m["role"] == "tool" and "database_id" in m["content"]
+        )
+        return call(
+            "propose",
+            {
+                "operation": "create_record",
+                "arguments_json": {"database_id": result["database_id"], "title": "示例问题"},
+            },
+        )
+
+    steps = {
+        "rewrite_first": [body, db],
+        "db_first": [db, body],
+        "only_db": [database_call(pid, replace_body=True, layout="list")],
+        "corrected": [body, database_call(pid, layout="bad"), db],
+        "extended": [body, db, insert_row, at_end(pid, "补充说明")],
+    }[mode]
+    site.mock = Script(*steps, "请核对")
+    packets = request(
+        c,
+        "generate",
+        **append_req(pid, prompt="一个简单的列表数据库就行 别搞那么多", approval="review", runId="plan00001"),
+    )
+    assert "finished" in packets[-1], packets[-1]
+    result = packets[-1]["finished"]
+    plan = result["plan"]
+    created = next(op for op in plan["operations"] if op["tool"] == "create_database")
+    assert created["view"]["layout"] == "list"
+    assert not plan.get("automatic") and not plan.get("rememberPage")
+    assert post(c, "sync")["doc"] == before
+    request(c, "approve", 409, id=plan["id"])
+    request(c, "approve", id=plan["id"], shared=True)
+    after = post(c, "sync")["doc"]
+    blocks = after["pages"][pid]["blocks"]
+    expected = ["database"] if mode == "only_db" else ["h2", "database"]
+    if mode == "extended":
+        expected.append("text")
+    assert [b["type"] for b in blocks[: len(expected) + 1]] == expected + ["toggle"]
+    assert blocks[len(expected)]["closed"]
+    assert blocks[len(expected) + 1 :] == [dict(b, depth=b.get("depth", 0) + 1) for b in old]
+    assert after["dbs"][did] == before["dbs"][did]
+    assert all(after["pages"][k] == before["pages"][k] for k in [*children, *records])
+    table = after["dbs"][created["database"]]
+    assert len(table["order"]) == int(mode == "extended")
+    (view,) = blocks[expected.index("database")]["views"]
+    assert view["layout"] == "list" and view["id"] == created["view"]["id"]
+    trace = inspect_chat(site.root, result["chat"])["attempts"][0]
+    assert "create_database" in trace["operations"]
+    assert trace["corrections"] == (["create_database"] if mode == "corrected" else [])
+    request(c, "undo", id=plan["id"])
+    restored = post(c, "sync")["doc"]
+    assert restored["pages"][pid]["blocks"] == old
+    assert restored["dbs"][did] == before["dbs"][did]
+
+
+def test_failed_create_preserves_page_and_reports_database(models):
+    _, c, site, _ = models
+    pid = example(c)
+    before = post(c, "sync")["doc"]
+    site.mock = Script(
+        rewrite(pid), database_call(pid, columns=[{"name": "invalid", "type": "invalid"}]), "已经建好"
+    )
+    packets = request(c, "generate", **append_req(pid, prompt="一个简单的列表数据库就行 别搞那么多"))
+    assert "新建数据库" in packets[-1]["error"] and "未写入" in packets[-1]["error"]
+    assert post(c, "sync")["doc"] == before
+
+
+@pytest.mark.parametrize("prompt", ["在末尾加一行", "把这页美化一下", "重写当前页面"])
+def test_edit_hints_never_exclude_followup_tools(models, prompt):
+    _, c, site, _ = models
+    pid = example(c)
+    initial = post(c, "sync")["doc"]["pages"][pid]
+    first = {
+        "重写当前页面": rewrite(pid, "# 本周"),
+        "把这页美化一下": call(
+            "propose", {"operation": "format_page", "arguments_json": {"page_id": pid, "full": True}}
+        ),
+    }.get(prompt, at_end(pid, "一"))
+    site.mock = Script(
+        first,
+        database_call(pid, layout="list", columns=[{"type": "title", "name": "问题"}]),
+        at_end(pid, "二"),
+        "预览",
+    )
+    packet = request(c, "generate", **append_req(pid, prompt=prompt, approval="review", runId="edits123"))[-1]
+    assert "finished" in packet, packet
+    card = packet["finished"]["plan"]
+    assert len(card["operations"]) == 3 and not card.get("automatic")
+    assert post(c, "sync")["doc"]["pages"][pid] == initial
+    request(c, "approve", id=card["id"])
+    page = post(c, "sync")["doc"]["pages"][pid]
+    at = next(i for i, b in enumerate(page["blocks"]) if b["type"] == "database")
+    assert page["blocks"][at + 1]["html"] == "二"
+    if prompt == "重写当前页面":
+        assert page["blocks"][at + 2]["closed"]

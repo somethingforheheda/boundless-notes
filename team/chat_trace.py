@@ -99,6 +99,14 @@ class Attempt:
             "steps": [s["kind"] for s in activity if s.get("kind") in STEPS][:80],
         }
         if plan:
+            from .ai_review import NAMES
+
+            stats["operations"] = [op["tool"] for op in plan.operations if op.get("tool") in NAMES]
+            stats["corrections"] = [
+                step["operation"]
+                for step in activity
+                if step.get("kind") == "correction" and step.get("operation") in NAMES
+            ][:80]
             stats["writeTools"] = bool(plan.can_write)
             stats["layoutOnly"] = bool(plan.layout_only)
         if isinstance(code, int):

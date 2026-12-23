@@ -319,7 +319,7 @@ function explainAction(op: Data, operations: Data[]) {
     if (args.markdown) add('新内容', args.markdown)
     return body
   }
-  if (op.tool === 'rewrite_page') add('原内容', op.preserved + ' 个区块将折叠保留在页尾，展开仍可查看。')
+  if (op.preserved != null) add('原内容', op.preserved + ' 个区块将折叠保留在页尾，展开仍可查看。')
   if (layoutOperation(op)) {
     add('版式', layoutDescription(op).join(' · '))
     add('原文', '保留文字、链接和附件')
@@ -336,6 +336,7 @@ function explainAction(op: Data, operations: Data[]) {
   }
   if (op.tool === 'create_database') add('标题', args.title_column || '名称')
   for (const [key, value] of Object.entries<any>(args)) {
+    if (key === 'replace_body') continue
     if (key === 'columns') {
       for (const col of value) column(col)
       continue
@@ -1290,7 +1291,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
               ? '此次只读 · 不会修改笔记'
               : planned === 'readonly'
                 ? '代理只读 · 不会修改笔记'
-                : layoutOnly || (src.design && src.id && canDesign(S.doc.pages[src.id]))
+                : layoutOnly
                   ? '仅调整排版 · 不改文字 · 确认后应用'
                   : planned === 'page' && src.id
                     ? '已允许本次对话编辑此页文字 · 点击盾牌关闭'
@@ -1805,10 +1806,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
       if (collaborating() && approval !== 'readonly') turn.transientReadOnly = true
       const profile = needModel('agent', chosenModel)
       const target = wantsSearch ? '' : source.id
-      const design =
-        !!target &&
-        turn.approval !== 'readonly' &&
-        (layoutOnly || (!!source.design && canDesign(S.doc.pages[target])))
+      const design = !!target && turn.approval !== 'readonly' && layoutOnly
       const expanded = requestScope(
         S.doc,
         S.team.info.aiBlocked,
@@ -2017,6 +2015,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         open.hidden = true
         status.classList.remove('bl-chat-status')
         status.hidden = false
+        out.replaceChildren()
         status.textContent = e.name === 'AbortError' ? '已停止生成' : e.message
         if (!ask.value) {
           ask.restore(parts)

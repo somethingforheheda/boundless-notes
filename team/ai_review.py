@@ -94,11 +94,13 @@ def operation_info(operation, args, result, doc):
         values["blocks"] = result["block_ids"]
     if operation == "create_database":
         values["block"] = result["block_id"]
+        if "preserved" in result:
+            values["preserved"] = result["preserved"]
         # Use server-normalized ids and option order in previews, including default status choices.
         values["columns"] = preview_columns(doc["dbs"][db]["columns"])
     if operation == "add_property":
         values["column"] = preview_columns([result["column"]])[0]
-    if operation in ("create_view", "update_view"):
+    if operation in ("create_database", "create_view", "update_view"):
         view = result["view"]
         values["view"] = {
             key: view[key]

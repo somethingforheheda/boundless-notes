@@ -220,13 +220,17 @@ def edit_blocks(doc, args, selected):
     return {"block_ids": [b["id"] for b in replacement]}
 
 
-def rewrite_page(doc, args, kind):
+def rewrite_page(doc, args, kind, original, archive=None):
     """Install new editable blocks, keeping every original id and reference on the same page."""
     api.check_schema(
         args, obj({**api.PAGE, "markdown": {**api.S, "maxLength": 120000}}, ["page_id", "markdown"])
     )
     page = api.get_page(doc, args["page_id"], write=True)
-    need(not page.get("database") and args["markdown"].strip(), "需要普通页面和非空正文", 422)
+    need(
+        not page.get("database") and (kind == "database" or args["markdown"].strip()),
+        "需要普通页面和非空正文",
+        422,
+    )
     body = api.markdown_blocks(args["markdown"].strip())
     if kind == "checklist":
         need(
@@ -234,13 +238,18 @@ def rewrite_page(doc, args, kind):
             "需要可勾选的清单项",
             422,
         )
-    original = page["blocks"]
-    need(all((b.get("depth") or 0) < 8 for b in original), "原文已达到最大嵌套层数，无法安全折叠", 422)
-    for b in original:
-        b["depth"] = (b.get("depth") or 0) + 1
-    page["blocks"] = [*body, api.make_block("toggle", "改写前的内容", closed=True), *original]
+    # Keep newly created inline sources and children visible, regardless of tool order.
+    old_ids = {b["id"] for b in original}
+    body.extend(b for b in page["blocks"] if b["type"] in ("page", "database") and b["id"] not in old_ids)
+    # Keep the previous version outside the working body until the whole plan
+    # is ready. Later appends and replacements must never modify the archive.
+    if archive is None:
+        need(all((b.get("depth") or 0) < 32 for b in original), "原文已达到最大嵌套层数，无法安全折叠", 422)
+        archive = [api.make_block("toggle", "改写前的内容", closed=True)]
+        archive.extend({**b, "depth": b.get("depth", 0) + 1} for b in original)
+    page["blocks"] = body
     page["updated"] = api.timestamp()
-    return {"page_id": page["id"], "added": len(body), "preserved": len(original)}
+    return {"page_id": page["id"], "added": len(body), "preserved": len(archive) - 1}, archive
 
 
 def format_page(doc, args):

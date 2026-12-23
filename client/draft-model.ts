@@ -34,7 +34,7 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
   }
   const copy: Data = { ...doc, pages: { ...doc.pages }, dbs: { ...doc.dbs, [did]: db } }
   const mainView = { name: '表格', layout: 'table', hidden: [], filters: [], sorts: [] }
-  const views: Data[] = [mainView]
+  const views: Data[] = [{ ...mainView, ...creation?.view }]
   const records = new Map<string, Data>()
   const columnId = (key: string) => columns.find((c) => c.id === key || c.name === key)?.id
   for (const op of ops) {

@@ -290,6 +290,22 @@ try {
   assert.equal(await current.textContent(), '新增第一行' + original)
   assert.deepEqual(errors, [])
   console.log('PASS first line inserted without overwriting the old heading')
+
+  await prompt.fill('一个简单的列表数据库就行 别搞那么多')
+  await prompt.press('Enter')
+  const combo = page.locator('.bl-plan').nth(2)
+  await combo.waitFor({ timeout: 15000 })
+  assert.match(await combo.innerText(), /新建数据库/)
+  await waitText(page, '.bl-draft-list', '示例列表记录')
+  assert.equal(await current.textContent(), '新增第一行' + original)
+  await combo.getByText('确认执行', { exact: true }).click()
+  await waitText(page, '#scroll .record-list', '示例列表记录')
+  assert.equal(await current.locator('.toggle-marker').count(), 1)
+  assert.doesNotMatch(await current.innerText(), /常用页面/)
+  await page.reload()
+  await waitText(page, '#scroll .record-list', '示例列表记录')
+  assert.deepEqual(errors, [])
+  console.log('PASS rewrite, inline list database and record in one proposal, approval and reload')
 } finally {
   try {
     await browser?.close()

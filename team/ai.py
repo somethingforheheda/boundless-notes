@@ -329,8 +329,7 @@ def content_messages(db, u, site, m, s):
             need(not plan.doc["pages"][whole].get("locked"), "当前页面已锁定")
         plan.approval = approval
         if plan.can_write and whole and s.can_write(whole) and not plan.doc["pages"][whole].get("locked"):
-            # The editor can explicitly limit the operation to layout. Also
-            # enforce that limit here for colloquial styling requests and retries.
+            # Wording guides the model. Only the explicit layout mode narrows the tools.
             direct = not skill and not m.get("agent") and not selected
             intent = request_kind(query, prior, thread, whole) if direct else ""
             if intent == "append" and (
@@ -342,7 +341,14 @@ def content_messages(db, u, site, m, s):
                 )
             ):
                 intent = "edit"
-            if design or intent == "layout":
+            plan.prefer_list = bool(
+                plan.writable_body
+                and not ids
+                and re.search(
+                    r"列表(?:式|视图)?数据库|数据库.{0,6}列表视图|\blist database\b", query, re.IGNORECASE
+                )
+            )
+            if design:
                 plan.layout_only = True
                 plan.intent = "layout"
             elif not ids:
