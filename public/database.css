@@ -418,7 +418,7 @@
 
 /* V3 Bidirectional Virtualized Table Engine */
 .db-canvas:has(>.db-vscroll){overflow:visible;margin-left:0;padding-left:0;width:calc(100% + var(--overshoot,0px))}
-.db-vscroll{position:relative;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;border-radius:4px}
+.db-vscroll{position:relative;overflow:auto;overscroll-behavior-x:contain;overscroll-behavior-y:auto;scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;border-radius:4px}
 @media screen and (min-width:681px){
   .b-database .db-canvas:has(>.db-vscroll:not(.full-vscroll) .row-tools){
     --table-bleed:min(70px,max(0px,50cqw - 50%));
@@ -480,6 +480,7 @@
 .db-vhead>.db-vcell.frozen{z-index:9;background:var(--bg)}
 .db-vsummary>.db-vcell.frozen{z-index:5;background:var(--bg)}
 .db-vrow .db-vcell.wrap{align-items:flex-start;height:auto;min-height:100%}
+.db-vrow.db-measuring .db-vcell.wrap{bottom:auto;height:auto;min-height:0;align-self:flex-start}
 .db-vrow .db-vcell.focused{z-index:5}
 .db-vrow .db-vcell.frozen.focused{z-index:7}
 /* Fill Handle & preview */

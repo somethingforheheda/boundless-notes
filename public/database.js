@@ -8,7 +8,7 @@ import {renderLayout,groupLabel} from './layouts.js'
 import {sendFiles} from './media.js'
 import {viewBefore,viewAfter,touchMove,markEdge,animateUI,moving} from './motion.js'
 import {attachFilters,filteredView} from './view-filters.js'
-import {AdaptiveVirtualizer,computeColumnMetrics,computeVisibleColumns,estimateWrappedRowHeight,toScrollTopForLogical,toVisualTop} from './db-virtual.js'
+import {AdaptiveVirtualizer,computeColumnMetrics,computeVisibleColumns,toScrollTopForLogical,toVisualTop} from './db-virtual.js'
 import {SelectionModel,computeFillSeries,EdgeAutoScroller} from './db-interact.js'
 
 const contexts=new Map()
@@ -680,6 +680,9 @@ class VirtualTableController{
     this.flatItems=[]
     this.rowIdToFlat=new Map()
     this.heightCache=new Map()
+    this.pendingMeasurements=new Map()
+    this.observedContents=new Map()
+    this.wrapColumns=[]
     this.mounted=new Map() // flatIndex -> {el, itemKey, item, colMap: Map<colIdx, HTMLElement>}
     this.rowPool=[] // recycled data-row DOM entries for zero-churn fast scrolling
     this.headCells=new Map() // colIdx -> HTMLElement
@@ -720,8 +723,9 @@ class VirtualTableController{
       if(this.destroyed)return
       const prevGutter=this.metrics?.gutterWidth??-1
       const prevFrozen=this.metrics?.frozenCount??-1
+      const prevBase=this.baseHeight
       this.computeMetrics()
-      if(prevGutter!==this.metrics.gutterWidth||prevFrozen!==this.metrics.frozenCount){
+      if(prevGutter!==this.metrics.gutterWidth||prevFrozen!==this.metrics.frozenCount||prevBase!==this.baseHeight){
         this.updateData(this.ctx,false)
         return
       }
@@ -729,6 +733,7 @@ class VirtualTableController{
       this.body.style.width=this.metrics.totalWidth+'px'
       this.updateLayoutClasses()
       this.renderWindow()
+      if(this.wrapColumns.length)this.measureWrappedRows(this.mounted)
     }
     window.addEventListener('resize',this.onWindowResizeBound,{passive:true})
     window.addEventListener('orientationchange',this.onWindowResizeBound,{passive:true})
@@ -752,6 +757,9 @@ class VirtualTableController{
     window.visualViewport?.removeEventListener('resize',this.onWindowResizeBound)
     this.resizeObs?.disconnect()
     this.viewportObs?.disconnect()
+    this.pendingMeasurements.clear()
+    this.observedContents.clear()
+    this.heightCache.clear()
     this.mounted.clear()
     this.rowPool.length=0
     this.headCells.clear()
@@ -773,6 +781,40 @@ class VirtualTableController{
       }
     }
     this.metrics=computeColumnMetrics(widths,frozenCountFor(ctx),gutter,64)
+    this.baseHeight=baseRowHeight(ctx)
+    const styleKey=JSON.stringify([this.baseHeight,!!ctx.v.compact,window.innerWidth,available,ctx.v.showPageIcon!==false])
+    this.wrapColumns=[]
+    for(let x=0;x<ctx.cols.length;x++){
+      const c=ctx.cols[x]
+      if(ctx.v.wrap[c.id]??ctx.v.wrapAll){
+        this.wrapColumns.push({c,x,signature:JSON.stringify([styleKey,c.id,c.type,this.metrics.widths[x]])})
+      }
+    }
+    this.heightSignature=JSON.stringify(this.wrapColumns.map(w=>w.signature))
+    if(!this.wrapColumns.length)this.heightCache.clear()
+  }
+
+  wrappedHeightRecord(item){
+    const previous=this.heightCache.get(item.key),cells=new Map()
+    let height=this.baseHeight
+    for(const {c,x,signature:colSignature} of this.wrapColumns){
+      const signature=c.type==='title'?colSignature+'|'+JSON.stringify([item.tree?.depth,item.tree?.count,item.tree?.closed]):colSignature
+      const text=display(S.doc,item.p,c)
+      let cached=previous?.cells.get(c.id)
+      if(!cached||cached.signature!==signature||cached.text!==text){
+        // Only an estimate: explicit newlines count even in very short strings.
+        // The 12-line cap never applies to natural DOM measurements.
+        const charsPerLine=Math.max(6,Math.floor((Math.max(60,this.metrics.widths[x])-18)/11))
+        let lines=0
+        for(const part of text.split(/\r\n?|\n/))lines+=Math.max(1,Math.ceil(part.length/charsPerLine))
+        cached={signature,text,height:Math.max(this.baseHeight,Math.min(12,lines)*20+(this.ctx.v.compact?8:16))}
+      }
+      cells.set(c.id,cached)
+      height=Math.max(height,cached.height)
+    }
+    const record={signature:this.heightSignature,cells,height}
+    this.heightCache.set(item.key,record)
+    return record
   }
 
   buildFlatItems(){
@@ -838,26 +880,13 @@ class VirtualTableController{
     if(S.cell?.block===ctx.b.id&&!drawnIndex.has(S.cell.p))S.cell=null
 
     const baseH=baseRowHeight(ctx)
-    const wrapCols=ctx.cols.filter(c=>v.wrap[c.id]??v.wrapAll)
     const heights=new Int32Array(items.length)
     for(let i=0;i<items.length;i++){
       const it=items[i]
       if(it.kind==='group'){heights[i]=44;continue}
       if(it.kind==='add'){heights[i]=35;continue}
       if(it.kind==='summary'){heights[i]=34;continue}
-      const cached=this.heightCache.get(it.key)
-      if(cached){heights[i]=cached;continue}
-      if(!wrapCols.length){heights[i]=baseH;continue}
-      let maxH=baseH
-      for(let k=0;k<wrapCols.length;k++){
-        const wc=wrapCols[k]
-        const txt=display(S.doc,it.p,wc)
-        if(txt.length>18){
-          const est=estimateWrappedRowHeight(txt.length,width(ctx,wc),baseH)
-          if(est>maxH)maxH=est
-        }
-      }
-      heights[i]=maxH
+      heights[i]=this.wrapColumns.length?this.wrappedHeightRecord(it).height:baseH
     }
     this.virtualizer.resetHeights(heights)
   }
@@ -900,7 +929,7 @@ class VirtualTableController{
     for(const fid of this.summaryFrames)cancelAnimationFrame(fid)
     this.summaryFrames.clear()
     for(const [idx,entry] of this.mounted){
-      this.resizeObs?.unobserve(entry.el)
+      this.unobserveRow(entry)
       entry.el.remove()
     }
     this.mounted.clear()
@@ -1193,6 +1222,7 @@ class VirtualTableController{
     const wanted=new Set(visibleCols.mountedIndices)
     for(const [x,node] of colMap){
       if(!wanted.has(x)){
+        this.unobserveCell(entry,node)
         node.remove()
         colMap.delete(x)
       }else{
@@ -1204,6 +1234,8 @@ class VirtualTableController{
         const cellEl=makeCellNode(ctx,item.p,ctx.cols[x],x,item.tree,metrics,item.drawnIdx)
         colMap.set(x,cellEl)
         el.append(cellEl)
+        this.observeCell(entry,cellEl)
+        if(cellEl.classList.contains('wrap'))entry.measureDirty=true
       }
     }
     const tail=$('.db-tail',el)
@@ -1300,7 +1332,7 @@ class VirtualTableController{
     const wanted=new Set(win.mountedIndices)
     for(const [idx,entry] of this.mounted){
       if(!wanted.has(idx)){
-        this.resizeObs?.unobserve(entry.el)
+        this.unobserveRow(entry)
         entry.el.remove()
         this.mounted.delete(idx)
         if(entry.item.kind==='row'&&this.rowPool.length<48){
@@ -1310,7 +1342,7 @@ class VirtualTableController{
       }
     }
 
-    const wrapAny=this.ctx.cols.some(c=>this.ctx.v.wrap[c.id]??this.ctx.v.wrapAll)
+    const wrapAny=this.wrapColumns.length>0
     const frag=document.createDocumentFragment()
     const toMeasure=[]
     for(const idx of win.mountedIndices){
@@ -1322,78 +1354,124 @@ class VirtualTableController{
         this.mounted.set(idx,entry)
         frag.append(entry.el)
         if(wrapAny&&item.kind==='row'){
-          this.resizeObs?.observe(entry.el)
-          toMeasure.push([idx,entry])
+          for(const node of entry.colMap.values())this.observeCell(entry,node)
+          entry.measureDirty=true
         }
       }else{
         this.syncRowColumns(entry,visCols)
       }
+      if(wrapAny&&item.kind==='row'&&(entry.measureDirty||entry.heightSignature!==this.heightSignature))toMeasure.push([idx,entry])
       const logicalY=this.virtualizer.tree.offsetOf(idx)
       const visualY=toVisualTop(logicalY,scrollTop,win.mapping)
       entry.el.style.transform='translate3d(0,'+Math.round(visualY)+'px,0)'
       entry.el.style.height=this.virtualizer.tree.get(idx)+'px'
     }
     if(frag.childNodes.length)this.body.append(frag)
-    if(toMeasure.length)this.measureWrappedRows(toMeasure)
+    if(toMeasure.length||this.pendingMeasurements.size)this.measureWrappedRows(toMeasure)
   }
 
   measureWrappedRows(pairs){
-    let totalAdjust=0,changed=false
-    const baseH=baseRowHeight(this.ctx)
     for(const [idx,entry] of pairs){
-      if(!entry.colMap)continue
-      let maxH=baseH
-      for(const node of entry.colMap.values()){
-        if(node.classList.contains('wrap')){
-          const sh=Math.ceil(node.scrollHeight)
-          if(sh>maxH)maxH=sh
-        }
+      if(entry.item.kind==='row'&&this.wrapColumns.length)this.pendingMeasurements.set(idx,entry)
+    }
+    if(this.destroyed||this.measureFrame||!this.pendingMeasurements.size)return
+    this.measureFrame=requestAnimationFrame(()=>{
+      this.measureFrame=0
+      this.flushWrappedRows()
+    })
+  }
+
+  flushWrappedRows(){
+    // Construction happens before insertion. Hidden/detached tables keep their
+    // estimates until a viewport resize/render can request a valid measurement.
+    if(this.destroyed||!this.vscroll.isConnected||!this.vscroll.clientWidth||!this.vscroll.clientHeight)return
+    const pairs=[]
+    for(const [idx,entry] of this.pendingMeasurements){
+      if(this.mounted.get(idx)!==entry){this.pendingMeasurements.delete(idx);continue}
+      if(!entry.el.isConnected)continue
+      const box=entry.el.getClientRects()[0]
+      if(box&&box.width>0&&box.height>0){
+        pairs.push([idx,entry])
+        this.pendingMeasurements.delete(idx)
       }
-      const cur=this.virtualizer.tree.get(idx)
-      if(maxH!==cur){
-        this.heightCache.set(entry.itemKey,maxH)
-        const {delta,scrollAdjust}=this.virtualizer.updateHeight(idx,maxH,this.lastAnchorIndex)
+    }
+    if(!pairs.length)return
+    let totalAdjust=0,changed=false
+    // Relax all wrapped cells before reading any border boxes. In particular,
+    // sticky/frozen cells must not stretch back to the assigned row height.
+    for(const [,entry] of pairs)entry.el.classList.add('db-measuring')
+    try{
+      for(const [idx,entry] of pairs){
+        const record=this.wrappedHeightRecord(entry.item)
+        const border=parseFloat(getComputedStyle(entry.el).borderBottomWidth)||0
+        for(const [x,node] of entry.colMap){
+          if(!node.classList.contains('wrap'))continue
+          const box=node.getBoundingClientRect()
+          if(box.width<=0||box.height<=0)continue
+          const cached=record.cells.get(this.ctx.cols[x].id)
+          if(cached)cached.height=Math.ceil(box.height+border)
+        }
+        // Include offscreen columns (measured or estimated); horizontal
+        // virtualization must never let a short column erase a taller one.
+        let height=this.baseHeight
+        for(const cached of record.cells.values())height=Math.max(height,cached.height)
+        record.height=height
+        entry.measureDirty=false
+        entry.heightSignature=this.heightSignature
+        const {delta,scrollAdjust}=this.virtualizer.updateHeight(idx,height,this.lastAnchorIndex)
         if(delta!==0){changed=true;totalAdjust+=scrollAdjust}
       }
+    }finally{
+      for(const [,entry] of pairs)entry.el.classList.remove('db-measuring')
     }
     if(changed){
       if(totalAdjust!==0)this.vscroll.scrollTop+=totalAdjust
-      if(!this.measureFrame){
-        this.measureFrame=requestAnimationFrame(()=>{
-          this.measureFrame=0
-          if(!this.destroyed)this.renderWindow()
-        })
-      }
+      // Only new/dirty rows are queued by renderWindow, so a height update
+      // cannot schedule another measurement of itself indefinitely.
+      this.renderWindow()
     }
+  }
+
+  observeCell(entry,node){
+    if(!this.resizeObs||!node.classList.contains('wrap'))return
+    const targets=[...node.children].filter(child=>!child.matches('.open-row,.fill-handle'))
+    if(!entry.observedCells)entry.observedCells=new Map()
+    entry.observedCells.set(node,targets)
+    for(const target of targets){
+      this.observedContents.set(target,{entry,width:-1,height:-1})
+      this.resizeObs.observe(target)
+    }
+  }
+
+  unobserveCell(entry,node){
+    const targets=entry.observedCells?.get(node)
+    if(!targets)return
+    for(const target of targets){
+      this.resizeObs?.unobserve(target)
+      this.observedContents.delete(target)
+    }
+    entry.observedCells.delete(node)
+  }
+
+  unobserveRow(entry){
+    if(entry.observedCells)for(const node of entry.observedCells.keys())this.unobserveCell(entry,node)
+    const idx=Number(entry.el.dataset.flatIdx)
+    if(this.pendingMeasurements.get(idx)===entry)this.pendingMeasurements.delete(idx)
   }
 
   onResize(entries){
     if(this.destroyed)return
-    let totalAdjust=0,changed=false
+    const pairs=[]
     for(const rec of entries){
-      const el=rec.target
-      const idx=Number(el.dataset.flatIdx)
-      if(!Number.isInteger(idx)||idx<0||idx>=this.flatItems.length)continue
-      const item=this.flatItems[idx]
-      if(!item||item.kind!=='row')continue
-      const measured=Math.max(baseRowHeight(this.ctx),Math.ceil(el.offsetHeight))
-      if(measured===this.virtualizer.tree.get(idx))continue
-      this.heightCache.set(item.key,measured)
-      const {delta,scrollAdjust}=this.virtualizer.updateHeight(idx,measured,this.lastAnchorIndex)
-      if(delta!==0){
-        changed=true
-        totalAdjust+=scrollAdjust
-      }
+      const observed=this.observedContents.get(rec.target)
+      if(!observed)continue
+      const {width,height}=rec.contentRect
+      if(observed.width===width&&observed.height===height)continue
+      observed.width=width;observed.height=height
+      const entry=observed.entry,idx=Number(entry.el.dataset.flatIdx)
+      if(this.mounted.get(idx)===entry)pairs.push([idx,entry])
     }
-    if(changed){
-      if(totalAdjust!==0)this.vscroll.scrollTop+=totalAdjust
-      if(!this.measureFrame){
-        this.measureFrame=requestAnimationFrame(()=>{
-          this.measureFrame=0
-          if(!this.destroyed)this.renderWindow()
-        })
-      }
-    }
+    this.measureWrappedRows(pairs)
   }
 
   scrollToCell(rowId,colId){
@@ -1444,6 +1522,7 @@ class VirtualTableController{
       const tail=$('.db-tail',entry.el)
       if(tail)tail.style.left=(this.metrics.totalWidth-this.metrics.tailWidth)+'px'
     }
+    this.renderWindow()
   }
 
   /**
@@ -1458,14 +1537,32 @@ class VirtualTableController{
     ctx.cols.forEach((c,idx)=>{
       if(depCols.has(c.id))changedColIndices.add(idx)
     })
+    const wrapAffected=this.wrapColumns.some(({c})=>depCols.has(c.id))
+    const toMeasure=[]
+    let totalAdjust=0,heightsChanged=false
     for(const p of rows){
       const flatIdx=this.rowIdToFlat.get(p.id)
       if(flatIdx===undefined)continue
+      const item=this.flatItems[flatIdx]
+      item.p=p
       const entry=this.mounted.get(flatIdx)
+      if(wrapAffected){
+        const cached=this.heightCache.get(item.key)
+        for(const id of depCols)cached?.cells.delete(id)
+        if(entry){entry.measureDirty=true;toMeasure.push([flatIdx,entry])}
+        else{
+          const {delta,scrollAdjust}=this.virtualizer.updateHeight(flatIdx,this.wrappedHeightRecord(item).height,this.lastAnchorIndex)
+          if(delta!==0){heightsChanged=true;totalAdjust+=scrollAdjust}
+        }
+      }
       if(!entry||!entry.colMap)continue
       for(const x of changedColIndices){
         const node=entry.colMap.get(x)
-        if(node)fillCellNode(node,ctx,p,ctx.cols[x],x,entry.item.tree,this.metrics,entry.item.drawnIdx)
+        if(node){
+          this.unobserveCell(entry,node)
+          fillCellNode(node,ctx,p,ctx.cols[x],x,entry.item.tree,this.metrics,entry.item.drawnIdx)
+          this.observeCell(entry,node)
+        }
       }
     }
     // Include the sticky footer, even when the edited row scrolls out of view.
@@ -1482,6 +1579,9 @@ class VirtualTableController{
         entry.colMap.set(x,fresh)
       }
     }
+    if(totalAdjust!==0)this.vscroll.scrollTop+=totalAdjust
+    if(heightsChanged)this.renderWindow()
+    if(toMeasure.length)this.measureWrappedRows(toMeasure)
     return true
   }
 }
