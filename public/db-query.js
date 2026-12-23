@@ -166,7 +166,9 @@ var TableIndex = class {
   db;
   version = 0;
   docRef = null;
-  orderSig = "";
+  orderedIds = null;
+  parentPage = "";
+  nested = false;
   schemaSig = "";
   activeRecords = [];
   idToActivePos = /* @__PURE__ */ new Map();
@@ -194,17 +196,14 @@ var TableIndex = class {
   constructor(db) {
     this.db = db;
   }
-  computeOrderSig(doc) {
-    const order = this.db.order;
-    const len = order.length;
-    if (!len) return "0";
-    const first = order[0];
-    const mid = order[len >> 1];
-    const last = order[len - 1];
-    const pFirst = doc.pages[first];
-    const pMid = doc.pages[mid];
-    const pLast = doc.pages[last];
-    return `${len}:${first}:${pFirst?.trash || 0}:${pFirst?.parent || ""}:${mid}:${pMid?.trash || 0}:${last}:${pLast?.trash || 0}:${this.db.subitems ? 1 : 0}`;
+  // Moving interior cards can leave the first, middle and last IDs unchanged.
+  // Compare the exact order on queries, never on the cell-patch path.
+  sameOrder() {
+    const { order, page, subitems } = this.db;
+    const ids = this.orderedIds;
+    if (!ids || ids.length !== order.length || page !== this.parentPage || !!subitems !== this.nested) return false;
+    for (let i = 0; i < ids.length; i++) if (ids[i] !== order[i]) return false;
+    return true;
   }
   computeSchemaSig() {
     let s = String(this.db.columns.length);
@@ -218,13 +217,11 @@ var TableIndex = class {
     return s;
   }
   ensureSynced(doc, evaluator) {
-    const oSig = this.computeOrderSig(doc);
     const sSig = this.computeSchemaSig();
-    const orderChanged = this.docRef !== doc || oSig !== this.orderSig;
+    const orderChanged = this.docRef !== doc || !this.sameOrder();
     const schemaChanged = sSig !== this.schemaSig;
     if (!orderChanged && !schemaChanged) return;
     this.docRef = doc;
-    this.orderSig = oSig;
     this.schemaSig = sSig;
     if (schemaChanged || this.colMap.size === 0) {
       this.colMap.clear();
@@ -234,6 +231,9 @@ var TableIndex = class {
       this.classifySearchColumns();
     }
     if (orderChanged) {
+      this.orderedIds = this.db.order.slice();
+      this.parentPage = this.db.page;
+      this.nested = !!this.db.subitems;
       this.rebuildActiveRecords(doc, evaluator);
     }
     this.clearDerivedCaches();
@@ -267,7 +267,7 @@ var TableIndex = class {
     this.aggCache.clear();
   }
   invalidateAll() {
-    this.orderSig = "";
+    this.orderedIds = null;
     this.schemaSig = "";
     this.clearDerivedCaches();
     this.version++;

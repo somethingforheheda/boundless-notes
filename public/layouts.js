@@ -1,5 +1,5 @@
 import {S,change,title} from './state.js'
-import {cell,display,column,empty,groupBy,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL} from './model.js'
+import {cell,display,column,empty,groupBy,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL,invalidateDB} from './model.js'
 import {$,$$,h,div,span,grow,append,btn,ib,tag,icon,item,checkbox,pageIcon,label,input,field,select,line,note,pop,dismiss,pos,modal,modalHead,closeModal,toast,L,stop,prettyTime} from './ui.js'
 import {viewChange,cellContent,editCell,calendarGrid,weekLabels,monthText,labelFor,typeIcon,fileDrop,dateLabel,formatNumber} from './properties.js'
 import {mediaKind,previewNode,mediaPicker,fileList} from './media.js'
@@ -153,7 +153,10 @@ function cards(ctx){
       if(c&&!readOnly.includes(c.type))dropTarget(ctx,section,(p,e)=>{
         const target=e.target.closest('.record-card,.record-list')
         ctx.move(p,key)
-        if(target)moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2)
+        if(target){
+          moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2)
+          invalidateDB(db)
+        }
       })
     }
     root.append(section)

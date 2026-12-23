@@ -347,7 +347,9 @@ export class TableIndex {
   readonly db: DatabaseSchema
   version = 0
   private docRef: WorkspaceDoc | null = null
-  private orderSig = ''
+  private orderedIds: string[] | null = null
+  private parentPage = ''
+  private nested = false
   private schemaSig = ''
   private activeRecords: DatabaseRecord[] = []
   private idToActivePos = new Map<string, number>()
@@ -379,17 +381,14 @@ export class TableIndex {
     this.db = db
   }
 
-  private computeOrderSig(doc: WorkspaceDoc): string {
-    const order = this.db.order
-    const len = order.length
-    if (!len) return '0'
-    const first = order[0]
-    const mid = order[len >> 1]
-    const last = order[len - 1]
-    const pFirst = doc.pages[first]
-    const pMid = doc.pages[mid]
-    const pLast = doc.pages[last]
-    return `${len}:${first}:${pFirst?.trash || 0}:${pFirst?.parent || ''}:${mid}:${pMid?.trash || 0}:${last}:${pLast?.trash || 0}:${this.db.subitems ? 1 : 0}`
+  // Moving interior cards can leave the first, middle and last IDs unchanged.
+  // Compare the exact order on queries, never on the cell-patch path.
+  private sameOrder(): boolean {
+    const { order, page, subitems } = this.db
+    const ids = this.orderedIds
+    if (!ids || ids.length !== order.length || page !== this.parentPage || !!subitems !== this.nested) return false
+    for (let i = 0; i < ids.length; i++) if (ids[i] !== order[i]) return false
+    return true
   }
 
   private computeSchemaSig(): string {
@@ -405,15 +404,13 @@ export class TableIndex {
   }
 
   ensureSynced(doc: WorkspaceDoc, evaluator: CellEvaluator): void {
-    const oSig = this.computeOrderSig(doc)
     const sSig = this.computeSchemaSig()
-    const orderChanged = this.docRef !== doc || oSig !== this.orderSig
+    const orderChanged = this.docRef !== doc || !this.sameOrder()
     const schemaChanged = sSig !== this.schemaSig
 
     if (!orderChanged && !schemaChanged) return
 
     this.docRef = doc
-    this.orderSig = oSig
     this.schemaSig = sSig
 
     if (schemaChanged || this.colMap.size === 0) {
@@ -424,6 +421,9 @@ export class TableIndex {
       this.classifySearchColumns()
     }
     if (orderChanged) {
+      this.orderedIds = this.db.order.slice()
+      this.parentPage = this.db.page
+      this.nested = !!this.db.subitems
       this.rebuildActiveRecords(doc, evaluator)
     }
     this.clearDerivedCaches()
@@ -461,7 +461,7 @@ export class TableIndex {
   }
 
   invalidateAll(): void {
-    this.orderSig = ''
+    this.orderedIds = null
     this.schemaSig = ''
     this.clearDerivedCaches()
     this.version++

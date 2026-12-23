@@ -24,6 +24,7 @@ import {
   groupByNested,
   calculateColumn,
   invalidateDB,
+  moveTo,
 } from '../public/model.js'
 import { QuerySession, getTableIndex } from '../public/db-query.js'
 
@@ -387,4 +388,20 @@ test('linked rollups refresh downstream formulas, queries, summaries, trash and 
   sum.aggregation = 'count'
   assert.equal(cell(doc,record,sum),1)
   assert.equal(cell(doc,record,plus),2)
+})
+
+test('middle-only board reorders survive warm queries and stable sorts', () => {
+  const doc = workspace(), page = newPage('board')
+  doc.pages[page.id] = page
+  const status = col('status')
+  const db = doc.dbs[createDB(doc,page,'Board',[col('title'),status]).db]
+  const rows = Array.from({length:10},(_,i)=>row(doc,db,String(i)))
+  const view = {sorts:[{col:status.id}]}
+  const order = () => query(doc,db,view).map(p=>p.title).join('')
+  assert.equal(order(),'0123456789')
+  setCell(doc,rows[1],status,'未开始')
+  moveTo(db.order,rows[1].id,rows[3].id,true)
+  assert.equal(order(),'0231456789')
+  moveTo(db.order,rows[1].id,rows[2].id)
+  assert.equal(order(),'0123456789')
 })
