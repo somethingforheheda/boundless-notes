@@ -1396,23 +1396,28 @@ export function invalidateFormulaDatabase(db: GraphDatabase | undefined): void {
   graphRegistry.delete(db)
 }
 
+// Invalidate by table, including indirect rollups and self-relations. Walking the
+// small schema graph avoids scanning every cached row after each keystroke.
 export function invalidateCrossDatabaseDependents(
   allDbs: Record<string, GraphDatabase>,
   changedDbId: string,
-): void {
+): Set<string> {
+  const reverse = new Map<string, Set<string>>()
   for (const db of Object.values(allDbs)) {
-    if (!db || db.id === changedDbId) continue
-    const g = getFormulaGraph(db)
-    const affectedCols = g.getColumnsDependingOnDatabase(changedDbId)
-    if (!affectedCols.length) continue
-    const dbCache = valueCacheRegistry.get(db)
-    if (!dbCache) continue
-    for (const rowCache of dbCache.values()) {
-      for (let i = 0; i < affectedCols.length; i++) {
-        rowCache.delete(affectedCols[i])
-      }
+    if (!db) continue
+    for (const c of db.columns) {
+      if (c.type !== 'relation' || !c.target) continue
+      let refs = reverse.get(c.target)
+      if (!refs) reverse.set(c.target, (refs = new Set()))
+      refs.add(db.id)
     }
   }
+  const affected = new Set(reverse.get(changedDbId))
+  for (const id of affected) {
+    valueCacheRegistry.delete(allDbs[id])
+    for (const next of reverse.get(id) || []) affected.add(next)
+  }
+  return affected
 }
 
 /**

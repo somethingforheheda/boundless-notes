@@ -551,6 +551,7 @@ export class Sync {
       doc = S.doc,
       old = S.base
     const affected = new Set<string>()
+    const touchedDbs = new Set<string>()
     const fresh = data.full
     const revoked = new Set<string>(),
       restricted = new Set<string>()
@@ -596,6 +597,8 @@ export class Sync {
       if (fresh) {
         for (const id of Object.keys(before)) {
           if (id in incoming) continue
+          if (k === 'dbs') touchedDbs.add(id)
+          else if (doc.pages[id]?.db) touchedDbs.add(doc.pages[id].db)
           delete before[id]
           delete doc[k][id]
           render = true
@@ -627,7 +630,11 @@ export class Sync {
             continue
           }
         }
-        if (k === 'pages') affected.add(id)
+        if (k === 'pages') {
+          affected.add(id)
+          if (live?.db) touchedDbs.add(live.db)
+          if (next?.db) touchedDbs.add(next.db)
+        } else if (k === 'dbs') touchedDbs.add(id)
         if (k === 'pages' && live && next && this.paintText(live, next)) {
           if (live.title !== next.title) {
             nav = true
@@ -651,19 +658,12 @@ export class Sync {
       old[key] = clone((data.doc as Data)[key])
     }
     if (fullSync || (!doc.pages[S.pageId] && Object.keys(doc.pages).length)) render = true
-    if (fullSync) {
+    // Capture changes before applying server data to both snapshots. Comparing
+    // the two after the merge misses schema-only updates and removed records.
+    if (fullSync || [...touchedDbs].some((id) => !doc.dbs[id])) {
       for (const db of Object.values(doc.dbs || {})) if (db) invalidateDB(db)
-    } else if (affected.size || render) {
-      const touchedDbs = new Set<string>()
-      for (const id of affected) {
-        const dbId = doc.pages[id]?.db
-        if (dbId) touchedDbs.add(dbId)
-      }
-      for (const dbId of Object.keys(doc.dbs || {})) {
-        if (touchedDbs.has(dbId) || !same(old.dbs?.[dbId], doc.dbs[dbId])) {
-          invalidateDB(doc.dbs[dbId])
-        }
-      }
+    } else {
+      for (const id of touchedDbs) invalidateDB(doc.dbs[id], doc)
     }
     if (render) {
       const editingPop = !fullSync && document.querySelector('#pop .cell-input')

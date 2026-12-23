@@ -358,3 +358,33 @@ test('custom sort order, nested grouping, date range between, cached aggregation
   assert.ok(res.rows.length > 0)
   assert.ok(getTableIndex(db).version > 0)
 })
+
+test('linked rollups refresh downstream formulas, queries, summaries, trash and restore across tables', () => {
+  const doc = workspace(), page = newPage('linked')
+  doc.pages[page.id] = page
+  const table = (...cols) => doc.dbs[createDB(doc,page,'db',[col('title'), ...cols]).db]
+  const n = col('number','N'), source = table(n)
+  const item = row(doc,source,'item',{[n.id]:10})
+  function linked(target,prop,origin) {
+    const rel = col('relation','来源',100,{target:target.id})
+    const sum = col('rollup','合计',100,{rel:rel.id,prop:prop.id,aggregation:'sum'})
+    const plus = col('formula','加一',100,{formula:'prop("合计")+1'})
+    const db = table(rel,sum,plus)
+    return {db, sum, plus, record:row(doc,db,'o',{[rel.id]:[origin.id]})}
+  }
+  const {db,sum,plus,record} = linked(source,n,item)
+  const downstream = linked(db,plus,record)
+  const view = {filters:[{col:sum.id,op:'gt',value:'15'}]}
+  const read = () => [cell(doc,record,sum),cell(doc,record,plus),query(doc,db,view).length,
+    calculateColumn(doc,db,[record],sum,'sum'),cell(doc,downstream.record,downstream.sum)]
+  assert.deepEqual(read(),[10,11,0,10,11])
+  setCell(doc,item,n,25)
+  assert.deepEqual(read(),[25,26,1,25,26])
+  trashPage(doc,item)
+  assert.deepEqual(read(),[0,1,0,0,1])
+  restorePage(doc,item)
+  assert.deepEqual(read(),[25,26,1,25,26])
+  sum.aggregation = 'count'
+  assert.equal(cell(doc,record,sum),1)
+  assert.equal(cell(doc,record,plus),2)
+})

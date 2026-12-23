@@ -1,5 +1,5 @@
 import {S,change,typing,title,page,editing} from './state.js'
-import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn} from './model.js'
+import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn,invalidateDB} from './model.js'
 import {filteredView} from './view-filters.js'
 import {compileFormula,functionNames,analyzeFormula,functionCatalog,getFunctionMeta,inspectFormulaCaret} from './formula.js'
 import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,stop,focusSoon,prettyTime,submenu} from './ui.js'
@@ -9,7 +9,11 @@ export const typeName=type=>L(...types[type])
 const glyphs=['page','text','star','pin','calendar','clock','status','checkSquare','person','mail','link','clip','hash','table','folder','flag','bulb','sparkles']
 export const typeIcon=(c,size=16)=>icon(glyphs.includes(c?.glyph)?c.glyph:types[typeof c==='string'?c:c.type]?.[2]||'text',size)
 export const labelFor=(c,name)=>tag(name,c?.options?.find(x=>x.name===name)?.color||'gray',c?.type==='status')
-export const viewChange=(ctx,fn,why)=>change(why||ctx.db.title||title(ctx.p),fn,'db:'+ctx.db.id,ctx.p)
+export const viewChange=(ctx,fn,why)=>change(why||ctx.db.title||title(ctx.p),()=>{
+  const schema=JSON.stringify(ctx.db.columns)
+  fn()
+  if(schema!==JSON.stringify(ctx.db.columns))invalidateDB(ctx.db,S.doc)
+},'db:'+ctx.db.id,ctx.p)
 export function uniqueName(db,desired,ignore){
   let s=desired,n=2
   while(db.columns.some(c=>c!==ignore&&c.name===s))s=desired+' '+n++

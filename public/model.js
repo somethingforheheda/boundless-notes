@@ -77,8 +77,7 @@ export function row(doc,db,title='',props={},extra={}){
   if(p.template)db.templates.push(p.id)
   else {p.num=++db.seq;db.order.push(p.id)}
   doc.pages[p.id]=p
-  markDirtyFull(db.id)
-  invalidateDatabaseIndex(db)
+  invalidateDB(db,doc)
   return p
 }
 export function setRecordParent(doc,p,parent=null){
@@ -88,8 +87,7 @@ export function setRecordParent(doc,p,parent=null){
   p.parent=parent?.id||db.page
   if(parent)db.subitems=true
   p.updated=Date.now()
-  markDirtyFull(db.id)
-  invalidateDatabaseIndex(db)
+  invalidateDB(db,doc)
   return true
 }
 export function recordTree(rows,collapsed=()=>false){
@@ -139,8 +137,7 @@ export function insertColumn(doc,db,c,near=null,after=true){
     view.columnOrder=order
   }
   db.columns.splice(index<0?db.columns.length:index+Number(after),0,c)
-  markDirtyFull(db.id)
-  invalidateDatabaseIndex(db)
+  invalidateDB(db,doc)
 }
 export function moveTo(arr,from,to,after=false){
   const i=arr.indexOf(from)
@@ -168,8 +165,8 @@ export function movePage(doc,p,to,before=null){
 export function trashPage(doc,p){
   if(!p)return
   p.trash=Date.now()
-  if(p.db&&doc.dbs[p.db]){markDirtyFull(p.db);invalidateDatabaseIndex(doc.dbs[p.db])}
-  for(const db of Object.values(doc.dbs))if(db.page===p.id||db.subitems){markDirtyFull(db.id);invalidateDatabaseIndex(db)}
+  if(p.db)invalidateDB(doc.dbs[p.db],doc)
+  for(const db of Object.values(doc.dbs))if(db.page===p.id||db.subitems)invalidateDB(db,doc)
 }
 export function restorePage(doc,p){
   for(const a of ancestors(doc,p.id)){
@@ -181,11 +178,12 @@ export function restorePage(doc,p){
     delete a.removedAt
     if(a.db&&doc.dbs[a.db])invalidateDatabaseIndex(doc.dbs[a.db])
   }
-  for(const db of Object.values(doc.dbs))invalidateDatabaseIndex(db)
+  for(const db of Object.values(doc.dbs))invalidateDB(db)
 }
 export function trashDatabase(doc,p,b){
   const db=doc.dbs[b.db]
   if(!db||b.linked||db.page!==p.id)return
+  invalidateDB(db,doc)
   db.trash=Date.now()
   db.removed={block:clone(b),index:p.blocks.indexOf(b),rows:[]}
   for(const id of [...db.order,...db.templates]){
@@ -217,7 +215,7 @@ export function purgePage(doc,p,seen=new Set()){
   }
   doc.favorites=doc.favorites.filter(id=>id!==p.id)
   if(doc.home===p.id)doc.home=null
-  if(db)invalidateDatabaseIndex(db)
+  if(db)invalidateDB(db,doc)
   delete doc.pages[p.id]
 }
 export function copyPage(doc,source,extra={},withChildren=true){
@@ -364,13 +362,9 @@ export function setCell(doc,p,c,v){
     recordDirtyCell(db.id,p,c.id)
     const affected=invalidateFormulaRecord(db,p.id,c.id)
     invalidateRecordIndex(doc,db,p.id,[c.id,...affected],queryEvaluator)
-    invalidateCrossDatabaseDependents(doc.dbs,db.id)
+    invalidateRelated(doc,db.id)
   }
-  if(c.type==='relation'&&c.target&&doc.dbs[c.target]){
-    markDirtyFull(c.target)
-    invalidateFormulaDatabase(doc.dbs[c.target])
-    invalidateDatabaseIndex(doc.dbs[c.target])
-  }
+  if(c.type==='relation'&&c.mirror)invalidateDB(doc.dbs[c.target],doc)
 }
 export function parseCell(doc,c,raw,{add=true}={}){
   const s=stringify(raw).trim()
@@ -415,8 +409,7 @@ export function renameOption(doc,db,c,old,next){
   for(const v of allViews(doc,db)){
     for(const f of [...filterLeaves(v.filters),...(v.colors||[])])if(f.col===c.id&&f.value===old)f.value=next
   }
-  markDirtyFull(db.id)
-  invalidateDatabaseIndex(db)
+  invalidateDB(db,doc)
   return true
 }
 export function removeColumn(doc,db,c){
@@ -436,8 +429,7 @@ export function removeColumn(doc,db,c){
     for(const k of ['widths','wrap','calc'])delete v[k][c.id]
     for(const k of ['freeze','group','date','chartValue'])if(v[k]===c.id)delete v[k]
   }
-  markDirtyFull(db.id)
-  invalidateDatabaseIndex(db)
+  invalidateDB(db,doc)
 }
 export const filterLeaves=rules=>rules.flatMap(x=>x.filters?filterLeaves(x.filters):[x])
 export function pruneFilters(rules,id){
@@ -476,7 +468,20 @@ export function consumeCellEdits(dbId){
   dirtyEdits.delete(dbId)
   return cur||null
 }
-export function invalidateDB(db){if(db?.id)markDirtyFull(db.id);invalidateFormulaDatabase(db);invalidateDatabaseIndex(db)}
+function invalidateRelated(doc,id){
+  for(const dependent of invalidateCrossDatabaseDependents(doc.dbs,id)){
+    invalidateDatabaseIndex(doc.dbs[dependent])
+    markDirtyFull(dependent)
+  }
+}
+export function needsTableRefresh(id){return dirtyEdits.get(id)==='full'}
+export function invalidateDB(db,doc){
+  if(!db)return
+  markDirtyFull(db.id)
+  invalidateFormulaDatabase(db)
+  invalidateDatabaseIndex(db)
+  if(doc)invalidateRelated(doc,db.id)
+}
 export function matches(doc,p,c,f){
   if(!c)return true
   return evaluateFilterMatch(cell(doc,p,c),c,f)

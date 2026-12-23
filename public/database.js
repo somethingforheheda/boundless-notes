@@ -1,5 +1,5 @@
 import {S,change,typing,title,undo,editing,pageURL} from './state.js'
-import {query,visibleCols,groupBy,column,cell,display,calculate,calculateColumn,getCachedColumnAggregate,setCachedColumnAggregate,empty,types,tagTypes,col,clamp,parseCell,setCell,parseDelimited,delimited,row,moveTo,copyPage,clone,trashPage,seedForView,readOnly,matches,trashed,uid,recordTree,setRecordParent,ancestors,invalidateDB,consumeCellEdits} from './model.js'
+import {query,visibleCols,groupBy,column,cell,display,calculate,calculateColumn,getCachedColumnAggregate,setCachedColumnAggregate,empty,types,tagTypes,col,clamp,parseCell,setCell,parseDelimited,delimited,row,moveTo,copyPage,clone,trashPage,seedForView,readOnly,matches,trashed,uid,recordTree,setRecordParent,ancestors,invalidateDB,consumeCellEdits,needsTableRefresh} from './model.js'
 import {getFormulaGraph} from './formula.js'
 import {$,$$,h,div,span,append,grow,icon,btn,ib,tag,item,label,line,note,pop,pos,dismiss,hasPop,modal,modalHead,closeModal,confirmAction,promptText,checkbox,preferences,pref,L,toast,copyText,stop,dragResize,fail,rebindMenu,input} from './ui.js'
 import {cellContent,editCell,columnMenu,chooseColumnType,propertySettings,viewChange,labelFor,typeIcon,calcMenu,aggLabel,formatNumber,rowProperties,fileDrop,uniqueName} from './properties.js'
@@ -1515,7 +1515,14 @@ export function renderDatabase(p,b,expanded=false){
   return root
 }
 export function refreshDatabase(id,hint=null){
+  refreshOneDatabase(id,hint)
+  // A second database on this page can show a rollup of the edited record.
+  const visible=new Set([...contexts.values()].filter(ctx=>ctx.root.isConnected).map(ctx=>ctx.db.id))
+  for(const other of visible)if(other!==id&&needsTableRefresh(other))refreshOneDatabase(other)
+}
+function refreshOneDatabase(id,hint=null){
   const autoEdits=consumeCellEdits(id)
+  if(autoEdits==='full')hint=null
   if(!hint&&autoEdits&&autoEdits!=='full'&&autoEdits.cols.size===1){
     hint={kind:'cell',rows:[...autoEdits.rows],colId:[...autoEdits.cols][0]}
   }

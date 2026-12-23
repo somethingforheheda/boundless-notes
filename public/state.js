@@ -80,7 +80,7 @@ function applyDeltaEntry(entry){
   }
   for(const dbId of touchedDbs){
     const db=S.doc.dbs[dbId]
-    if(db)invalidateDB(db)
+    if(db)invalidateDB(db,S.doc)
   }
   return reverse
 }
