@@ -402,7 +402,9 @@ def dispatch(site, r, m):
                 result.update(details(updated))
             return result
         if cmd == "history":
-            return dict(history=history(s, m.get("page"), m.get("rev")))
+            return dict(
+                history=history(s, m.get("page"), m.get("rev"), limit=1 if m.get("latest") is True else 200)
+            )
         if cmd == "nickname":
             need(u.public)
             name = text(m.get("name"), 24)

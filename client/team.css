@@ -342,6 +342,32 @@
 .bl-modal .modal-body {
   line-height: 1.5;
 }
+.bl-tab-modal {
+  display: flex;
+  flex-direction: column;
+  width: 590px;
+  height: min(600px, 92dvh);
+  overflow: hidden;
+}
+.bl-tab-modal .modal-head,
+.bl-tab-modal .modal-foot {
+  flex-shrink: 0;
+}
+.bl-tab-modal .modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.bl-tab-modal .bl-tab-content {
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.bl-tab-content > * {
+  flex-shrink: 0;
+}
 .bl-modal .field {
   min-width: 0;
   flex: 1;
@@ -1362,6 +1388,13 @@
 .bl-skill-option:is(:hover, :focus-within) .icon-btn {
   opacity: 1;
   pointer-events: auto;
+}
+@media (hover: hover) {
+  .bl-skill-menu:has(.bl-skill-option:hover) .bl-skill-option:not(:hover) .icon-btn {
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: 0s;
+  }
 }
 .bl-skill-menu {
   max-height: 124px;

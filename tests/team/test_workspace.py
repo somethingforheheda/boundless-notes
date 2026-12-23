@@ -21,6 +21,7 @@ def test_login_and_single_invitation(server):
     assert not a["doc"]["pages"].keys() & b["doc"]["pages"].keys()
     pid = a["doc"]["home"]
     post(g, "history", 403, page=pid)
+    post(g, "history", 403, page=pid, latest=True)
     post(g, "invite", 403, kind="member")
     post(c, "disable", user=b["user"]["id"], disabled=True)
     post(g, "sync", 401)
@@ -110,6 +111,7 @@ def test_concurrent(server):
     assert result["blocks"][0]["html"] == "🌱" + body + "🍐"
     rows = post(c, "history", page=pid)["history"]
     assert len(rows) == 3
+    assert post(c, "history", page=pid, latest=True)["history"] == rows[:1]
     assert post(c, "history", page=pid, rev=rows[-1]["rev"])["history"]["blocks"][0]["html"] == body
     assert concurrent("中文", "<b>中文</b>", "中文啊").startswith("<b>中")
 

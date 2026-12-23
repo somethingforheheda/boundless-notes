@@ -132,6 +132,17 @@
 .simple-tools{top:0;left:0;width:25px;height:19px}
 .simple-resize{position:absolute;right:-3px;top:0;width:6px;height:100%;cursor:col-resize;z-index:3}
 .simple-resize:hover{background:var(--line-blue)}
+/* A pointer moving to another editing target should hide the old target's
+   temporary controls, without removing its caret or selection. */
+@media(hover:hover){
+  .doc:has(.block:hover) .block:not(:hover)>.block-handle,
+  .block:has(.block:hover)>.block-handle,
+  .doc:has(:is(.block,.cover):hover) .page-header:not(:hover) .doc-options,
+  .doc:has(:is(.block,.cover,.page-header):hover) .cover:not(:hover) .cover-actions,
+  .doc:has(:is(.block,.cover,.page-header):hover) .media-figure:not(:hover) .media-tools,
+  .doc:has(:is(.block,.cover,.page-header):hover) .code-block:not(:hover) .code-head>.btn:not(:first-child),
+  .simple-table:has(.simple-grid td:hover) .simple-grid td:not(:hover) :is(.simple-cell-menu,.simple-grip){opacity:0;transition-duration:0s}
+}
 .media-wrap{display:flex;width:100%;justify-content:center}.media-wrap.align-left{justify-content:flex-start}.media-wrap.align-right{justify-content:flex-end}
 .media-figure{position:relative;min-width:0;max-width:100%}
 .media-figure .media-object,.video-embed{display:block;max-width:100%;width:100%;height:auto;max-height:85vh;object-fit:contain;border-radius:3px}

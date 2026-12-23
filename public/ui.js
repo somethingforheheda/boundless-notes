@@ -238,7 +238,7 @@ export function rebindMenu(previous,next){
   if(replacement)$('#pop').firstElementChild?.bindTrigger(replacement)
 }
 let flyout=null,flyoutId=0
-function closeFlyout(focus=false,immediate=false){
+export function closeFlyout(focus=false,immediate=false){
   if(!flyout)return
   const {button,layer,dispose}=flyout
   flyout=null
@@ -334,7 +334,9 @@ export function submenu(name,text,children){
 export function menuKeys(root,active=false){
   const controls=()=>$$('.item:not(:disabled)',root).filter(x=>x.offsetHeight>0)
   if(active)controls()[0]?.classList.add('current')
-  root.addEventListener('pointermove',()=>$('.current',root)?.classList.remove('current'),{once:true})
+  root.addEventListener('pointerover',event=>{
+    if(event.pointerType!=='touch'&&event.target.closest('.item'))$('.current',root)?.classList.remove('current')
+  })
   root.addEventListener('keydown',event=>{
     if(event.isComposing||event.defaultPrevented||event.target.matches('.picker,textarea,input[type=date],input[type=number]'))return
     if(!['ArrowUp','ArrowDown','Enter'].includes(event.key))return

@@ -29,6 +29,8 @@ import {
   personChoice,
   avatar,
   box,
+  dialogRead,
+  tabBox,
   chooser,
   levels,
   labels,
@@ -522,17 +524,40 @@ function rules(p: Page, id: string) {
     555,
   )
 }
-export async function members(tab = '成员', pendingName?: string) {
-  const t = S.team,
-    info = await send('members')
-  const tabs = ['成员', '团队与群组', '账号', '设备', 'MCP', ...(t.admin ? ['活动'] : [])]
+export function members(tab = '成员', pendingName?: string) {
+  const t = S.team
+  const tabs = ['成员', '团队与群组', '账号', '设备', 'MCP', ...(t.admin ? ['活动'] : [])].filter(
+    (n) => t.info.canCreate || !['团队与群组', 'MCP'].includes(n),
+  )
+  const info = dialogRead(() => send('members'))
+  const keys = dialogRead(() => send('api-list'))
+  const activity = dialogRead(() => send('activity'))
+  const opened = tabBox(tabs, tab, () => '设置与成员', async (selected, _refresh, fresh) => {
+    if (selected === '账号') return memberPanel(selected, {}, {}, pendingName)
+    if (selected === 'MCP') {
+      return memberPanel(selected, {}, await keys(fresh), undefined, () => {
+        if (t.admin) void activity(true).catch(() => {})
+      })
+    }
+    if (selected === '活动') return memberPanel(selected, {}, await activity(fresh))
+    return memberPanel(selected, await info(fresh), {})
+  })
+  // The tabs share reads, and the independent lists can load in parallel.
+  void info().catch(() => {})
+  if (tabs.includes('MCP')) void keys().catch(() => {})
+  if (tabs.includes('活动')) void activity().catch(() => {})
+  return opened
+}
+
+function memberPanel(tab: string, info: Data, extra: Data, pendingName?: string, onTokenCreated?: () => void) {
+  const t = S.team
   const content = stack()
   const again = async (cmd: string, m: Data) => {
     await write(cmd, m)
     await members(tab)
   }
-  const self = info.people.find((person: Person) => person.id === t.info.user.id) || t.info.user
-  const people: Person[] = info.people
+  const self = info.people?.find((person: Person) => person.id === t.info.user.id) || t.info.user
+  const people: Person[] = info.people || []
   if (tab === '成员') {
     content.append(
       row(
@@ -668,7 +693,6 @@ export async function members(tab = '成员', pendingName?: string) {
       )
     }
   } else if (tab === 'MCP') {
-    const keys = await send('api-list')
     const name = input('', '例如个人电脑上的 Codex')
     const writable = check('允许修改我有权编辑的页面', false)
     const result = stack()
@@ -681,12 +705,14 @@ export async function members(tab = '成员', pendingName?: string) {
           name: name.value,
           write: writable.querySelector('input').checked,
         })
+        extra.keys = data.keys
+        onTokenCreated?.()
         result.replaceChildren(sub('仅展示一次，请妥善保管。'), clip(data.token, '复制令牌'))
       }),
       result,
       sub('在现有 MCP 配置中设置 BOUNDLESS_TEAM_PORT 和 BOUNDLESS_TEAM_TOKEN，端口需与 --port 相同。'),
     )
-    for (const k of keys.keys)
+    for (const k of extra.keys)
       content.append(
         row(
           flex(k.name, sub((k.scope ? '读写' : '只读') + ' · ' + prettyTime(k.expires, true))),
@@ -694,7 +720,6 @@ export async function members(tab = '成员', pendingName?: string) {
         ),
       )
   } else if (tab === '活动') {
-    const log = await send('activity')
     const actions: Data = {
       'ai-policy': '调整页面 AI 权限',
       'ai-approve': '确认代理操作',
@@ -720,26 +745,13 @@ export async function members(tab = '成员', pendingName?: string) {
       leave: '退出空间',
       join: '加入空间',
     }
-    for (const e of log.entries)
+    for (const e of extra.entries)
       content.append(
         row(flex(e.name + ' · ' + (actions[e.action] || e.action)), sub(prettyTime(e.stamp, true))),
       )
   }
   if (!content.children.length) content.append(sub('暂无记录'))
-  box(
-    '设置与成员',
-    [
-      div(
-        'bl-tabs',
-        tabs
-          .filter((n) => t.info.canCreate || !['团队与群组', 'MCP'].includes(n))
-          .map((n) => button(n, () => members(n), 'btn ' + (n === tab ? 'active' : ''))),
-      ),
-      content,
-    ],
-    null,
-    590,
-  )
+  return { content }
 }
 function spaceEditor(sp: Space | undefined, people: Person[]) {
   const kind = chooser(

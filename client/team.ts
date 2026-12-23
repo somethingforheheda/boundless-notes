@@ -56,6 +56,7 @@ class Team extends Sync {
   private following = ''
   private followedBlock = ''
   private rosters = new WeakMap<HTMLElement, string>()
+  private lastEditCache?: { page: string; revision: number; request: Promise<Data | undefined> }
   mentionItems(p: Page, q: string, select: (who: Data) => void) {
     if (this.public) return []
     const match = (s: string) => s.toLowerCase().includes(q)
@@ -292,6 +293,7 @@ class Team extends Sync {
     if (!this.public && r === 5 && this.info.canCreate)
       elements.push(btn(null, '分享', () => share(p), 'btn bl-share'))
     elements.push(ib('comment', '评论', () => comments(p)))
+    elements.push(ib('link', '复制链接', () => copyText(pageURL(p)), 'desktop'))
     if (!this.public)
       elements.push(
         ib(
@@ -434,7 +436,22 @@ class Team extends Sync {
     }
     if (updateBar && users.length > 10) bar.append(span('bl-badge', '+' + (users.length - 10)))
   }
-  restrictedMenu(p: Page, t: HTMLElement) {
+  async lastEdit(p: Page) {
+    if (this.public || this.role(p) !== 5 || S.status !== 'saved') return
+    const revision = this.versions.pages[p.id]
+    if (!revision) return
+    if (this.lastEditCache?.page === p.id && this.lastEditCache.revision === revision)
+      return this.lastEditCache.request
+    const request: Promise<Data | undefined> = send('history', { page: p.id, latest: true })
+      .then(({ history }) => (history[0]?.rev === revision ? history[0] : undefined))
+      .catch(() => {
+        if (this.lastEditCache?.request === request) this.lastEditCache = undefined
+        return undefined
+      })
+    this.lastEditCache = { page: p.id, revision, request }
+    return request
+  }
+  restrictedMenu(p: Page, t: HTMLElement, footer: HTMLElement) {
     if (!this.public && this.role(p) >= 4) return false
     pop(
       t,
@@ -447,6 +464,8 @@ class Team extends Sync {
           pref.theme = pref.theme === 'dark' ? 'light' : 'dark'
           preferences()
         }),
+        line(),
+        footer,
       ],
       { width: 230, sheet: true },
     )

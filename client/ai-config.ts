@@ -18,7 +18,23 @@ import {
   pop,
 } from '../public/ui.js'
 import { ai, config, receive, headers, type Data } from './net'
-import { stack, row, action, sub, flex, check, chooser, badge, elText, quiet, button, box } from './widgets'
+import {
+  stack,
+  row,
+  action,
+  sub,
+  flex,
+  check,
+  chooser,
+  badge,
+  elText,
+  quiet,
+  button,
+  box,
+  dialogRead,
+  tabBox,
+  type TabRefresh,
+} from './widgets'
 
 export const cfg: Data = { providers: [], defaults: {}, skills: [], chats: [], agents: [] }
 export async function update(action = 'settings', payload: Data = {}) {
@@ -169,18 +185,28 @@ export async function stream(
     reader.releaseLock()
   }
 }
-function tabs(selected: string) {
-  return div(
-    'bl-tabs',
-    ...['模型服务', '技能', '个人指令', '代理与任务'].map((t) =>
-      button(t, () => settings(t), 'btn ' + (selected === t ? 'active' : '')),
-    ),
+export function settings(tab = '模型服务') {
+  const configRead = dialogRead(() => update())
+  const agentRead = dialogRead(() => ai('agents'))
+  const opened = tabBox(
+    ['模型服务', '技能', '个人指令', '代理与任务'],
+    tab,
+    (selected) => (selected === '代理与任务' ? selected : 'AI 与模型'),
+    async (selected, refresh, fresh) => {
+      if (selected === '代理与任务') {
+        const [result] = await Promise.all([agentRead(fresh), configRead()])
+        return S.team.ai.agents(result, refresh)
+      }
+      await configRead(fresh)
+      return settingsPanel(selected, refresh)
+    },
   )
+  if (S.team.info.canCreate) void agentRead().catch(() => {})
+  return opened
 }
-export async function settings(tab = '模型服务') {
-  await update()
-  if (tab === '代理与任务') return S.team.ai.agents(tabs(tab))
-  if (tab === '技能') return skillList()
+
+function settingsPanel(tab: string, refresh: TabRefresh) {
+  if (tab === '技能') return skillPanel(refresh)
   if (tab === '个人指令') {
     const instructions = elText(
       cfg.defaults.instructions || '',
@@ -205,10 +231,8 @@ export async function settings(tab = '模型服务') {
       () => {},
       '代理权限',
     )
-    return box(
-      'AI 与模型',
-      [
-        tabs(tab),
+    return {
+      content: [
         field('我的偏好', instructions),
         sub('这些指令将随写作和对话请求发送给所选模型，请勿填写密钥。'),
         field('代理权限', control),
@@ -218,7 +242,7 @@ export async function settings(tab = '模型服务') {
         ),
         sub('选区外的正文不会自动加入请求。需要更多资料时，在对话框中主动选择页面、数据库或文件。'),
       ],
-      action('保存', async () => {
+      footer: action('保存', async () => {
         await update('prefs', {
           defaults: {
             instructions: instructions.value,
@@ -229,8 +253,7 @@ export async function settings(tab = '模型服务') {
         closeModal()
         toast('个人指令已保存')
       }),
-      550,
-    )
+    }
   }
   const head = row(
     flex(h('strong', '', '我的供应商')),
@@ -244,7 +267,7 @@ export async function settings(tab = '模型服务') {
       button('编辑', () => provider(p), 'btn small border'),
     ),
   )
-  const body = [tabs(tab), head, ...providers]
+  const body = [head, ...providers]
   if (config.lab) body.push(div('bl-tip', '本地验收环境 · 使用模拟供应商，不能填写真实 Key。'))
   if (!providers.length)
     body.push(
@@ -264,7 +287,7 @@ export async function settings(tab = '模型服务') {
     ]) {
       const save = async (v: Data) => {
         await update('prefs', { defaults: { [k]: v } })
-        await settings()
+        await refresh()
       }
       const pick = picker(k, undefined, save)
       const effort = effortPicker(k, undefined, save, t + '思考强度')
@@ -272,7 +295,7 @@ export async function settings(tab = '模型服务') {
     }
   }
   body.push(sub('Key 由服务端加密保管，仅限当前账号。获取列表只发送认证信息，不会试用模型。'))
-  box('AI 与模型', body, null, 572)
+  return { content: body }
 }
 export function provider(saved?: Data) {
   const lab = config.lab
@@ -530,6 +553,9 @@ export function provider(saved?: Data) {
   show()
 }
 function skillList() {
+  return settings('技能')
+}
+function skillPanel(refresh: TabRefresh) {
   const list = stack()
   const sorted: Data[] = cfg.skills.filter((s: Data) => !s.builtin || quick.includes(s.id))
   const order = cfg.defaults.order || []
@@ -544,7 +570,7 @@ function skillList() {
     const ids = sorted.map((s) => s.id)
     ;[ids[i], ids[target]] = [ids[target], ids[i]]
     await update('prefs', { defaults: { order: ids } })
-    skillList()
+    await refresh()
   }
   sorted.forEach((s, i) =>
     list.append(
@@ -573,19 +599,15 @@ function skillList() {
       ),
     ),
   )
-  box(
-    'AI 与模型',
-    [
-      tabs('技能'),
+  return {
+    content: [
       row(
         flex(sub('可在选区、内容块、对话和会议中复用。')),
         action('新建技能', () => skillEditor(), 'plus'),
       ),
       list,
     ],
-    null,
-    556,
-  )
+  }
 }
 export function skillEditor(s?: Data) {
   const name = input(s?.name || '', '技能名称'),

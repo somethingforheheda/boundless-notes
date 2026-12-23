@@ -2,7 +2,8 @@ import {S,change,undo,canUndo,canRedo,title,editing,page,pageURL,showHistory,exp
 import {pageHistory} from './history.js'
 import {recentTracker,moveRecent} from './recents.js'
 import {workspaceName,pages,ancestors,children,trashed,trashPage,restorePage,restoreDatabase,purgePage,movePage,copyPage,newPage,block,createDB,display,dayKey} from './model.js'
-import {$,$$,h,div,span,btn,ib,grow,line,icon,pageIcon,tag,tip,toggle,field,input,select,item,label,note,L,pref,preferences,pop,dismiss,toast,fail,modal,modalHead,closeModal,confirmAction,promptText,copyText,dragResize,prettyTime,stop,pos,append,focusSoon} from './ui.js'
+import {$,$$,h,div,span,btn,ib,grow,line,icon,pageIcon,tag,tip,toggle,field,input,select,item,label,note,L,pref,preferences,pop,submenu,closeFlyout,dismiss,toast,fail,modal,modalHead,closeModal,confirmAction,promptText,copyText,dragResize,prettyTime,stop,pos,append,focusSoon} from './ui.js'
+import {plain} from './rich.js'
 
 import {setupSideMotion,slideSidebar,pulse,positions,reorder,motionPreference,reveal} from './motion.js'
 const small=()=>matchMedia('(max-width:760px)').matches
@@ -74,38 +75,96 @@ function chooseParent(p){
 function rename(p){
   promptText(L('重命名','Rename'),p.title,v=>change(title(p),()=>{p.title=v.trim();if(p.database)S.doc.dbs[p.blocks[0]?.db].title=p.title},true,p))
 }
+function editedTime(stamp){
+  if(!stamp)return ''
+  const minutes=Math.max(0,Math.floor((Date.now()-stamp)/60000))
+  const relative=new Intl.RelativeTimeFormat(L('zh-CN','en-US'),{numeric:'auto'})
+  if(minutes<1)return L('刚刚','just now')
+  if(minutes<60)return relative.format(-minutes,'minute')
+  if(minutes<1440)return relative.format(-Math.floor(minutes/60),'hour')
+  if(minutes<10080)return relative.format(-Math.floor(minutes/1440),'day')
+  return prettyTime(stamp)
+}
+function pageMenuMeta(p){
+  let count=0
+  for(const b of p.blocks)for(const text of [plain(b.html||''),b.caption||'',...(b.cells||[]).flat().map(plain)])
+    count+=Array.from(text.replace(/\s/g,'')).length
+  const last=div('page-menu-date',prettyTime(p.updated,true))
+  const footer=div('page-menu-meta',span('meta',L('上次编辑日期','Last edited')),
+    last,span('meta',L('正文 ','Content: ')+count+L(' 字',' characters')))
+  if(S.team?.lastEdit)void S.team.lastEdit(p).then(edit=>{
+    if(edit?.name&&last.closest('#pop'))last.textContent=edit.name+' · '+prettyTime(edit.stamp||p.updated,true)
+  })
+  return footer
+}
 function pageMenu(p,target,short=false){
-  if(S.team?.restrictedMenu(p,target))return
+  const footer=pageMenuMeta(p)
+  if(S.team?.restrictedMenu(p,target,footer))return
   const r=pos(target)
   const open=()=>pageMenu(p,r,short)
   const fontRow=div('font-row',...[['default',L('默认','Default')],['serif',L('衬线','Serif')],['mono',L('等宽','Mono')]].map(([id,text])=>{
     const b=btn(null,[span('font-preview','Ag'),span('',text)],()=>{change(title(p),()=>p.font=id,true,p);open()},'font-btn '+id+((p.font||'default')===id?' selected':''))
     return b
   }))
+  fontRow.dataset.search=L('字体','Font')
   const locked=!!p.locked
-  pop(r,[
-    S.team?.pageItems(p,short),
-    !short&&!p.database&&!locked?[fontRow,line(),toggle(L('小号文本','Small text'),p.small,v=>change(title(p),()=>p.small=v,true,p),'paragraph'),
-      toggle(L('全宽','Full width'),p.full,v=>change(title(p),()=>p.full=v,true,p),'maximize'),line()]:null,
-    item('star',fav(p)?L('取消收藏','Remove from favorites'):L('添加到收藏','Add to favorites'),()=>favorite(p)),
-    !short&&matchMedia('(max-width:680px)').matches?S.mobilePageActions(p,r):null,
-    !p.db&&S.doc.home!==p.id?item('home',L('设为主页','Set as home'),()=>change(title(p),()=>S.doc.home=p.id,'nav',null)):null,
+  const actions=nodes=>nodes.flat(Infinity).filter(n=>n instanceof HTMLElement&&!n.matches('.line'))
+  const renameItems=locked?[]:[item('pen',L('重命名','Rename'),()=>rename(p)),item('smile',L('更换图标','Change icon'),()=>S.emoji(p,r))]
+  const appearance=actions([!short&&!p.database&&!locked?[fontRow,toggle(L('小号文本','Small text'),p.small,v=>change(title(p),()=>p.small=v,true,p),'paragraph'),
+      toggle(L('全宽','Full width'),p.full,v=>change(title(p),()=>p.full=v,true,p),'maximize')]:null,!short?renameItems:null])
+  const ai=short?[]:actions([S.team?.ai.pageItems(p)])
+  const collaboration=actions([S.team?.pageItems(p,true)])
+  const common=actions([
     item('link',L('复制链接','Copy link'),()=>copyText(pageURL(p)),'⌘ ⇧ L'),
-    !short?item('code',L('复制为 Markdown','Copy as Markdown'),()=>S.copyMarkdown(p)):null,
-    !short&&S.store.private?item('id',L('复制页面 ID','Copy page ID'),()=>copyText(p.id)):null,
-    !locked?item('pen',L('重命名','Rename'),()=>rename(p)):null,
-    !locked?item('smile',L('更换图标','Change icon'),()=>S.emoji(p,r)):null,
+    !short?item('code',L('复制页面内容','Copy page content'),()=>S.copyMarkdown(p),'Markdown'):null,
+    short?renameItems:null,
     item('duplicate',L('创建副本','Duplicate'),()=>duplicate(p)),
     !p.db&&!locked?item('corner',L('移动到','Move to'),()=>chooseParent(p)):null,
-    !locked?item('trash',L('移到回收站','Move to trash'),()=>trash(p),null,'danger'):null,
-    line(),item(locked?'unlock':'lock',locked?L('解锁页面','Unlock page'):L('锁定页面','Lock page'),()=>change(title(p),()=>p.locked=!p.locked,true,p)),
-    item('history',L('页面历史','Page history'),()=>S.team?S.team.history(p):pageHistory(p)),
-    !short?[item('undo',L('撤销','Undo'),()=>undo(false),'⌘ Z',canUndo()?'':'unavailable'),item('redo',L('重做','Redo'),()=>undo(true),'⌘ ⇧ Z',canRedo()?'':'unavailable')]:null,
-    line(),item('download',L('导出页面','Export page'),()=>S.export(p)),
+    item('history',L('版本历史','Version history'),()=>S.team?S.team.history(p):pageHistory(p))
+  ])
+  const management=actions([
+    toggle(L('锁定页面','Lock page'),locked,v=>{dismiss();change(title(p),()=>p.locked=v,true,p)},'lock'),
+    !locked?item('trash',L('移到回收站','Move to trash'),()=>trash(p),null,'danger'):null
+  ])
+  const other=actions([
     !short?item('upload',L('导入','Import'),()=>S.importFiles(p)):null,
+    item('download',L('导出页面','Export page'),()=>S.export(p)),
     !short?item('monitor',L('打印或另存为 PDF','Print or save as PDF'),()=>window.print()):null,
-    line(),note(L('上次编辑于 ','Last edited ')+prettyTime(p.updated,true))
-  ],{align:'right',width:250,sheet:true})
+    item('star',fav(p)?L('取消收藏','Remove from favorites'):L('添加到收藏','Add to favorites'),()=>favorite(p)),
+    !p.db&&S.doc.home!==p.id?item('home',L('设为主页','Set as home'),()=>change(title(p),()=>S.doc.home=p.id,'nav',null)):null,
+    !short&&S.store.private?item('id',L('复制页面 ID','Copy page ID'),()=>copyText(p.id)):null,
+    !short&&matchMedia('(max-width:680px)').matches?S.mobilePageActions(p,r):null,
+    !short?[item('undo',L('撤销','Undo'),()=>undo(false),'⌘ Z',canUndo()?'':'unavailable'),item('redo',L('重做','Redo'),()=>undo(true),'⌘ ⇧ Z',canRedo()?'':'unavailable')]:null
+  ])
+  const body=div('page-menu-actions')
+  const searchable=[...common,...appearance,...ai,...collaboration,...management,...other]
+  const searchBox=input('',L('搜索操作…','Search actions…'),draw,{autocomplete:'off'})
+  const viewHeight=window.visualViewport?.height||innerHeight
+  const compact=viewHeight<600,veryCompact=viewHeight<550
+  let menu
+  function draw(){
+    closeFlyout(false,true)
+    body.replaceChildren()
+    searchable.forEach(node=>node.classList.remove('current'))
+    const query=searchBox.value.trim().toLowerCase()
+    if(query){
+      const matches=searchable.filter(node=>
+        [node.textContent,node.dataset.search,node.getAttribute('aria-label')].join(' ').toLowerCase().includes(query))
+      append(body,matches.length?matches:note(L('没有找到操作','No matching actions')))
+      $('.item:not(.unavailable)',body)?.classList.add('current')
+    }else{
+      append(body,common,
+        appearance.length||ai.length?[line(),appearance.length?submenu('type',L('外观和布局','Appearance & layout'),()=>appearance):null,
+          ai.length?submenu('bulb',L('与 AI 一起使用','Use with AI'),()=>ai):null]:null,
+        collaboration.length&&!veryCompact?[line(),compact?submenu('group',L('协作与通知','Collaboration & alerts'),()=>collaboration):collaboration]:null,
+        !veryCompact?[line(),management]:null,
+        line(),submenu('more',L('更多','More'),()=>veryCompact?[collaboration.length?[collaboration,line()]:null,management,line(),other]:other))
+    }
+    menu?.reposition()
+  }
+  draw()
+  menu=pop(r,[!short?div('page-menu-search',icon('search',15),searchBox):null,body,line(),footer],
+    {align:'right',width:290,cls:'page-menu',sheet:true,focus:!short&&!small()?searchBox:null})
 }
 async function signOut(){
   if(S.team)return S.team.logout()
@@ -363,12 +422,12 @@ function updateStatus(){
   if(!root||!S.doc)return
   const p=page()
   const warn=S.disconnected||['offline','conflict'].includes(S.status)
-  const name=!warn&&S.status==='saved'&&p?L('已编辑于 ','Edited ')+prettyTime(p.updated):statusText()
+  const name=!warn&&S.status==='saved'&&p?.updated?L('上次编辑 ','Last edited ')+editedTime(p.updated):statusText()
   const hadWarning=!!root.querySelector('.warn')
   const status=btn(null,name,(e,b)=>pop(b,[label(statusText()),S.error?note(S.error):null,
     S.disconnected&&S.store.config.authenticated?note(L('请检查网络或重新登录。','Check the connection or sign in again.')):
     S.disconnected?note(L('请检查 SSH 连接。连接恢复后会自动重试加载附件。','Check the SSH tunnel. Attachments retry on reconnect.')):note(S.store.private?L('仅此私有入口访问服务器数据。','Your workspace is saved through SSH.'):L('仅保存在当前浏览器。请定期导出备份。','Stored in this browser. Back up regularly.')),line(),
-    warn?item('refresh',L('立即重试','Retry now'),()=>{checkConnection();flush()}):null,item('download',L('导出备份','Back up'),()=>exportAll().catch(fail)),item('history',L('历史版本','Version history'),showHistory)],{align:'right'}),'btn edit-state'+(warn?' warn':''),statusText())
+    warn?item('refresh',L('立即重试','Retry now'),()=>{checkConnection();flush()}):null,item('download',L('导出备份','Back up'),()=>exportAll().catch(fail)),item('history',L('历史版本','Version history'),showHistory)],{align:'right'}),'btn edit-state'+(warn?' warn':''),[statusText(),prettyTime(p?.updated,true)].filter(Boolean).join('\n'))
   root.replaceChildren(status)
   if(hadWarning!==warn)reveal(status,0,-3,155)
 }

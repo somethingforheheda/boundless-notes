@@ -30,15 +30,20 @@ import {
   chooser,
   clean,
   elText,
+  type TabRefresh,
 } from './widgets'
 import { sourceChooser, chatPage } from './chat'
 import { appearance, face, profiles } from './agent-ui'
 import { openAgentPortraitEditor } from './portrait-editor'
 import { cfg, settings, picker, active, stream, skills, effortPicker } from './ai-config'
 
-export async function agents(tabs?: HTMLElement) {
-  const result = await ai('agents')
+export function agents(result: Data, refresh: TabRefresh) {
   cfg.agents = result.agents
+  const changeAgent = async (action: string, id: string) => {
+    Object.assign(result, await ai(action, { id }))
+    cfg.agents = result.agents
+    await refresh()
+  }
   const list = stack(),
     routines = stack()
   for (const entry of result.agents) {
@@ -70,8 +75,7 @@ export async function agents(tabs?: HTMLElement) {
           ? quiet(
               '暂停',
               async () => {
-                await ai('agent-pause', { id: entry.id })
-                await agents(tabs)
+                await changeAgent('agent-pause', entry.id)
               },
               'pause',
             )
@@ -80,7 +84,7 @@ export async function agents(tabs?: HTMLElement) {
           ? quiet(
               '运行一次',
               async () => {
-                await ai('agent-run', { id: entry.id })
+                await changeAgent('agent-run', entry.id)
                 toast('已排队，稍后查看运行记录')
               },
               'play',
@@ -119,13 +123,12 @@ export async function agents(tabs?: HTMLElement) {
         entry.owner ? quiet('设置', () => agentEditor(entry)) : null,
         entry.owner && entry.enabled && entry.trigger === 'schedule'
           ? quiet('暂停', async () => {
-              await ai('agent-pause', { id: entry.id })
-              await agents(tabs)
+              await changeAgent('agent-pause', entry.id)
             })
           : null,
         entry.owner && entry.enabled && entry.trigger !== 'manual'
           ? quiet('运行一次', async () => {
-              await ai('agent-run', { id: entry.id })
+              await changeAgent('agent-run', entry.id)
               toast('已排队，稍后查看运行记录')
             })
           : null,
@@ -148,10 +151,8 @@ export async function agents(tabs?: HTMLElement) {
       ),
     )
   }
-  box(
-    '代理与任务',
-    [
-      tabs,
+  return {
+    content: [
       row(
         flex(h('strong', '', '我的定时任务')),
         quiet('安排任务', () => agentEditor({ trigger: 'schedule' }), 'routine'),
@@ -166,13 +167,11 @@ export async function agents(tabs?: HTMLElement) {
       line(),
       row(
         flex(h('strong', '', '近期运行')),
-        quiet('刷新', () => agents(tabs), 'refresh'),
+        quiet('刷新', () => refresh(true), 'refresh'),
       ),
       log,
     ],
-    null,
-    572,
-  )
+  }
 }
 export function agentChat(id: string) {
   const a = cfg.agents.find((a: Data) => a.id === id)

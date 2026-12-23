@@ -815,7 +815,7 @@ def save(s, m, *, strict=False):
     return result
 
 
-def history(s, pid, rev=None):
+def history(s, pid, rev=None, limit=200):
     need(not s.u.public and s.role(pid) == FULL)
     if rev is not None:
         return project_page(s, historical(s.db, "pages", pid, rev))
@@ -823,7 +823,7 @@ def history(s, pid, rev=None):
         dict(r)
         for r in s.db.execute(
             """SELECT v.rev,e.label,e.stamp,u.name FROM versions v JOIN events e ON e.rev=v.rev
-        LEFT JOIN users u ON u.id=e.uid WHERE v.id=? AND v.kind='pages' ORDER BY v.rev DESC LIMIT 200""",
-            (pid,),
+        LEFT JOIN users u ON u.id=e.uid WHERE v.id=? AND v.kind='pages' ORDER BY v.rev DESC LIMIT ?""",
+            (pid, limit),
         )
     ]

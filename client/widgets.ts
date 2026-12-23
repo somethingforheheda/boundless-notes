@@ -10,6 +10,7 @@ import {
   btn,
   modal,
   modalHead,
+  append,
   select,
   input,
   fail,
@@ -131,6 +132,91 @@ export function box(
     focus,
     close,
   })
+}
+
+// Keep a read for the lifetime of one dialog. A failed read can be retried.
+export function dialogRead<T>(load: () => Promise<T>) {
+  let cached: Promise<T> | undefined
+  return (refresh = false) => {
+    if (refresh || !cached) {
+      const pending = load()
+      cached = pending
+      void pending.catch(() => {
+        if (cached === pending) cached = undefined
+      })
+    }
+    return cached
+  }
+}
+
+export type TabPanel = { content: any; footer?: any }
+export type TabRefresh = (fresh?: boolean) => Promise<void>
+
+export function tabBox(
+  names: string[],
+  initial: string,
+  title: (tab: string) => string,
+  render: (tab: string, refresh: TabRefresh, fresh: boolean) => TabPanel | Promise<TabPanel>,
+) {
+  let selected = initial,
+    revision = 0,
+    closed = false
+  const head = modalHead(title(initial))
+  const content = div('bl-stack bl-tab-content')
+  const footer = div('modal-foot')
+  footer.hidden = true
+  const buttons = names.map((name) =>
+    btn(
+      null,
+      name,
+      () => {
+        if (selected !== name) void show(name)
+      },
+      'btn',
+    ),
+  )
+  const dialog = modal([head, div('modal-body bl-stack', div('bl-tabs', buttons), content), footer], {
+    title: title(initial),
+    cls: 'bl-modal bl-tab-modal',
+    focus: false,
+    close: () => (closed = true),
+  })
+
+  async function show(tab: string, fresh = false) {
+    if (closed) return
+    selected = tab
+    const current = ++revision
+    const caption = title(tab)
+    head.querySelector('h2').textContent = caption
+    dialog.setAttribute('aria-label', caption)
+    buttons.forEach((b, i) => {
+      b.classList.toggle('active', names[i] === tab)
+      b.setAttribute('aria-pressed', String(names[i] === tab))
+    })
+    footer.hidden = true
+    footer.replaceChildren()
+    content.scrollTop = 0
+    const refresh: TabRefresh = async (force = false) => {
+      if (!closed && selected === tab) await show(tab, force)
+    }
+    try {
+      const result = render(tab, refresh, fresh)
+      if (result instanceof Promise) content.replaceChildren(sub('正在加载…'))
+      const panel = await result
+      if (closed || current !== revision) return
+      content.replaceChildren()
+      append(content, panel.content)
+      append(footer, panel.footer)
+      footer.hidden = !footer.children.length
+    } catch (error) {
+      if (closed || current !== revision) return
+      content.replaceChildren(
+        sub(error instanceof Error ? error.message : String(error)),
+        button('重试', () => show(tab, true)),
+      )
+    }
+  }
+  return show(initial)
 }
 export function personChoice(u: Person, group?: string) {
   return [

@@ -96,6 +96,7 @@ textarea.input{resize:vertical}
 .recent-pages .side-page.active{z-index:1;background:linear-gradient(var(--active),var(--active)),var(--side)}
 .side-page .side-actions{display:none;align-items:center;gap:1px}
 .side-page:hover .side-actions,.side-page:focus-within .side-actions{display:flex}
+@media(hover:hover){.side-list:has(.side-page:hover) .side-page:not(:hover) .side-actions{display:none}}
 .side-page .hover-arrow{display:none}.side-page.tree:hover .normal-icon{display:none}.side-page.tree:hover .hover-arrow{display:flex}
 .side-page .side-ico{width:21px;height:23px;border-radius:4px;display:flex;justify-content:center;align-items:center;flex-shrink:0}
 .side-ico:hover{background:var(--active)}
@@ -107,6 +108,7 @@ textarea.input{resize:vertical}
 .side-empty{font-size:13px;padding:5px 9px;color:var(--hint)}
 #main{flex:1;min-width:0;display:flex;flex-direction:column;isolation:isolate}
 #bar,.peek-bar{height:var(--bar);flex:none;display:flex;align-items:center;gap:2px;padding:0 12px 0 13px;background:var(--bg);user-select:none;z-index:5}
+#bar{container-type:inline-size}
 #bar .icon-btn,.peek-bar .icon-btn{color:var(--text)}
 .breadcrumb{display:flex;align-items:center;gap:1px;white-space:nowrap;min-width:0;overflow:hidden}
 .crumb{height:26px;padding:0 5px;gap:6px;min-width:0;max-width:225px;font-weight:470;color:var(--fg);border-radius:4px}
@@ -122,6 +124,11 @@ textarea.input{resize:vertical}
 #pop:not(:empty)::before{content:"";position:fixed;inset:0;z-index:69}
 .popover{position:fixed;z-index:70;width:260px;max-width:calc(100vw - 16px);max-height:var(--menu-height,calc(100dvh - 16px));overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:5px}
 .popover .pad,.pad{padding:6px}.popover .input{min-height:30px}.menu-scroll{overflow:auto;max-height:calc(100dvh - 112px);overscroll-behavior:contain;scrollbar-width:thin}
+.page-menu-search{display:flex;align-items:center;gap:7px;margin:3px 3px 6px;padding:0 8px;background:var(--hover);border:1px solid var(--border2);border-radius:6px;color:var(--hint)}
+.page-menu-search:focus-within{border-color:var(--line-blue)}
+.page-menu-search .input{min-width:0;min-height:30px;border:0;box-shadow:none;background:transparent;padding:4px 0}
+.page-menu-meta{display:grid;gap:3px;padding:5px 8px 6px;line-height:1.35;overflow-wrap:anywhere}
+.page-menu-date{font-size:13px;color:var(--muted)}
 [data-panel-lock]{overflow:hidden!important}
 [data-panel-lock=gutter]{scrollbar-gutter:stable}
 .popover:has(> :is(.menu-scroll,.bl-options,.emoji-grid,.rules-list)),.popover.quick-pop,.quick-pop>.quick-body{display:flex;flex-direction:column;min-height:0}
@@ -163,7 +170,8 @@ textarea.input{resize:vertical}
 .block.drop-left::after{left:0}.block.drop-right::after{right:0}
 @keyframes appear{from{opacity:0}to{opacity:1}}@keyframes modalIn{from{opacity:0;transform:translateY(5px) scale(.99)}to{opacity:1;transform:none}}
 @keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
-@media(max-width:900px){.edit-state:not(.warn),.desktop-wide{display:none}.crumb{max-width:170px}}
+@container(max-width:520px){.edit-state:not(.warn){display:none}}
+@media(max-width:900px){.desktop-wide{display:none}.crumb{max-width:170px}}
 @media(max-width:760px){
   :root{--bar:46px}
   #sidebar,#workspace.closed.float #sidebar{position:fixed;left:0;top:0;border-radius:0;height:100dvh;width:min(86vw,312px);box-shadow:var(--big-shadow)}
