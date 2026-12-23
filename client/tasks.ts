@@ -103,6 +103,12 @@ export function agents(result: Data, refresh: TabRefresh) {
           h('strong', '', entry.name),
           entry.description ? sub(entry.description) : null,
           sub(
+            entry.fixed
+              ? '限定来源 · ' + entry.pages.length + ' 页和 ' + entry.dbs.length + ' 个数据库'
+              : '按对话选取来源',
+            entry.allowEdits === false ? ' · 只读' : ' · 修改前确认',
+          ),
+          sub(
             entry.owner && entry.trigger === 'schedule'
               ? (entry.enabled ? '下次运行 · ' + new Date(entry.next).toLocaleString() : '已暂停') +
                   ' · ' +
@@ -116,12 +122,14 @@ export function agents(result: Data, refresh: TabRefresh) {
               : entry.owner
                 ? entry.enabled && entry.trigger !== 'manual'
                   ? '自动运行中 · 使用创建者自己的模型'
-                  : '手动运行'
+                  : entry.trigger === 'manual'
+                    ? '手动运行'
+                    : '已暂停'
                 : '共享 · 使用自己的模型',
           ),
         ),
         entry.owner ? quiet('设置', () => agentEditor(entry)) : null,
-        entry.owner && entry.enabled && entry.trigger === 'schedule'
+        entry.owner && entry.enabled && entry.trigger !== 'manual'
           ? quiet('暂停', async () => {
               await changeAgent('agent-pause', entry.id)
             })
@@ -139,6 +147,29 @@ export function agents(result: Data, refresh: TabRefresh) {
   if (!list.children.length)
     list.append(div('bl-tip', '为常用任务保存指令与来源。可以让代理在指定时间或记录变化时生成私有草稿。'))
   const log = stack()
+  const outcomes: Data = {
+    running: '执行中',
+    done: '已完成',
+    pending: '待确认',
+    failed: '未完成',
+    cancelled: '已取消',
+    interrupted: '已中断',
+    approved: '已执行',
+    applied: '已执行',
+    discarded: '已放弃',
+    expired: '已过期',
+    undone: '已撤销',
+  }
+  for (const run of result.runs || []) {
+    log.append(
+      row(
+        flex(run.name, sub(run.actor, ' · ', prettyTime(run.created, true))),
+        badge(outcomes[run.status] || '未完成'),
+        run.chat ? quiet('查看对话', () => chatPage(run.chat)) : null,
+      ),
+    )
+  }
+  if (log.children.length && result.jobs.length) log.append(line(), sub('自动任务'))
   for (const job of result.jobs) {
     const status = ({ running: '执行中', queued: '排队中', failed: '未完成', done: '已完成' } as Data)[
       job.status
@@ -176,7 +207,15 @@ export function agents(result: Data, refresh: TabRefresh) {
 export function agentChat(id: string) {
   const a = cfg.agents.find((a: Data) => a.id === id)
   if (!a) return toast('无权使用这个代理')
-  return chatPage('', false, { agent: id, pages: a.pages, dbs: a.dbs, model: a.model, provider: a.provider })
+  return chatPage('', false, {
+    agent: id,
+    pages: a.pages,
+    dbs: a.dbs,
+    wholePage: a.fixed && a.pages?.length === 1 ? a.pages[0] : undefined,
+    model: a.model,
+    provider: a.provider,
+    reasoningEffort: a.reasoningEffort,
+  })
 }
 export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
   const routine = a?.trigger === 'schedule' && (!a?.id || a.routine === true)
@@ -312,6 +351,63 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       ? { provider: a.provider, model: a.model, reasoningEffort: a.reasoningEffort }
       : active('agent')
   const members = new Set<string>(a?.members || [])
+  const editors = new Set<string>(a?.editors || (a?.fixed ? [] : a?.members || []))
+  const events = new Set<string>(a?.events || [])
+  let fixed = !!a?.fixed
+  let allowEdits = a?.allowEdits !== false
+  const permissions = stack()
+  const sharing = h('details', 'bl-share-skill')
+  function drawPermissions() {
+    if (routine) return
+    permissions.replaceChildren(
+      check('仅允许访问指定来源', fixed, (on: boolean) => {
+        fixed = on
+        if (on) allowEdits = false
+        drawPermissions()
+      }),
+      sub(
+        fixed
+          ? '只允许访问勾选的页面和数据库。每次运行还会核对使用者当前的权限。'
+          : '使用者可自行选择来源。共享时仅分享指令，不包含你选择的页面或数据库。',
+      ),
+      check('允许提议修改，每次写入前由使用者确认', allowEdits, (on: boolean) => {
+        allowEdits = on
+        drawPermissions()
+      }),
+    )
+    const others = S.team.info.people.filter(
+      (u: Person) =>
+        ['owner', 'admin', 'member'].includes(u.kind) && u.id !== S.team.info.user.id && !u.disabled,
+    )
+    const heading = h('summary', '', '共享代理 · ' + members.size)
+    const choices = [
+      ['none', '不共享'],
+      ['read', '只读', { icon: 'eye' }],
+    ]
+    if (allowEdits) choices.push(['write', '可提议修改', { icon: 'pen' }])
+    sharing.replaceChildren(
+      heading,
+      sub('成员可查看指令，使用自己的模型和额度。你只能查看成员的运行状态。请勿在指令中填写密钥。'),
+      ...others.map((u: Person) =>
+        row(
+          flex(u.name),
+          chooser(
+            choices,
+            members.has(u.id) ? (allowEdits && editors.has(u.id) ? 'write' : 'read') : 'none',
+            (role: string) => {
+              if (role !== 'none') members.add(u.id)
+              else members.delete(u.id)
+              if (role === 'write') editors.add(u.id)
+              else editors.delete(u.id)
+              heading.textContent = '共享代理 · ' + members.size
+            },
+            u.name + ' 的代理权限',
+          ),
+        ),
+      ),
+      ...(!others.length ? [sub('暂无可共享的工作区成员')] : []),
+    )
+  }
   const opts = stack(),
     sources = stack(),
     model = stack()
@@ -329,8 +425,11 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
   const save = async () => {
     const when = trigger.value
     if (!name.value.trim() || !instr.value.trim()) return toast('请填写名称和任务指令')
-    if (when === 'schedule') {
-      if (!Number.isFinite(Date.parse(next.value)) || Date.parse(next.value) <= Date.now())
+    if (when === 'schedule' || fixed) {
+      if (
+        when === 'schedule' &&
+        (!Number.isFinite(Date.parse(next.value)) || Date.parse(next.value) <= Date.now())
+      )
         return toast('请选择将来的首次执行时间')
       if (!pages.size && !dbs.size) return toast('请先选择任务来源')
       if (
@@ -350,6 +449,10 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       pages: [...pages],
       dbs: [...dbs],
       members: [...members],
+      fixed,
+      allowEdits,
+      editors: allowEdits ? [...editors] : [],
+      events: when === 'manual' || routine ? [] : [...events].filter((id) => id !== when),
       ...profile,
       trigger: when,
       routine,
@@ -376,12 +479,36 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       nextRun()
       opts.append(timing, scheduleHint)
     }
+    if (!routine && trigger.value !== 'manual') {
+      const heading = h('summary', '', '附加触发事件')
+      const countEvents = () => {
+        heading.textContent = '附加触发事件 · ' + [...events].filter((id) => id !== trigger.value).length
+      }
+      countEvents()
+      opts.append(
+        h(
+          'details',
+          'bl-share-skill',
+          heading,
+          ...opt
+            .slice(2)
+            .filter(([key]) => key !== trigger.value)
+            .map(([key, label]) =>
+              check(String(label), events.has(String(key)), (on: boolean) => {
+                if (on) events.add(String(key))
+                else events.delete(String(key))
+                countEvents()
+              }),
+            ),
+        ),
+      )
+    }
     if (trigger.value !== 'manual')
       opts.append(
         enabled,
         field('24 小时模型请求上限', budget),
         sub(
-          '只读你指定且有完全访问权限的来源，结果在私人对话中。匿名操作不会触发任务。一次运行可能会调用多轮模型。',
+          '自动任务只读你指定且有完全访问权限的来源，结果仅对你可见。只有你本人的操作能触发事件。一次运行可能调用多轮模型。',
         ),
       )
     sources.replaceChildren(
@@ -397,7 +524,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
               open()
             },
             open,
-            trigger.value !== 'manual',
+            fixed || trigger.value !== 'manual',
           )
         }),
       ),
@@ -423,23 +550,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
   }
   function open() {
     draw()
-    const others = S.team.info.people.filter(
-      (u: Person) => u.kind !== 'guest' && u.id !== S.team.info.user.id && !u.disabled,
-    )
-    const heading = h('summary', '', '与成员共享指令 · ' + members.size)
-    const sharing = h(
-      'details',
-      'bl-share-skill',
-      heading,
-      sub('其他成员看到共享指令，使用各自的模型和来源。请勿在指令里填写凭据。'),
-      ...others.map((u: Person) =>
-        check(u.name, members.has(u.id), (on: boolean) => {
-          if (on) members.add(u.id)
-          else members.delete(u.id)
-          heading.textContent = '与成员共享指令 · ' + members.size
-        }),
-      ),
-    )
+    drawPermissions()
     const submit = action(submitLabel(), save)
     enabled.onchange = () => {
       submit.textContent = submitLabel()
@@ -454,11 +565,13 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
         routine ? null : field('简介', description),
         field(routine ? '每次执行的内容' : '指令', instr),
         a?.partialSource ? sub('临时选区、文件和受限页面不会自动加入定时任务。请核对下方的固定来源。') : null,
+        routine ? null : permissions,
         sources,
+        routine ? null : sharing,
         model,
         routine ? null : row(flex('触发方式'), trigger),
         opts,
-        routine ? null : sharing,
+        !routine && a?.subject ? sub('代理标识 · ' + a.subject) : null,
       ],
       [
         a?.id ? quiet('删除', deleteAgent) : null,

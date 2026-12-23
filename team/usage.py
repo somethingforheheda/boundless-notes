@@ -1,6 +1,7 @@
 """Reserve one unit immediately before an authenticated model request can leave."""
 
-from .access import DAY, account
+from . import shared_agents
+from .access import DAY, Scope, account
 from .core import load, meta, need, now
 
 
@@ -13,7 +14,18 @@ def count(db, user, agent=None):
     return db.execute(sql, params).fetchone()[0]
 
 
-def guard(site, db, actor, provider, category, *, automatic=None, version=None, check_access=False):
+def guard(
+    site,
+    db,
+    actor,
+    provider,
+    category,
+    *,
+    automatic=None,
+    version=None,
+    check_access=False,
+    agent_binding=None,
+):
     epoch = meta(db, "access")
 
     def reserve():
@@ -30,6 +42,9 @@ def guard(site, db, actor, provider, category, *, automatic=None, version=None, 
                 )
             if check_access:
                 need(epoch == meta(data, "access"), "权限已变化，请重新核对来源", 409)
+            if agent_binding:
+                # Account, agent grant, provider, and budget all share this transaction.
+                shared_agents.recheck(Scope(data, active), agent_binding)
             if provider:
                 record = data.execute(
                     "SELECT updated FROM providers WHERE id=? AND user=?", (provider, actor.id)

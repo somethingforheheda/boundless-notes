@@ -815,7 +815,10 @@ export class Sync {
         sel = getSelection()
       const msg: Data = { user: this.info.user.id, page: S.team.ai.inChatPage() ? '' : editing()?.id || '' }
       if (c && c.id === msg.page)
-        Object.assign(msg, { block: c.block, start: c.index, end: c.index + (sel?.toString().length || 0) })
+        Object.assign(msg, { block: c.block || '_title', start: c.index, end: c.index + (sel?.toString().length || 0) })
+      const active = document.activeElement
+      const row = active?.closest<HTMLElement>('.db-row[data-row]')?.dataset.row
+      if (row || (active?.closest('#pop .cell-input') && S.cell?.p)) msg.row = row || S.cell.p
       this.socket.send(JSON.stringify(msg))
     }, 65)
   }

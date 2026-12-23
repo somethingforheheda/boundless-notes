@@ -249,8 +249,9 @@ try {
   rows.splice(119, 0, 'Untitled,,,未开始')
   const csv = ['任务,数量,单价,状态', ...rows].join('\n')
   await page.locator('#bar [aria-label="更多操作"]').click()
+  await page.locator('#pop .submenu-trigger').filter({ hasText: /^更多$/ }).hover()
   await page
-    .locator('#pop .item')
+    .locator('#pop .submenu-pop .item')
     .filter({ hasText: /^导入$/ })
     .click()
   const choosing = page.waitForEvent('filechooser')

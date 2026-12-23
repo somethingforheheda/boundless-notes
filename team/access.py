@@ -294,6 +294,9 @@ def manage(db, u, cmd, m):
                 db.execute("DELETE FROM membership WHERE user=?", (target,))
                 db.execute("DELETE FROM links WHERE creator=?", (target,))
                 db.execute("DELETE FROM invites WHERE creator=?", (target,))
+        if cmd=="disable" or m.get("kind")=="guest":
+            for tbl in ("oauth_codes","oauth_tokens","mcp_grants","apikeys"):
+                db.execute("DELETE FROM "+tbl+" WHERE user=?", (target,))
     elif cmd == "space":
         need(u.member)
         sid = m.get("id")

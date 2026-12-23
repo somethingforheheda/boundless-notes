@@ -646,7 +646,7 @@ def prefs(site, db, u, cmd, m):
     return dict(providers=lists(db, u.id), defaults=settings(db, u.id), usage=count(db, u.id))
 
 
-def gateway(site, db, u, m, kind="chat", automatic=None):
+def gateway(site, db, u, m, kind="chat", automatic=None, *, agent_binding=None):
     cfg = settings(db, u.id)
     default = cfg.get(kind) or ((cfg.get("chat") or cfg.get("agent")) if kind != "audio" else None) or {}
     pid = m.get("provider") or default.get("provider")
@@ -666,6 +666,7 @@ def gateway(site, db, u, m, kind="chat", automatic=None):
         pid,
         kind,
         automatic=automatic,
+        agent_binding=agent_binding,
         version=version,
         check_access=bool(
             automatic or m.get("chat") or m.get("originPage") or m.get("pages") or m.get("dbs")

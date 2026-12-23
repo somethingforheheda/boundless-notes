@@ -233,6 +233,9 @@ class Site:
         self.origin = origin
         self.secure = origin.startswith("https://")
         self.lab = lab
+        self.remote_mcp = os.environ.get("BOUNDLESS_REMOTE_MCP", "1") != "0" and (
+            lab or self.secure or origin.startswith(("http://127.0.0.1:", "http://localhost:"))
+        )
         self.root = folder
         self.catalog = None
         self.catalog_lock = Lock()
@@ -254,7 +257,10 @@ class Site:
             400,
         )
         with self.db() as db:
-            db.executescript(SCHEMA)
+            from . import oauth, connections, shared_agents, tool_policy
+
+            db.executescript(SCHEMA + oauth.SCHEMA + connections.SCHEMA + tool_policy.SCHEMA)
+            shared_agents.init(db)
         self.store = Store(folder / "files")
         # The local key is separate from the SQLite database. Deployments may supply a managed secret.
         self.key_lock = Lock()
@@ -270,6 +276,7 @@ class Site:
                 ("links", "url"),
                 ("plans", "data"),
                 ("ai_undo", "data"),
+                ("mcp_actions", "data"),
             ]:
                 row = db.execute("SELECT " + col + " FROM " + name + " LIMIT 1").fetchone()
                 if row:

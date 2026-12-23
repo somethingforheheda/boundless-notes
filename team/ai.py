@@ -10,6 +10,7 @@ from starlette.routing import Route
 
 import notebook_api as notes
 
+from . import shared_agents
 from .access import Scope
 from .agents import (
     Proposal,
@@ -22,8 +23,8 @@ from .agents import (
     undo,
 )
 from .ai_edits import allow_reuse, permissions, request_kind, rewrite_request
-from .ai_review import BUSY, busy_page, mode_for, review_reason
-from .automation import available, fire, list_agents, manage, queue
+from .ai_review import mode_for, review_reason
+from .automation import fire, list_agents, manage, queue
 from .chat_trace import HEADER, Attempt
 from .conversation import Conversation
 from .core import Problem, dump, ident, load, need, now, text, uid
@@ -116,7 +117,6 @@ def local(site, db, u, cmd, m):
         need(
             isinstance(pages, list) and 0 < len(pages) <= 1000 and all(ident(k) and s.ai_ok(k) for k in pages)
         )
-        need(not busy_page(site, s, pages), BUSY, 409)
         return {"ok": True}
     if cmd == "review-result":
         key = m.get("runId")
@@ -180,6 +180,7 @@ def local(site, db, u, cmd, m):
             "DELETE FROM job_notices WHERE chat IN (SELECT id FROM chats WHERE user=? AND id=?)",
             (u.id, m.get("id")),
         )
+        db.execute("UPDATE agent_runs SET chat=NULL WHERE chat=? AND runner=?", (m.get("id"), u.id))
         db.execute("DELETE FROM chats WHERE id=? AND user=?", (m.get("id"), u.id))
     if cmd == "edit-chat":
         if "name" in m:
@@ -244,9 +245,17 @@ def content_messages(db, u, site, m, s):
     selected = text(m.get("selected", ""), 180000, True)
     need((skill and selected) or query.strip(), "请输入指令或选择内容", 422)
     prior = chat_get(site, db, u, m["chat"]) if m.get("chat") else []
+    binding = None
+    previous_count = len(prior)
+    if m.get("agent"):
+        binding, instructions, prior = shared_agents.prepare(s, m, prior)
+        instruction += "\n" + instructions
     # A conversation is a continuous thread. Preserve an older client's explicit
     # opt-out, but no separate history flag is required by current clients.
     thread = Conversation(prior if m.get("continue", True) is not False else [], s, query)
+    thread.agent_binding = binding
+    if len(prior) < previous_count and m.get("continue", True) is not False:
+        thread.restricted = True
     history = thread.context
     m["continue"] = bool(history)
     materials = {}
@@ -281,9 +290,6 @@ def content_messages(db, u, site, m, s):
     if m.get("originPage"):
         need(ident(m["originPage"]) and s.ai_ok(m["originPage"]), "此页已关闭向外部模型发送内容")
     citations = []
-    if m.get("agent"):
-        _, cfg = available(db, u, m["agent"])
-        instruction += "\n" + cfg["instruction"]
     memory = BASE + "\n" + instruction + "\n" + skill
     if m.get("research") is True:
         need(agent and m.get("approval") == "readonly", "深度剖析仅支持只读模式", 422)
@@ -292,10 +298,7 @@ def content_messages(db, u, site, m, s):
     if agent and not m.get("search"):
         approval = mode_for(m, u, prefs_now, s)
         need(isinstance(pages, list) and len(pages) <= 40 and all(ident(k) for k in pages))
-        active = [whole, m.get("originPage")]
-        if not any(active):
-            need(isinstance(dbs, list) and len(dbs) <= 20 and all(ident(k) for k in dbs))
-            active = pages + [s.dbs[k]["page"] for k in dbs if k in s.dbs and s.db_role(k)]
+        need(isinstance(dbs, list) and len(dbs) <= 20 and all(ident(k) for k in dbs))
         if (
             whole
             and re.match(
@@ -311,15 +314,6 @@ def content_messages(db, u, site, m, s):
         ):
             approval = "readonly"
             design = False
-        if busy_page(site, s, active):
-            if approval != "readonly":
-                m["transientReadOnly"] = True
-            approval = "readonly"
-            design = False
-            m["collaborating"] = True
-            instruction += (
-                "\nOther people are on this page. Read only. If asked to edit explain why editing is paused."
-            )
         if approval in ("review", "page") and m.get("runId") is not None:
             need(ident(m["runId"]), "无效的任务编号", 422)
             need(not reviewed(db, u, m["runId"]), "这项任务已执行，请从对话历史查看", 409)
@@ -405,6 +399,8 @@ def content_messages(db, u, site, m, s):
                     }
         elif m.get("search"):
             need(False, "请先选择要检索的笔记或数据库", 422)
+    if plan and binding:
+        plan.attach_agent(binding)
     data = {"任务": query}
     if whole:
         data["当前页面ID"] = whole
@@ -451,7 +447,9 @@ def reviewed(db, u, key):
     ).fetchone()
 
 
-async def execute(site, r, u, m, gw, messages, plan, instruction, query, citations, thread, *, attempt=None):
+async def execute(
+    site, r, u, m, gw, messages, plan, instruction, query, citations, thread, *, attempt=None, agent_run=None
+):
     answer = ""
     token = None
     applied = False
@@ -460,10 +458,12 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
 
     def failed(state, code=None):
         nonlocal reported
-        if attempt and not reported:
+        if (attempt or agent_run) and not reported:
             reported = True
             with site.db(True) as db:
-                attempt.finish(db, state, code=code, gw=gw, thread=thread, activity=activity, plan=plan)
+                shared_agents.finish(db, agent_run, state)
+                if attempt:
+                    attempt.finish(db, state, code=code, gw=gw, thread=thread, activity=activity, plan=plan)
 
     def packet(key, value):
         return (dump({key: value}) + "\n").encode()
@@ -494,8 +494,6 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
                         count=len(plan.block_ids) or len(plan.doc["pages"][plan.whole]["blocks"]),
                     )
                 )
-            if m.get("collaborating"):
-                yield step(dict(kind="sources", label="其他人正在此页协作，AI 暂时只读"))
             if plan.skipped:
                 yield step(
                     dict(kind="sources", label=f"已跳过 {plan.skipped} 条受保护记录", count=plan.skipped)
@@ -554,6 +552,8 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
             need(active_user.id == u.id)
             u = active_user
             s = Scope(db, u)
+            binding = getattr(thread, "agent_binding", None)
+            shared_agents.recheck(s, binding)
             if plan:
                 citations = plan.citations
             citations = [i for i in citations if s.ai_ok(i["page"])]
@@ -578,8 +578,6 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
                 policy = mode_for(m, u, settings(db, u.id), s)
                 if policy == "readonly":
                     need(not plan.operations, "当前账号已切换为只读")
-                if m.get("agent"):
-                    available(db, u, m["agent"])
                 card = plan.persist(site, s)
                 result["plan"] = card
                 if card:
@@ -656,6 +654,7 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
                         plan=result.get("plan"),
                         activity=activity,
                         agent=m.get("agent"),
+                        agentVersion=binding["version"] if binding else None,
                         mode=m.get("mode", "chat"),
                         readonly=bool(plan and plan.approval == "readonly"),
                         transientReadOnly=bool(
@@ -668,6 +667,7 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
                     db.execute(
                         "INSERT INTO plan_chat VALUES(?,?,?)", (result["plan"]["id"], u.id, result["chat"])
                     )
+            shared_agents.finish(db, agent_run, "done", result)
             if attempt:
                 attempt.finish(db, "done", gw=gw, thread=thread, activity=activity, plan=plan)
         reported = True
@@ -706,8 +706,11 @@ async def endpoint(r):
                 attempt = Attempt.begin(db, u, m, kind) if m.get("remember") else None
                 headers = {HEADER: attempt.chat} if attempt else {}
                 try:
-                    gw = gateway(site, db, u, m, kind)
                     args = content_messages(db, u, site, m, Scope(db, u))
+                    gw = gateway(site, db, u, m, kind, agent_binding=args[-1].agent_binding)
+                    agent_run = None
+                    if m.get("agent"):
+                        agent_run = shared_agents.record(db, u, m["agent"])
                 except Problem as exc:
                     if not attempt:
                         raise
@@ -718,7 +721,7 @@ async def endpoint(r):
                         headers=headers,
                     )
                 return StreamingResponse(
-                    execute(site, r, u, m, gw, *args, attempt=attempt),
+                    execute(site, r, u, m, gw, *args, attempt=attempt, agent_run=agent_run),
                     media_type="application/x-ndjson",
                     headers={**headers, "X-Accel-Buffering": "no"},
                 )

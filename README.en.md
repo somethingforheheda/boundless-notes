@@ -113,11 +113,11 @@ In **AI & Models**, add a provider and check the Base URL before entering your A
 | Compare notes | Type `@` to reference a page. Open the reference without losing the conversation. |
 | Keep editing | Remember approval for one page within the same account and chat. Simple text edits on that page can then proceed without repeated prompts. |
 
-While another member or anonymous visitor is on the same page, AI can answer questions but cannot edit it. Your previous approval setting resumes when they leave. Model settings, keys and conversations are private to each account. Anonymous visitors cannot use built-in AI.
+AI and MCP can edit separate blocks while other people work on the same page. A conflicting write stops for review. Model settings, keys and conversations are private to each account. Anonymous visitors cannot use built-in AI.
 
 ### MCP and the command line
 
-External MCP clients need a [personal token for the team edition](docs/team.md). The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
+For the team edition, open Settings → MCP, copy the HTTPS endpoint and sign in to grant access to selected pages and databases. Review writes and revoke each connection independently. [Remote MCP and personal tokens](docs/remote-mcp.md). The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
 
 ```sh
 python3 -B boundless.py info

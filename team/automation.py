@@ -4,10 +4,11 @@ import asyncio
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import shared_agents
 from .access import Scope, account
 from .agents import Proposal, run_agent
 from .chat_trace import expire
-from .core import FULL, Problem, dump, load, need, now, text, uid
+from .core import FULL, Problem, audit, dump, ident, load, need, now, text, uid
 from .portraits import RECIPE
 from .providers import gateway, reasoning_effort
 from .social import notify
@@ -49,22 +50,21 @@ def next_schedule(cfg, stamp):
 
 
 def available(db, u, key):
-    r = db.execute("SELECT * FROM agents WHERE id=?", (key,)).fetchone()
-    need(r and u.member)
-    cfg = load(r["settings"])
-    need(r["user"] == u.id or u.id in cfg.get("members", []))
-    return r, cfg
+    return shared_agents.authorize(db, u, key)
 
 
 def list_agents(db, u):
     if not u.member:
         return []
     out = []
-    for r in db.execute("SELECT * FROM agents ORDER BY updated DESC"):
+    scope = None
+    for r in db.execute("""SELECT a.* FROM agents a JOIN users u ON a.user=u.id
+                          WHERE u.disabled=0 AND u.kind IN ('member','admin','owner') ORDER BY a.updated DESC"""):
         cfg = load(r["settings"])
         if r["user"] == u.id:
-            out.append(dict(id=r["id"], owner=True, name=r["name"], **cfg))
+            out.append(dict(id=r["id"], owner=True, subject="agent:" + r["id"], name=r["name"], **cfg))
         elif u.id in cfg.get("members", []):
+            scope = scope or Scope(db, u)
             out.append(
                 dict(
                     id=r["id"],
@@ -73,6 +73,7 @@ def list_agents(db, u):
                     description=cfg.get("description", ""),
                     instruction=cfg["instruction"],
                     avatar=cfg.get("avatar", "classic"),
+                    **shared_agents.policy(scope, r, cfg),
                 )
             )
     return out
@@ -100,11 +101,14 @@ def manage(site, s, cmd, m):
     if m.get("id"):
         r, old = available(db, u, key)
         need(r["user"] == u.id)
+    if cmd in ("agent-run", "agent-delete", "agent-pause"):
+        need(m.get("id"), "请指定代理", 422)
     if cmd == "agent-pause":
         need(m.get("id") and old["trigger"] != "manual")
         old["enabled"] = False
         db.execute(
-            "UPDATE agents SET settings=?,updated=? WHERE id=? AND user=?", (dump(old), now(), key, u.id)
+            "UPDATE agents SET settings=?,updated=? WHERE id=? AND user=?",
+            (dump(old), max(now(), r["updated"] + 1), key, u.id),
         )
         db.execute(
             "UPDATE jobs SET status='failed',info='任务已暂停',done=? WHERE agent=? AND status='queued'",
@@ -117,18 +121,28 @@ def manage(site, s, cmd, m):
         pages = m.get("pages", [])
         dbs = m.get("dbs", [])
         need(isinstance(pages, list) and isinstance(dbs, list) and len(pages) <= 25 and len(dbs) <= 4)
-        need(all(s.role(pid) for pid in pages) and all(s.db_role(i) for i in dbs))
+        need(all(ident(pid) and s.role(pid) for pid in pages) and all(ident(i) and s.db_role(i) for i in dbs))
+        pages, dbs = list(dict.fromkeys(pages)), list(dict.fromkeys(dbs))
         trigger = m.get("trigger", "manual")
         need(trigger in ("manual", "comment", "record", "change", "schedule", "mention", "meeting"))
+        events = m.get("events", [])
+        need(
+            isinstance(events, list)
+            and all(e in ("comment", "mention", "change", "record", "meeting") for e in events),
+            "不支持该触发事件",
+            422,
+        )
+        events = list(dict.fromkeys(e for e in events if e != trigger))
+        need(not events or (trigger != "manual" and not m.get("routine")), "请为事件选择自动运行方式", 422)
         if trigger != "manual":
             need(pages or dbs, "自动任务需明确指定来源", 422)
             need(
                 all(s.role(pid) == FULL for pid in pages) and all(s.db_role(i) == FULL for i in dbs),
                 "自动运行仅适用于你有完全访问权限的来源",
             )
-        if trigger == "record":
+        if "record" in [trigger, *events]:
             need(dbs, "请指定一个数据库", 422)
-        if trigger in ("comment", "mention", "meeting"):
+        if {trigger, *events} & {"comment", "mention", "meeting"}:
             need(pages, "请指定一个页面", 422)
         enabled = bool(m.get("enabled", False))
         interval = m.get("interval", 1440)
@@ -136,11 +150,43 @@ def manage(site, s, cmd, m):
         schedule = m.get("next") or now() + interval * 60000
         need(type(schedule) == int and 0 < schedule < 253402300799000)
         members = m.get("members", [])
-        need(isinstance(members, list) and all(account(db, i).member for i in members))
+        need(
+            isinstance(members, list) and len(members) <= 500 and all(ident(i) and i != u.id for i in members)
+        )
+        if members:
+            active = {
+                r[0]
+                for r in db.execute(
+                    "SELECT id FROM users WHERE disabled=0 AND kind IN ('owner','admin','member')"
+                )
+            }
+            need(set(members) <= active, "请选择有效的工作区成员")
+        members = list(dict.fromkeys(members))
+        fixed = m.get("fixed", bool(members and (pages or dbs)))
+        need(type(fixed) is bool, "请确认代理的访问范围", 422)
+        editors = m.get("editors", [] if fixed else members)
+        need(
+            isinstance(editors, list) and len(editors) <= len(members) and all(i in members for i in editors),
+            "可编辑成员必须在共享名单中",
+            422,
+        )
+        if fixed:
+            need(pages or dbs, "请先为代理指定来源", 422)
+            need(
+                all(s.role(pid) == FULL and s.ai_ok(pid) for pid in pages)
+                and all(s.db_role(did) == FULL and s.ai_ok(s.dbs[did]["page"]) for did in dbs),
+                "固定来源需有完全访问权限且允许 AI 读取",
+            )
+        allow_edits = m.get("allowEdits", not fixed) is True
         daily = m.get("dailyLimit", 30)
         need(type(daily) == int and 1 <= daily <= 10000, "自动任务上限应为 1 至 10000 次", 422)
         cfg = dict(
             avatar=avatar,
+            version=uid(),
+            fixed=fixed,
+            allowEdits=allow_edits,
+            editors=list(dict.fromkeys(editors)) if allow_edits else [],
+            events=events,
             dailyLimit=daily,
             instruction=text(m.get("instruction"), 6000),
             trigger=trigger,
@@ -180,13 +226,25 @@ def manage(site, s, cmd, m):
             cfg["provider_ver"] = db.execute(
                 "SELECT updated FROM providers WHERE user=? AND id=?", (u.id, cfg["provider"])
             ).fetchone()[0]
-        db.execute("INSERT OR REPLACE INTO agents VALUES(?,?,?,?,?)", (key, u.id, name, dump(cfg), now()))
+        # Never spend the new model budget on a queued job created under a prior policy.
+        if m.get("id"):
+            db.execute(
+                "UPDATE jobs SET status='failed',info='配置已变更，请重新运行',done=? WHERE agent=? AND status='queued'",
+                (now(), key),
+            )
+        db.execute(
+            "INSERT OR REPLACE INTO agents VALUES(?,?,?,?,?)",
+            (key, u.id, name, dump(cfg), max(now(), r["updated"] + 1) if m.get("id") else now()),
+        )
     if cmd == "agent-delete":
         db.execute("DELETE FROM agents WHERE user=? AND id=?", (u.id, key))
         db.execute("DELETE FROM jobs WHERE agent=?", (key,))
+        db.execute("DELETE FROM agent_runs WHERE agent=?", (key,))
     if cmd == "agent-run":
         need(old.get("enabled") and old["trigger"] != "manual", "请先开启自动任务", 422)
         need(enqueue(db, key, now()), "任务正在进行或本小时运行次数过多", 429)
+    if cmd != "agents":
+        audit(db, u, cmd, key)
     jobs = []
     for r in db.execute(
         """SELECT j.*,a.name FROM jobs j JOIN agents a ON j.agent=a.id
@@ -194,7 +252,7 @@ def manage(site, s, cmd, m):
         (u.id,),
     ):
         jobs.append(dict(r))
-    return {"agents": list_agents(db, u), "jobs": jobs, "id": key}
+    return {"agents": list_agents(db, u), "jobs": jobs, "runs": shared_agents.recent(db, u), "id": key}
 
 
 def fire(db, u, cmd, m):
@@ -206,24 +264,26 @@ def fire(db, u, cmd, m):
         cfg = load(row["settings"])
         if not cfg["enabled"]:
             continue
-        trigger = cfg["trigger"]
+        events = {cfg["trigger"], *cfg.get("events", [])}
         pids = set(cfg["pages"])
         matches = (
             cmd == "comment"
             and m.get("page") in pids
-            and (trigger == "comment" or trigger == "mention" and "@" + row["name"] in m.get("body", ""))
+            and ("comment" in events or "mention" in events and "@" + row["name"] in m.get("body", ""))
         )
-        if cmd == "commit" and trigger in ("change", "record", "meeting"):
+        if cmd == "commit":
+            if "meeting" in events and m.get("meeting") in pids:
+                matches = True
+            if "change" in events and set(delta.get("dbs", {})).intersection(cfg["dbs"]):
+                matches = True
             for pid, p in delta.get("pages", {}).items():
                 if not p:
                     continue
-                new = pid not in m.get("versions", {}).get("pages", {})
-                if p.get("db") in cfg["dbs"] and (new or trigger == "change"):
+                new = not m.get("versions", {}).get("pages", {}).get(pid)
+                if p.get("db") in cfg["dbs"] and (new and "record" in events or "change" in events):
                     matches = True
-                if pid in pids and trigger == "change":
+                if pid in pids and "change" in events:
                     matches = True
-            if trigger == "meeting":
-                matches = m.get("meeting") in pids
         if matches:
             enqueue(db, row["id"], now())
 
@@ -240,7 +300,7 @@ def pickup(site):
                 enqueue(db, r["id"], stamp)
                 cfg["next"] = next_schedule(cfg, stamp)
                 db.execute("UPDATE agents SET settings=? WHERE id=?", (dump(cfg), r["id"]))
-        job = db.execute("""SELECT j.id,j.agent,a.user FROM jobs j JOIN agents a ON a.id=j.agent
+        job = db.execute("""SELECT j.id,j.agent,a.user,a.updated FROM jobs j JOIN agents a ON a.id=j.agent
                           WHERE j.status='queued' ORDER BY j.created LIMIT 1""").fetchone()
         if job:
             db.execute("UPDATE jobs SET status='running' WHERE id=?", (job["id"],))
@@ -252,14 +312,10 @@ async def work(site, job):
         with site.db() as db:
             u = account(db, job["user"])
             row, cfg = available(db, u, job["agent"])
-            need(cfg["enabled"], "代理已暂停")
+            need(row["updated"] == job["updated"], "任务配置已变化，请重新运行")
             s = Scope(db, u)
-            need(
-                all(s.role(x) == FULL for x in cfg["pages"])
-                and all(s.db_role(x) == FULL for x in cfg["dbs"]),
-                "访问权限已经变化，请核对来源",
-            )
-            gw = gateway(site, db, u, cfg, "agent", automatic=row)
+            binding = shared_agents.bind(s, row, cfg, automatic=True)
+            gw = gateway(site, db, u, cfg, "agent", automatic=row, agent_binding=binding)
             need(
                 cfg["provider_ver"]
                 == db.execute(
@@ -269,6 +325,7 @@ async def work(site, job):
             )
             focus = cfg["pages"][0] if cfg.get("routine") and len(cfg["pages"]) == 1 else None
             plan = Proposal(s, cfg["pages"], cfg["dbs"], False, whole=focus)
+            plan.attach_agent(binding)
             # Content edited by public visitors must not automatically authorize an external request.
             for group in plan.versions.values():
                 for rev in group.values():
@@ -283,13 +340,22 @@ async def work(site, job):
             latest, check = available(db, u, row["id"])
             need(check["enabled"] and latest["updated"] == row["updated"], "运行期间设置已经变化")
             s = Scope(db, u)
-            need(
-                all(s.role(i) == FULL for i in cfg["pages"]) and all(s.db_role(i) == FULL for i in cfg["dbs"])
-            )
+            shared_agents.recheck(s, binding)
+            need(plan.access == s.access, "来源权限已变化，请重新运行")
             key = uid()
             messages = [
                 {"role": "user", "text": cfg["instruction"]},
-                {"role": "assistant", "text": answer, "sources": list(dict.fromkeys(plan.read))},
+                {
+                    "role": "assistant",
+                    "text": answer,
+                    "sources": list(dict.fromkeys(plan.read)),
+                    "historySources": list(
+                        dict.fromkeys([*cfg["pages"], *(s.dbs[d]["page"] for d in cfg["dbs"])])
+                    ),
+                    "agent": row["id"],
+                    "agentVersion": binding["version"],
+                    "readonly": True,
+                },
             ]
             db.execute(
                 "INSERT INTO chats VALUES(?,?,?,0,?,?)",
@@ -309,6 +375,7 @@ async def work(site, job):
 
 async def queue(site):
     with site.db(True) as db:
+        db.execute("UPDATE agent_runs SET status='interrupted',done=? WHERE status='running'", (now(),))
         db.execute("UPDATE ai_attempts SET status='interrupted' WHERE status='running'")
         db.execute("UPDATE jobs SET status='failed',info='上次运行被中断，未自动重试' WHERE status='running'")
     while True:

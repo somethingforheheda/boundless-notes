@@ -611,81 +611,84 @@ def test_lazy_row_window_and_protected_records(models):
         plan.read_slice(child[0], 0)
 
 
-def test_live_guest_pauses_ai_but_same_user_does_not(models):
+def test_live_guest_blocks_only_their_active_block(models):
     from conftest import ORIGIN
     from test_agent_graph import tools
-
-    app, c, site, _ = models
-    pid = example(c)
-    owner = post(c, "sync")["user"]["id"]
-    _, path, _ = public(app, c, pid)
-    assert c.get(path + "/").status_code == 200
-    visitor = post(c, "sync", path=path)["user"]["id"]
-    with c.websocket_connect("/live", headers={"origin": ORIGIN}) as own:
-        own.send_json(dict(page=pid, user=owner))
-        assert own.receive_json()["presence"]
-        request(c, "check-ai-write", pages=[pid])
-        site.mock = Script(at_end(pid), "准备好了")
-        pending = request(c, "generate", **append_req(pid))[-1]["finished"]["plan"]["id"]
-        with c.websocket_connect(path + "/live", headers={"origin": ORIGIN}) as guest:
-            guest.send_json(dict(page=pid, user=visitor))
-            assert len(guest.receive_json()["presence"]) == 2
-            request(c, "check-ai-write", 409, pages=[pid])
-            site.mock = Script("只读")
-            packet = request(c, "generate", **append_req(pid, approval="review", runId="guest0001"))
-            assert "propose" not in tools(site.mock.calls[0])
-            assert not packet[-1]["finished"]["plan"]
-            request(c, "approve", 409, id=pending, shared=True)
-            state = post(c, "sync")
-            page = state["doc"]["pages"][pid]
-            page["title"] = "人工编辑"
-            post(
-                c,
-                "commit",
-                409,
-                delta={"pages": {pid: page}},
-                label="AI · 替换选区",
-                versions=state["versions"],
-                since=state["rev"],
-                access=state["access"],
-            )
-            commit(c, state, {pid: page})
-        request(c, "check-ai-write", pages=[pid])
-    site.mock = Script(at_end(pid), "继续")
-    assert request(c, "generate", **append_req(pid))[-1]["finished"]["plan"]
-
-
-def test_real_second_member_pauses_only_their_page_and_approval_resumes(models):
-    from conftest import ORIGIN
-    from test_agent_graph import tools
-    from notebook_api import make_page
 
     app, c, site, _ = models
     pid = example(c)
     state = post(c, "sync")
-    child = make_page("子页面", pid)
-    commit(c, state, {child["id"]: child})
+    first, second = state["doc"]["pages"][pid]["blocks"][:2]
+    _, path, _ = public(app, c, pid)
+    assert c.get(path + "/").status_code == 200
+    visitor = post(c, "sync", path=path)["user"]["id"]
+    with c.websocket_connect("/live", headers={"origin": ORIGIN}) as own:
+        own.send_json(dict(page=pid, user=state["user"]["id"], block=second["id"]))
+        assert own.receive_json()["presence"]
+        with c.websocket_connect(path + "/live", headers={"origin": ORIGIN}) as guest:
+            guest.send_json(dict(page=pid, user=visitor, block=first["id"]))
+            assert len(guest.receive_json()["presence"]) == 2
+            request(c, "check-ai-write", pages=[pid])
+            site.mock = Script(at_end(pid), "准备好了")
+            out = request(c, "generate", **append_req(pid))[-1]["finished"]
+            assert "propose" in tools(site.mock.calls[0])
+            request(c, "approve", id=out["plan"]["id"], shared=True)
+            snap = post(c, "sync")
+            page = snap["doc"]["pages"][pid]
+            page["blocks"][0]["html"] = "新内容"
+
+            def inline(status):
+                return post(
+                    c,
+                    "commit",
+                    status,
+                    delta={"pages": {pid: page}},
+                    label="AI · 替换选区",
+                    versions=snap["versions"],
+                    since=snap["rev"],
+                    access=snap["access"],
+                )
+
+            inline(409)
+            page["blocks"][0] = first
+            page["blocks"][1]["html"] = "替换第二段"
+            inline(200)
+            assert post(c, "sync")["doc"]["pages"][pid]["blocks"][0] == first
+
+
+@pytest.mark.parametrize("change", ["same", "other", "append"])
+def test_real_second_member_block_conflict_at_approval(models, change):
+    same_block = change == "same"
+    from conftest import ORIGIN
+
+    app, c, site, _ = models
+    pid = example(c)
     member = add(app, c, "participant")
     mid = post(member, "me")["user"]["id"]
     post(c, "grant", page=pid, target=mid, role=4)
-    site.mock = Script(at_end(pid), "待确认")
-    card = request(c, "generate", **append_req(pid))[-1]["finished"]["plan"]
+    first, second = post(c, "sync")["doc"]["pages"][pid]["blocks"][:2]
+    args = dict(page_id=pid, block_id=first["id"], text="代理写入")
+    site.mock = Script(call("propose", dict(operation="edit_block", arguments_json=args)), "待确认")
+    card = request(c, "generate", **append_req(pid, prompt="修改第一段为代理写入"))[-1]["finished"]["plan"]
     with member.websocket_connect("/live", headers={"origin": ORIGIN}) as other:
-        other.send_json(dict(page=pid, user=mid))
+        other.send_json(dict(page=pid, user=mid, block=first["id"]))
         assert other.receive_json()["presence"]
         request(c, "approve", 409, id=card["id"], shared=True)
-        site.mock = Script("仅查看")
-        request(c, "generate", **append_req(pid, approval="page", runId="testreadonly1"))
-        assert "propose" not in tools(site.mock.calls[0])
-        request(c, "check-ai-write", pages=[child["id"]])
-        other.send_json(dict(page=child["id"], user=mid))
-        assert other.receive_json()["page"] == child["id"]
-        request(c, "approve", id=card["id"], shared=True)
-        request(c, "check-ai-write", 409, pages=[child["id"]])
-        site.mock = Script(at_end(child["id"]), "有待确认的修改")
-        out = request(c, "generate", **append_req(pid, pages=[pid, child["id"]], prompt="在子页面加一行"))[-1]
-        assert "只读" in out["error"]
-    assert post(c, "sync")["doc"]["pages"][child["id"]]["blocks"] == child["blocks"]
+        other.send_json(dict(page=pid, user=mid, block=second["id"]))
+        assert other.receive_json()["presence"]
+        snap = post(member, "sync")
+        page = snap["doc"]["pages"][pid]
+        if change == "append":
+            page["blocks"].append(make_block("text", "协作者新增区块"))
+        else:
+            page["blocks"][0 if same_block else 1]["html"] = "协作者写入"
+        commit(member, snap, {pid: page})
+        request(c, "approve", 409 if same_block else 200, id=card["id"], shared=True)
+        updated = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+        assert updated[0]["html"] == ("协作者写入" if same_block else "代理写入")
+        assert updated[1]["html"] == ("协作者写入" if change == "other" else second["html"])
+        if change == "append":
+            assert updated[-1]["html"] == "协作者新增区块"
 
 
 def test_review_depends_on_pages_actually_read(models):
@@ -745,8 +748,8 @@ def test_rewrite_with_styling_preserves_dashboard(models, shared):
     blocks = page["blocks"]
     assert [x["type"] for x in blocks] == ["h2", "todo", "todo"]
     assert blocks[2]["checked"] and not blocks[1]["checked"]
-    versions=post(c,"history",page=pid)["history"]
-    assert post(c,"history",page=pid,rev=versions[1]["rev"])["history"]["blocks"]==old["blocks"]
+    versions = post(c, "history", page=pid)["history"]
+    assert post(c, "history", page=pid, rev=versions[1]["rev"])["history"]["blocks"] == old["blocks"]
     request(c, "undo", id=card["id"])
     assert post(c, "sync")["doc"] == before
 
@@ -1061,7 +1064,7 @@ def test_inline_database_rewrite_as_one_plan(models, mode):
     expected = ["database"] if mode == "only_db" else ["h2", "database"]
     if mode == "extended":
         expected.append("text")
-    assert [b["type"] for b in blocks]==expected
+    assert [b["type"] for b in blocks] == expected
     assert not {b["id"] for b in old}.intersection(b["id"] for b in blocks)
     assert after["dbs"][did] == before["dbs"][did]
     assert all(after["pages"][k] == before["pages"][k] for k in [*children, *records])

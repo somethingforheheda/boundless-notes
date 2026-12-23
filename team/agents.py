@@ -10,6 +10,7 @@ import json
 
 import notebook_api as api
 
+from . import shared_agents
 from .access import Scope, account
 from .ai_edits import (
     appended_ids,
@@ -19,7 +20,7 @@ from .ai_edits import (
     undo_later_append,
     unreferenced,
 )
-from .ai_review import NAMES, guard_write, operation_info
+from .ai_review import NAMES, guard_write, operation_info, rebase_writes
 from .core import Problem, dump, ident, load, need, now, uid
 from .page_design import (
     change_selection,
@@ -247,6 +248,7 @@ class Proposal:
         self.visible = set(self.page_ids)
         self.access = s.access
         self.can_write = can_write
+        self.agent_binding = None
         self.guest = bool(getattr(s, "u", None) and not s.u.member)
         self.intent = ""
         self.rewrite = ""
@@ -278,6 +280,16 @@ class Proposal:
                 if row and not row[0]:
                     self.record_guard = (did, parent)
                     self.versions["pages"][parent] = s.pages[parent]["rev"]
+
+    def attach_agent(self, binding):
+        self.agent_binding = binding
+        if binding["fixed"] and self.labels:
+            # Even a link label can reveal a title outside the agent grant.
+            for block in self.doc["pages"][self.whole]["blocks"]:
+                if (block["type"] in ("page", "link") and block.get("page") not in self.page_ids) or (
+                    block["type"] == "database" and block.get("db") not in self.db_ids
+                ):
+                    self.labels.pop(block["id"], None)
 
     @property
     def writable_body(self):
@@ -402,6 +414,11 @@ class Proposal:
                 ):
                     args["title_column"] = titles[0]["name"]
                     args["columns"] = [c for c in cols if c is not titles[0]]
+        if self.agent_binding and self.agent_binding["fixed"]:
+            if operation == "create_page":
+                need(args.get("parent_id") in self.visible, "请在代理获准的页面下新建子页面")
+            if operation == "create_database":
+                need(args.get("page_id") in self.visible, "请在代理获准的页面中创建数据库")
         if self.guest:
             table = self.doc["dbs"].get(args.get("database_id"))
             need(
@@ -543,7 +560,6 @@ class Proposal:
         delta = {k: v for k, v in diff(self.original, self.doc).items() if k in ("pages", "dbs")}
         if not delta:
             return None
-        guard_write(site, s, delta, self.whole)
         # Validate only actual dependencies, never an entire auto-attached tree.
         used = self.used_pages | set(self.read) | set(delta.get("pages", {}))
         if self.record_guard:
@@ -563,6 +579,8 @@ class Proposal:
                 removed[pid] = sorted(gone)
         payload = {"delta": delta, "versions": versions, "label": "AI · 确认修改"}
         db = s.db
+        rebase_writes(s, payload)
+        guard_write(site, s, delta, self.whole)
         db.execute("SAVEPOINT preview")
         try:
             save(s, payload, strict=True)
@@ -573,10 +591,12 @@ class Proposal:
         db.execute("DELETE FROM plans WHERE created<?", (now() - 1800000,))
         independent = independent_rows(self, delta)
         audience = exposure(s, delta)
-        remember_page = None if self.guest else rememberable(self, delta)
+        shared_agents.recheck(s, self.agent_binding, write=True)
+        remember_page = None if self.guest or self.agent_binding else rememberable(self, delta)
         stored = site.seal(
             dict(
                 message=payload,
+                agent_binding=self.agent_binding,
                 whole=self.whole,
                 access=self.access,
                 ops=self.operations,
@@ -602,6 +622,9 @@ class Proposal:
 
 
 def plan_state(site, s, key, status, deadline=0, omitted=()):
+    shared_agents.outcome(
+        s, key, {"已放弃": "discarded", "已执行": "applied", "已撤销": "undone"}.get(status, status)
+    )
     db = s.db
     chat = db.execute(
         "SELECT c.id,c.data FROM chats c JOIN plan_chat p ON c.id=p.chat WHERE p.id=? AND c.user=?",
@@ -641,6 +664,7 @@ def approve(
     data = site.open(row["data"])
     need(s.access == data["access"], "权限已变化，请重新生成", 409)
     msg = data["message"]
+    shared_agents.recheck(s, data.get("agent_binding"), write=True)
     if not s.u.member:
         target = data.get("whole")
         databases = msg["delta"].get("dbs", {})
@@ -658,6 +682,7 @@ def approve(
         )
     for target, ids in data.get("removed", {}).items():
         unreferenced(db, target, set(ids))
+    rebase_writes(s, msg)
     guard_write(site, s, msg["delta"], data.get("whole"))
     pid = data.get("rememberPage")
     if using_chat:
@@ -767,8 +792,8 @@ def remove_saved_line(site, s, request):
         pos + 1 == len(blocks) or not blocks[pos + 1].get("depth"), "这行下方已有子内容，已保留当前内容", 409
     )
     unreferenced(s.db, pid, {bid})
-    guard_write(site, s, delta)
     blocks.pop(pos)
+    guard_write(site, s, delta)
     if not blocks:
         blocks.append(api.make_block())
     result = save(
@@ -966,6 +991,8 @@ async def run_agent(
             extra += "Use propose(operation, arguments_json) with a JSON-encoded object. Only format_page and reorder_blocks are allowed. Submit a concrete visual improvement, preserve wording and do not print a substitute document. The app handles approvals."
         else:
             extra += GUIDE
+            if plan.agent_binding and plan.agent_binding["fixed"]:
+                extra += "\nOnly the listed sources are authorized. Use parent_id for a new subpage and page_id for an inline database. Never create a root-level page or database."
             if plan.rewrite:
                 extra += "\n" + REWRITE_GUIDE
                 if plan.rewrite == "checklist":

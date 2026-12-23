@@ -294,7 +294,13 @@ export async function comments(
       const options = [
         ...data.people.map((u: Person) => item(avatar(u), u.name, () => pick(u.name))),
         ...cfg.agents
-          .filter((a: Data) => a.owner && a.enabled && a.trigger === 'mention' && a.pages?.includes(id))
+          .filter(
+            (a: Data) =>
+              a.owner &&
+              a.enabled &&
+              (a.trigger === 'mention' || a.events?.includes('mention')) &&
+              a.pages?.includes(id),
+          )
           .map((a: Data) => item('bulb', a.name, () => pick(a.name), '运行代理')),
       ]
       pop(message, options.length ? options : sub('暂无其他协作者'), { above: true, width: 222 })

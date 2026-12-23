@@ -530,26 +530,31 @@ export function members(tab = '成员', pendingName?: string) {
     (n) => t.info.canCreate || !['团队与群组', 'MCP'].includes(n),
   )
   const info = dialogRead(() => send('members'))
-  const keys = dialogRead(() => send('api-list'))
+  const listConnections = dialogRead(() => send('mcp-connections'))
   const activity = dialogRead(() => send('activity'))
   const opened = tabBox(tabs, tab, () => '设置与成员', async (selected, _refresh, fresh) => {
     if (selected === '账号') return memberPanel(selected, {}, {}, pendingName)
     if (selected === 'MCP') {
-      return memberPanel(selected, {}, await keys(fresh), undefined, () => {
+      const { connections } = await import('./connections')
+      const content = stack()
+      const refresh = async () => {
         if (t.admin) void activity(true).catch(() => {})
-      })
+        await _refresh(true)
+      }
+      connections(content, await listConnections(fresh), () => members('MCP'), refresh)
+      return { content }
     }
     if (selected === '活动') return memberPanel(selected, {}, await activity(fresh))
     return memberPanel(selected, await info(fresh), {})
   })
   // The tabs share reads, and the independent lists can load in parallel.
   void info().catch(() => {})
-  if (tabs.includes('MCP')) void keys().catch(() => {})
+  if (tabs.includes('MCP')) void listConnections().catch(() => {})
   if (tabs.includes('活动')) void activity().catch(() => {})
   return opened
 }
 
-function memberPanel(tab: string, info: Data, extra: Data, pendingName?: string, onTokenCreated?: () => void) {
+function memberPanel(tab: string, info: Data, extra: Data, pendingName?: string) {
   const t = S.team
   const content = stack()
   const again = async (cmd: string, m: Data) => {
@@ -692,33 +697,6 @@ function memberPanel(tab: string, info: Data, extra: Data, pendingName?: string,
         ),
       )
     }
-  } else if (tab === 'MCP') {
-    const name = input('', '例如个人电脑上的 Codex')
-    const writable = check('允许修改我有权编辑的页面', false)
-    const result = stack()
-    content.append(
-      sub('令牌绑定当前账号，90 天后到期。仅通过本机回环或 SSH 连接团队服务。'),
-      name,
-      writable,
-      button('创建个人令牌', async () => {
-        const data = await send('api-create', {
-          name: name.value,
-          write: writable.querySelector('input').checked,
-        })
-        extra.keys = data.keys
-        onTokenCreated?.()
-        result.replaceChildren(sub('仅展示一次，请妥善保管。'), clip(data.token, '复制令牌'))
-      }),
-      result,
-      sub('在现有 MCP 配置中设置 BOUNDLESS_TEAM_PORT 和 BOUNDLESS_TEAM_TOKEN，端口需与 --port 相同。'),
-    )
-    for (const k of extra.keys)
-      content.append(
-        row(
-          flex(k.name, sub((k.scope ? '读写' : '只读') + ' · ' + prettyTime(k.expires, true))),
-          button('撤销', () => again('api-delete', { id: k.id })),
-        ),
-      )
   } else if (tab === '活动') {
     const actions: Data = {
       'ai-policy': '调整页面 AI 权限',

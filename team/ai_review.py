@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .conflicts import guard_write as guard_write, rebase_writes as rebase_writes
 from .core import FULL, dump, need, now
 
 NAMES = {
@@ -26,31 +27,6 @@ NAMES = {
     "trash_page": "移入回收站",
     "add_property": "新增属性",
 }
-
-
-BUSY = "其他人正在此页协作，AI 暂时只读。等对方离开后再试。"
-
-
-def busy_page(site, scope, pages):
-    targets = {key for key in pages if key and key in scope.pages}
-    # Editing a row may also affect the table visible on the parent page.
-    targets.update(
-        scope.dbs[did]["page"] for did in [scope.pages[key]["dbid"] for key in targets] if did in scope.dbs
-    )
-    live = getattr(site, "live", None)
-    return bool(
-        targets
-        and live
-        and any(p["page"] in targets and p["u"].id != scope.u.id for p in list(live.peers.values()))
-    )
-
-
-def guard_write(site, scope, delta, whole=None):
-    targets = set(delta.get("pages", {}))
-    if whole:
-        targets.add(whole)
-    targets.update(scope.dbs[k]["page"] for k in delta.get("dbs", {}) if k in scope.dbs)
-    need(not busy_page(site, scope, targets), BUSY, 409)
 
 
 def mode_for(request, user, prefs, scope):

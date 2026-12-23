@@ -43,6 +43,7 @@ from .access import (
     username,
     verify,
 )
+from . import connections, oauth
 from .core import Problem, audit, digest, ident, need, now, text
 from .files import download, upload
 from .permissions import move_preview, preview, public_preview
@@ -248,6 +249,7 @@ class Live:
             p["u"] = u
             if p["page"] and not Scope(db, u).role(p["page"]):
                 p["page"] = ""
+                p["editing_row"] = None
                 p["pos"] = {}
                 return False
             return True
@@ -305,6 +307,16 @@ class Live:
                             p["page"] = ""
                         if before:
                             self.broadcast("presence", before)
+                    # The cell focus is used only for conflict checks. Never broadcast hidden row ids.
+                    row = msg.get("row") if p["page"] and ident(msg.get("row")) else None
+                    if row and row != p.get("editing_row"):
+                        def accessible_row():
+                            with self.site.db() as db:
+                                s = Scope(db, p["u"])
+                                return bool(s.role(row) and s.pages[row]["dbid"])
+                        if not await run_in_threadpool(accessible_row):
+                            row = None
+                    p["editing_row"] = row
                     p["pos"] = {
                         k: v
                         for k, v in msg.items()
@@ -355,6 +367,11 @@ def dispatch(site, r, m):
         need(not u.sid.startswith("api:"))
         need(not u.public or cmd in PUBLIC)
         s = Scope(db, u)
+        if cmd in ("oauth-info","oauth-decide"):
+            need(site.remote_mcp and u.member)
+            return oauth.consent(site,db,u,m,r)
+        if cmd in ("mcp-review","mcp-connections","mcp-restrict","mcp-disconnect","mcp-options"):
+            return connections.manage(site,s,cmd,m)
         if cmd == "sync":
             result = snapshot(s, int(m.get("since", 0)), m.get("access", 0))
             if result["full"]:
@@ -385,6 +402,8 @@ def dispatch(site, r, m):
                     isinstance(delta, dict)
                     and all(isinstance(delta.get(k, {}), dict) for k in ("pages", "dbs"))
                 )
+                from .conflicts import rebase_writes
+                rebase_writes(s,m)
                 guard_write(site, s, delta)
             result = save(s, m)
             if result.get("duplicate"):
@@ -461,6 +480,9 @@ def dispatch(site, r, m):
             need(u.member)
             response = {}
             if cmd == "api-create":
+                spec = connections.normalize(s,m["grant"]) if "grant" in m else None
+                if spec:
+                    m["write"] = bool(connections.WRITES.intersection(spec["rights"]))
                 token = "bl_" + secrets.token_urlsafe(32)
                 db.execute(
                     "INSERT INTO apikeys VALUES(?,?,?,?,?,?)",
@@ -473,6 +495,8 @@ def dispatch(site, r, m):
                         now() + DAY * 90,
                     ),
                 )
+                if spec:
+                    response["connection"] = connections.create_grant(db,u,m["name"],spec,"local",digest(token))
                 response["token"] = token
                 audit(db, u, "api-create", "")
             if cmd == "api-delete":
@@ -669,7 +693,7 @@ async def api(r):
         res.delete_cookie(cookie(site, ""))
         site.live.broadcast()
         return res
-    if cmd not in READ and not data.get("duplicate"):
+    if cmd not in READ and cmd not in ("mcp-connections","mcp-options","oauth-info") and not data.get("duplicate"):
         if cmd == "portrait-save":
             site.live.refresh_portrait(data.pop("_profile"), data["portrait"])
         elif cmd in SOCIAL:
@@ -687,6 +711,9 @@ async def files(r):
         check(site, r, True)
     with site.db() as db:
         actor = who(db, r)
+        if actor.sid.startswith("api:"):
+            policy=connections.pat_policy(db,actor)
+            need("upload" in policy["rights"] and not r.path_params.get("asset"))
         if key := r.path_params.get("asset"):
             return download(site, Scope(db, actor), key, r)
     return await upload(r, site, actor, who, r.path_params.get("part"))
@@ -698,14 +725,16 @@ async def mcp(r):
     args = await payload(r, 16 << 20) if r.method == "POST" else None
 
     def process():
-        with site.db(args is not None) as db:
+        with site.db(True) as db:
             u = who(db, r)
             need(u.sid.startswith("api:") and u.member)
+            from .tool_policy import tool_list
             write = u.sid.startswith("api:1:")
+            policy=connections.pat_policy(db,u,touch=True)
             if r.url.path == "/api/v1/tools":
-                return {"tools": notes.tools(not write)}
+                return {"tools": tool_list(policy)}
             name = r.path_params.get("tool", "workspace_info")
-            return call_tool(site, Scope(db, u), name, args or {}, write)
+            return call_tool(site, Scope(db, u), name, args or {}, write, policy=policy)
 
     result = await run_in_threadpool(process)
     if args is not None:
@@ -764,7 +793,8 @@ def app_for(site):
     site.uploads = asyncio.Semaphore(3)
     site.read_lanes = asyncio.Semaphore(3)
     site.write_lane = asyncio.Lock()
-    paths = []
+    from . import remote_mcp
+    paths = oauth.routes()+remote_mcp.routes() if site.remote_mcp else []
     for prefix in ("", "/s/{link}"):
         paths.extend(
             [

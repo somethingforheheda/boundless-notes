@@ -19,6 +19,10 @@ async function boot() {
     const { login } = await import('./login')
     return login(cfg)
   }
+  if (!base && location.hash.startsWith('#oauth=')) {
+    const { consent } = await import('./connections')
+    return consent(cfg.actor, location.hash.slice(7))
+  }
   const { S } = await import('../public/state.js')
   const { team } = await import('./team')
   S.team = team

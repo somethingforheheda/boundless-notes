@@ -53,12 +53,17 @@ import {
   type BlockPick,
 } from './page-context'
 
+function agentCanRead(grant: Data | undefined, page: Data) {
+  return !grant?.fixed || !!grant.pages?.includes(page.id) || !!(page.db && grant.dbs?.includes(page.db))
+}
+
 export function sourceChooser(
   picks: Set<string>,
   dbs: Set<string>,
   save: Function,
   cancel?: () => void,
   ownedOnly = false,
+  grant?: Data,
 ) {
   let saved = false
   const list = div('bl-sources')
@@ -68,6 +73,7 @@ export function sourceChooser(
   for (const d of Object.values<Data>(S.doc.dbs)) {
     if (
       d.trash ||
+      (grant?.fixed && !grant.dbs?.includes(d.id)) ||
       !S.doc.pages[d.page] ||
       S.team.info.aiBlocked[d.page] ||
       (ownedOnly && S.team.role(S.doc.pages[d.page]) !== 5)
@@ -81,9 +87,9 @@ export function sourceChooser(
     })
   }
   for (const p of pages(S.doc))
-    if (!S.team.info.aiBlocked[p.id] && (!ownedOnly || S.team.role(p) === 5))
+    if (agentCanRead(grant, p) && !S.team.info.aiBlocked[p.id] && (!ownedOnly || S.team.role(p) === 5))
       choices.push({ title: (p.icon || '') + ' ' + title(p), set: next, id: p.id })
-  if (ownedOnly) {
+  if (ownedOnly || grant?.fixed) {
     const allowed = new Set(choices.map((entry) => entry.id))
     for (const set of [next, tables]) for (const id of set) if (!allowed.has(id)) set.delete(id)
   }
@@ -109,7 +115,9 @@ export function sourceChooser(
       sub(
         ownedOnly
           ? '仅列出允许 AI 访问且你有完全访问权限的来源。选择数据库会包含其中可读的记录。'
-          : '仅包含明确勾选的页面。勾选数据库会包含你有权访问的记录和字段。',
+          : grant?.fixed
+            ? '仅列出代理和你都能访问的来源。'
+            : '仅包含明确勾选的页面。勾选数据库会包含你有权访问的记录和字段。',
       ),
       list,
     ],
@@ -319,7 +327,8 @@ function explainAction(op: Data, operations: Data[]) {
     if (args.markdown) add('新内容', args.markdown)
     return body
   }
-  if (op.replaced != null) add('整页替换', '将替换原有 ' + op.replaced + ' 个区块，旧正文可从版本历史恢复。子页面和源数据库保留。')
+  if (op.replaced != null)
+    add('整页替换', '将替换原有 ' + op.replaced + ' 个区块，旧正文可从版本历史恢复。子页面和源数据库保留。')
   if (layoutOperation(op)) {
     add('版式', layoutDescription(op).join(' · '))
     add('原文', '保留文字、链接和附件')
@@ -744,7 +753,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
   const refresh = update().catch(fail)
   let agent = options.agent || '',
     chosenModel: Data | undefined = options.provider
-      ? { provider: options.provider, model: options.model }
+      ? { provider: options.provider, model: options.model, reasoningEffort: options.reasoningEffort }
       : undefined
   let chatId = options.id || '',
     skill = '',
@@ -1045,12 +1054,27 @@ export async function chat(sel?: Selection, options: Data = {}) {
     draw()
     ask.focus()
   }
+  function loadAgentScope(person?: Data) {
+    if (!person?.fixed) return
+    detachPage()
+    ctx = undefined
+    picks = new Set(person.pages || [])
+    dbs = new Set(person.dbs || [])
+    if (picks.size === 1) {
+      wholePage = person.pages[0]
+      picks.delete(wholePage)
+      scope = 'page'
+    }
+  }
   function chooseAgent(person?: Data) {
     if (ctrl || !paneLive(view.pane)) return
     layoutOnly = false
     agent = person?.id || ''
+    loadAgentScope(person)
     if (approval === 'review') approval = 'ask'
-    chosenModel = person?.provider ? { provider: person.provider, model: person.model } : undefined
+    chosenModel = person?.provider
+      ? { provider: person.provider, model: person.model, reasoningEffort: person.reasoningEffort }
+      : undefined
     draw()
     ask.focus()
   }
@@ -1067,7 +1091,8 @@ export async function chat(sel?: Selection, options: Data = {}) {
         ),
       )
     const current = cfg.agents.find((entry: Data) => entry.id === agent)
-    const sources = current?.owner && [...(current.pages || []), ...(current.dbs || [])].length
+    const sources =
+      (current?.owner || current?.fixed) && [...(current.pages || []), ...(current.dbs || [])].length
     pop(
       target,
       [
@@ -1078,12 +1103,19 @@ export async function chat(sel?: Selection, options: Data = {}) {
           ? item('book', '添加代理的 ' + sources + ' 个来源', () => {
               const next = new Set<string>([...picks, ...current.pages]),
                 tables = new Set<string>([...dbs, ...current.dbs])
-              sourceChooser(next, tables, (a: Set<string>, b: Set<string>) => {
-                picks = a
-                dbs = b
-                draw()
-                ask.focus()
-              })
+              sourceChooser(
+                next,
+                tables,
+                (a: Set<string>, b: Set<string>) => {
+                  picks = a
+                  dbs = b
+                  draw()
+                  ask.focus()
+                },
+                undefined,
+                false,
+                current,
+              )
             })
           : null,
         item(face('dawn', 28), '无界 AI', () => chooseAgent(), !agent ? icon('check', 15) : null),
@@ -1184,11 +1216,12 @@ export async function chat(sel?: Selection, options: Data = {}) {
     view.heading.replaceChildren(div('bl-head-group', avatarBtn, titleBtn, historyBtn))
   }
   let approval = 'ask'
-  const collaborating = () =>
-    !full && !!editing() && S.team.online.some((peer: Data) => peer.id !== S.team.info.user.id)
+  function activePersona() {
+    return agent ? cfg.agents.find((entry: Data) => entry.id === agent) : undefined
+  }
   const lockedApproval = () =>
     cfg.defaults.approval === 'readonly' ||
-    collaborating() ||
+    activePersona()?.allowEdits === false ||
     (scope !== 'off' && sourcePage() ? !S.team.canEdit(sourcePage()) : !S.team.info.canCreate)
   const consents = new Map<string, string>()
   const consentTarget = () => (scope === 'off' ? '' : sourcePage()?.id || '')
@@ -1220,6 +1253,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         const menu = div('bl-approval-menu')
         const available = cfg.reviewModes || ['readonly', 'ask']
         for (const [key, name, detail] of modes) {
+          if (agent && (key === 'review' || key === 'page')) continue
           if (key === 'page' && !consents.has(consentTarget())) continue
           const enabled =
             (available.includes(key) || key === 'page') && (!lockedApproval() || key === 'readonly')
@@ -1250,11 +1284,14 @@ export async function chat(sel?: Selection, options: Data = {}) {
           line.setAttribute('aria-label', name)
           menu.append(line)
         }
-        const reason = collaborating()
-          ? '其他人正在此页协作，离开后将恢复原有设置'
-          : lockedApproval()
-            ? '账号权限只允许读取'
-            : '新对话默认每次确认。审核模式仅在本次对话中生效。'
+        const reason =
+          activePersona()?.allowEdits === false
+            ? '此代理已设为只读'
+            : lockedApproval()
+              ? '账号权限只允许读取'
+              : agent
+                ? '代理写入前需要你确认。'
+                : '新对话默认每次确认。审核模式仅在本次对话中生效。'
         pop(target, [menu, sub(reason)], { width: 318, above: true, sheet: true, cls: 'bl-approval-pop' })
       },
       'btn small bl-review' + (!full && policy() !== 'ask' ? ' explicit' : ''),
@@ -1279,9 +1316,8 @@ export async function chat(sel?: Selection, options: Data = {}) {
   const warn = () => {
     const src = sourceFor(ask.value)
     const planned = policy()
-    const detail = collaborating()
-      ? '其他人正在此页协作 · AI 暂时只读'
-      : quickTask === 'research'
+    const detail =
+      quickTask === 'research'
         ? '深度剖析 · 可调用只读子代理核对资料，按实际请求计费'
         : src.missing
           ? '请先在左侧拖选区块'
@@ -1318,7 +1354,9 @@ export async function chat(sel?: Selection, options: Data = {}) {
     chips.append(b)
   }
   function availablePage(p?: Data) {
-    return !!p && !p.trash && !S.team.public && !S.team.info.aiBlocked[p.id]
+    return (
+      !!p && !p.trash && !S.team.public && !S.team.info.aiBlocked[p.id] && agentCanRead(activePersona(), p)
+    )
   }
   function canDesign(p?: Data) {
     return availablePage(p) && !lockedApproval() && policy() !== 'readonly' && S.team.canEdit(p)
@@ -1435,7 +1473,11 @@ export async function chat(sel?: Selection, options: Data = {}) {
         }),
         line(),
         item('search', '其他页面或数据库', choose),
-        sub('整页可按需读取子页和自有数据库。选区、仅排版和 @ 引用不会自动附带其他资料。'),
+        sub(
+          activePersona()?.fixed
+            ? '仅使用授权范围内已选择的来源，不会自动添加子页或数据库。'
+            : '整页可按需读取子页和自有数据库。选区、仅排版和 @ 引用不会自动附带其他资料。',
+        ),
       ],
       { width: 308, above: true, sheet: true, cls: 'bl-approval-pop bl-scope-pop' },
     )
@@ -1499,7 +1541,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
     }
   }
   function draw() {
-    if (!wholePage || (policy() === 'readonly' && !collaborating())) layoutOnly = false
+    if (!wholePage || policy() === 'readonly') layoutOnly = false
     view.pane.classList.toggle('bl-readonly', policy() === 'readonly')
     renderIdentity()
     chips.replaceChildren()
@@ -1548,19 +1590,26 @@ export async function chat(sel?: Selection, options: Data = {}) {
     refreshPanelContent(view.pane)
   }
   function choose() {
-    sourceChooser(picks, dbs, (a: Set<string>, b: Set<string>) => {
-      picks = a
-      dbs = b
-      if (!full && editing() && a.has(editing().id)) attachPage(editing().id)
-      draw()
-      ask.focus()
-    })
+    sourceChooser(
+      picks,
+      dbs,
+      (a: Set<string>, b: Set<string>) => {
+        picks = a
+        dbs = b
+        if (!full && editing() && a.has(editing().id)) attachPage(editing().id)
+        draw()
+        ask.focus()
+      },
+      undefined,
+      false,
+      activePersona(),
+    )
   }
   function menu(target: HTMLElement) {
     pop(
       target,
       [
-        editing() && !S.team.info.aiBlocked[editing().id]
+        availablePage(editing())
           ? item('page', full ? '添加「' + title(editing()) + '」' : '添加当前页面', () =>
               attachPage(editing()?.id),
             )
@@ -1803,7 +1852,14 @@ export async function chat(sel?: Selection, options: Data = {}) {
       const selected = [ctx?.text, ...batch.text].filter(Boolean).join('\n')
       if (selected.length > 180000) throw Error('所选材料超过 18 万字，请减少文件后再试')
       const turn = agentTurn(policy(), forced, wantsSearch)
-      if (collaborating() && approval !== 'readonly') turn.transientReadOnly = true
+      const persona = activePersona()
+      if (agent && !persona) throw Error('此代理已停用或不再与你共享，请重新选择')
+      if (
+        persona?.fixed &&
+        ([...approved].some((id) => !availablePage(S.doc.pages[id])) ||
+          [...dbs].some((id) => !persona.dbs?.includes(id)))
+      )
+        throw Error('有来源不在当前代理的授权范围内，请移除后再发送')
       const profile = needModel('agent', chosenModel)
       const target = wantsSearch ? '' : source.id
       const design = !!target && turn.approval !== 'readonly' && layoutOnly
@@ -1811,7 +1867,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         S.doc,
         S.team.info.aiBlocked,
         source.id,
-        !!target && !source.ids.length && !design && !layoutOnly && !source.design,
+        !persona?.fixed && !!target && !source.ids.length && !design && !layoutOnly && !source.design,
         approved,
         dbs,
       )
@@ -2102,8 +2158,13 @@ export async function chat(sel?: Selection, options: Data = {}) {
       if (cfg.agents.some((a: Data) => a.id === profile)) {
         agent = profile
         const persona = cfg.agents.find((a: Data) => a.id === agent)
+        loadAgentScope(persona)
         if (persona?.owner && persona.provider)
-          chosenModel = { provider: persona.provider, model: persona.model }
+          chosenModel = {
+            provider: persona.provider,
+            model: persona.model,
+            reasoningEffort: persona.reasoningEffort,
+          }
         draw()
       }
     }

@@ -21,7 +21,7 @@ navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simpl
 transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
-agents.md database-v3.md deploy.md guide.md migrate.md openapi.json
+agents.md remote-mcp.md database-v3.md deploy.md guide.md migrate.md openapi.json
 """.split()
 TESTS = """
 browser-e2e-v3.mjs browser-team-v3.mjs browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
@@ -39,16 +39,16 @@ SOURCE={'README.md','README.en.md','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md
 # The opt-in team service has its own Python and frontend build. Only its source
 # is included in a source release. The single-user deployment bundle is unchanged.
 TEAM = """
-__init__.py __main__.py access.py agent_graph.py agent_model.py agents.py anchors.py ai.py ai_edits.py ai_review.py automation.py chat_trace.py conversation.py core.py extraction.py files.py
+__init__.py __main__.py connections.py conflicts.py oauth.py remote_mcp.py shared_agents.py tool_policy.py access.py agent_graph.py agent_model.py agents.py anchors.py ai.py ai_edits.py ai_review.py automation.py chat_trace.py conversation.py core.py extraction.py files.py
 http.py inline_refs.py maintenance.py page_design.py permissions.py portraits.py providers.py retrieval.py rich.py schema.py social.py
 tools.py usage.py workspace.py
 """.split()
 TEAM_UI = """
-ai-config.ts agent-ui.ts answer.ts assistant.ts attachments.ts changes.ts chat.ts composer.ts entry.ts equations.ts inline.ts legacy.d.ts login.ts math.ts
+connections.css connections.ts ai-config.ts agent-ui.ts answer.ts assistant.ts attachments.ts changes.ts chat.ts composer.ts entry.ts equations.ts inline.ts legacy.d.ts login.ts math.ts
 draft.ts draft-model.ts trace.ts mentions.ts agent.css append-preview.ts members.ts net.ts panels.ts page-context.ts portraits.ts portrait-variants.ts portrait-editor.ts portrait.css social.ts sync.ts tasks.ts team.css team.ts widgets.ts
 """.split()
 TEAM_TESTS = """
-client.test.mjs sync.test.mjs conftest.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py
+client.test.mjs sync.test.mjs conftest.py test_oauth.py test_remote_mcp.py test_shared_agents.py test_tool_policy.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py
 """.split()
 TEAM_LAB = """
 fake_provider.py qa_team.py team_load.py team_mcp.py paint.js agent-bench/README.md agent-bench/benchmark.py

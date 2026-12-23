@@ -287,6 +287,15 @@ def copy_site(src, out, *, restore=False, vault=None):
                 "receipts",
             ):
                 db.execute("DELETE FROM " + name)
+            for name in ("oauth_clients","oauth_codes","oauth_requests","oauth_tokens","mcp_grants","mcp_actions","mcp_uploads"):
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone():
+                    db.execute("DELETE FROM " + name)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_runs'").fetchone():
+                db.execute(
+                    """UPDATE agent_runs SET status='interrupted',done=?,plan=NULL
+                       WHERE status IN ('pending','running')""",
+                    (now(),),
+                )
             for entry, data in db.execute("SELECT id,settings FROM agents").fetchall():
                 cfg = load(data)
                 cfg["enabled"] = False

@@ -9,7 +9,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from server import MAX_FILE, PART, Store
 
 from .access import Scope
-from .core import need, now
+from .core import digest, need, now
 from .workspace import can_download
 
 
@@ -22,10 +22,10 @@ class Uploads(Store):
         return found
 
 
-def uploader(site, user):
+def uploader(site, user, connection=None):
     store = Uploads.__new__(Uploads)
     store.__dict__.update(site.store.__dict__)
-    store.parts = site.store.parts / user
+    store.parts = site.store.parts / (digest(user + "|" + connection) if connection else user)
     need(not store.parts.is_symlink(), "上传目录无效", 400)
 
     def allowed(asset):
@@ -98,7 +98,7 @@ async def upload(request, site, actor, who, part):
         need(s.can_upload())
         if actor.sid.startswith("api:"):
             need(actor.sid.startswith("api:1:"))
-    store = uploader(site, actor.id)
+    store = uploader(site, actor.id, actor.sid if actor.sid.startswith("api:") else None)
     if part:
         need(re.fullmatch("[a-f0-9]{64}", part))
         if request.method == "GET":
@@ -145,5 +145,11 @@ async def upload(request, site, actor, who, part):
             with site.db(True) as db:
                 user = who(db, request)
                 need(user.id == actor.id and Scope(db, user).can_upload())
+                if user.sid.startswith("api:"):
+                    from .connections import pat_policy
+                    from .tool_policy import note_upload
+                    policy=pat_policy(db,user)
+                    need("upload" in policy["rights"])
+                    note_upload(Scope(db,user),policy,asset)
                 db.execute("INSERT OR REPLACE INTO media VALUES(?,?,?)", (asset, user.id, now()))
     return JSONResponse(result)
