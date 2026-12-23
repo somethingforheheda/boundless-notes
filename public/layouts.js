@@ -48,7 +48,7 @@ function card(ctx,p,kind='card',extraCls=''){
   const list=kind==='list',banner=kind==='calendar'
   const color=ctx.v.colors?.find(f=>matches(S.doc,p,column(ctx.db,f.col),f))
   const node=h('div',{class:'record-'+kind+(extraCls?' '+extraCls:'')+(color?' tinted color-'+color.color:''),role:'button',tabindex:0,'data-row':p.id,'aria-label':title(p),
-    onclick:e=>{if(!e.target.closest('a,button,input')){e.stopPropagation();ctx.open(p)}},
+    onclick:e=>{if(!e.target.closest('a,button,input,.row-tools')){e.stopPropagation();if(list&&ctx.root.classList.contains('selecting-rows'))ctx.select(p);else ctx.open(p)}},
     onkeydown:e=>{if(e.key==='Enter'&&e.target===node){stop(e);ctx.open(p)}},
     oncontextmenu:e=>{stop(e);ctx.menu(p,e)}})
   const props=div('card-fields')
@@ -146,6 +146,7 @@ function cards(ctx){
           arrow.style.flex='0 0 18px';arrow.style.marginLeft=Math.min(entry.depth*18,120)+'px'
           node.prepend(arrow)
         }
+        if(list&&!ctx.locked)node.prepend(ctx.rowTools(p,node,key))
         return node
       },board?contents:null)
       if(!ctx.locked)contents.append(btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?key:undefined}),'card-add'))

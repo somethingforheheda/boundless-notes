@@ -51,7 +51,8 @@ function frozenCountFor(ctx){
 }
 function gutterWidthFor(ctx){
   const mobile=typeof matchMedia==='function'&&matchMedia('(max-width:680px)').matches
-  const toolsW=ctx.locked?0:(mobile?(selected(ctx).size?28:0):42)
+  const compact=mobile&&matchMedia('(hover:hover) and (pointer:fine)').matches
+  const toolsW=ctx.locked?0:(mobile?(compact||selected(ctx).size?28:0):70)
   return toolsW+(ctx.v.rowNumbers?(mobile?32:42):0)
 }
 function selected(ctx){
@@ -75,7 +76,7 @@ function selectRow(ctx,p,yes,shift=false){
 }
 function updateSelected(ctx){
   const set=selected(ctx),root=ctx.root
-  for(const el of $$('.db-row',root)){
+  for(const el of $$('.db-row,.record-list',root)){
     const active=set.has(el.dataset.row)
     el.classList.toggle('selected-row',active)
     const box=$('.row-selector input',el)
@@ -585,7 +586,7 @@ function makeCellNode(ctx,p,c,x,tree,metrics,drawnIdx){
 function dragRow(ctx,p,grip,el){
   const liveRow=()=>el?.dataset?.row?S.doc.pages[el.dataset.row]||p:p
   grip.draggable=true
-  if(el&&!p.locked)touchMove(grip,el,'row',()=>{const cur=liveRow();if(cur&&!cur.locked)S.drag={type:'dbrow',db:ctx.db.id,row:cur.id}},()=>S.drag=null,'.db-row',t=>rowMenu(contexts.get(ctx.b.id)||ctx,liveRow(),t))
+  if(el&&!p.locked)touchMove(grip,el,'row',()=>{const cur=liveRow();if(cur&&!cur.locked)S.drag={type:'dbrow',db:ctx.db.id,row:cur.id}},()=>S.drag=null,el.matches('.record-list')?'.record-list':'.db-row',t=>rowMenu(contexts.get(ctx.b.id)||ctx,liveRow(),t))
   grip.ondragstart=e=>{
     const cur=liveRow()
     if(!cur||cur.locked){e.preventDefault();return}
@@ -596,6 +597,57 @@ function dragRow(ctx,p,grip,el){
     if(el)e.dataTransfer.setDragImage(el,10,10)
   }
   grip.ondragend=()=>{S.drag=null;$$('.drop-before,.drop-after',ctx.root).forEach(x=>x.classList.remove('drop-before','drop-after'))}
+}
+// Tables recycle row elements. Resolve the live record, group and view at
+// interaction time so controls never act on a previous occupant of the row.
+function rowTools(ctx,p,el,groupKey){
+  const live=()=>contexts.get(ctx.b.id)||ctx
+  const record=()=>S.doc.pages[el.dataset.row]
+  const add=ib('plus',L('在下方插入','Insert below'),()=>{
+    const current=live(),after=record()
+    if(after)current.add({after,inline:true,group:current.v.group?groupKey():undefined})
+  },'row-insert tiny',16)
+  const grip=ib('grip',L('拖动排序，点击打开菜单','Drag to reorder, click for options'),(e,t)=>rowMenu(live(),record(),t),'row-grip tiny',16)
+  const check=checkbox(selected(ctx).has(p.id),(yes,e)=>selectRow(live(),record(),yes,e.shiftKey||live().shiftSelecting),L('选择记录','Select row'))
+  check.addEventListener('click',e=>live().shiftSelecting=e.shiftKey)
+  dragRow(ctx,p,grip,el)
+  const accepts=()=>S.drag?.type==='dbrow'&&S.drag.db===ctx.db.id&&!live().locked
+  const below=e=>{const r=pos(el);return e.clientY>=r.top+r.height/2}
+  el.ondragover=e=>{
+    if(!accepts())return
+    stop(e)
+    markEdge(el,S.drag.row===el.dataset.row?null:below(e)?'after':'before')
+  }
+  el.ondragleave=e=>{if(!el.contains(e.relatedTarget))markEdge(el)}
+  el.ondrop=e=>{
+    if(!accepts())return
+    stop(e)
+    const current=live(),source=S.doc.pages[S.drag.row],target=record()
+    const after=el.classList.contains('drop-after')||(!el.classList.contains('drop-before')&&below(e))
+    S.drag=null
+    markEdge(el)
+    if(!source||source.locked||!target||source===target)return
+    if(e.altKey&&!current.configLocked&&!target.locked){
+      viewChange(current,()=>{
+        if(!setRecordParent(S.doc,source,target))throw Error(L('不能移入自己的子项目','Cannot move into a descendant'))
+        S.collapsed.delete(foldedKey(current,target))
+      })
+      return
+    }
+    const group=column(current.db,current.v.group),key=groupKey()
+    const regroup=group&&key!=null&&!groupBy(S.doc,[source],group).some(([k])=>k===key)
+    if(regroup&&(readOnly.includes(group.type)||group.type==='title'||S.team?.columnLocked(current,group)))return
+    const sorted=filteredView(current).sorts.length>0
+    if(sorted&&!regroup)return toast(L('请先移除排序，再手动调整行顺序。','Remove sorts before manually reordering.'))
+    viewChange(current,()=>{
+      if(!sorted){
+        moveTo(current.db.order,source.id,target.id,after)
+        invalidateDB(current.db)
+      }
+      if(regroup)moveGroup(current,source,key)
+    })
+  }
+  return div('row-tools',add,grip,h('label','row-selector',check))
 }
 function moveGroup(ctx,p,key){
   const c=column(ctx.db,ctx.v.group)
@@ -1102,18 +1154,14 @@ class VirtualTableController{
       role:'row','data-row':p.id,'data-flat-idx':String(flatIdx),'aria-level':tree?tree.depth+1:null,
     })
     let checkEl=null,rowNoEl=null
-    if(metrics.gutterWidth){
+    // Even with a zero-width touch gutter, attach the hold gesture to the row.
+    if(metrics.gutterWidth||!ctx.locked){
       const gutter=div('db-v-gutter frozen')
       gutter.style.width=metrics.gutterWidth+'px'
       if(!ctx.locked){
-        const tools=div('row-tools')
-        const getLiveRow=()=>S.doc.pages[el.dataset.row]||p
-        const grip=ib('grip',L('拖动排序，点击打开菜单','Drag to reorder, click for options'),(e,t)=>rowMenu(this.ctx,getLiveRow(),t),'row-grip tiny',16)
-        checkEl=checkbox(selected(ctx).has(p.id),(yes,e)=>selectRow(this.ctx,getLiveRow(),yes,e.shiftKey||this.ctx.shiftSelecting),L('选择记录','Select row'))
-        checkEl.addEventListener('click',e=>this.ctx.shiftSelecting=e.shiftKey)
-        tools.append(span('row-selector',checkEl),grip)
+        const tools=rowTools(ctx,p,el,()=>this.flatItems[Number(el.dataset.flatIdx)]?.groupKey)
+        checkEl=$('.row-selector input',tools)
         gutter.append(tools)
-        dragRow(ctx,p,grip,el)
       }
       if(v.rowNumbers){rowNoEl=span('row-no',String(rowNo+1));gutter.append(rowNoEl)}
       el.append(gutter)
@@ -1131,38 +1179,6 @@ class VirtualTableController{
     tailEl.style.width=metrics.tailWidth+'px'
     el.append(tailEl)
 
-    if(!ctx.locked){
-      el.ondragover=e=>{
-        if(S.drag?.type!=='dbrow'||S.drag.db!==this.ctx.db.id)return
-        stop(e)
-        const r=pos(el)
-        markEdge(el,e.clientY<r.top+r.height/2?'before':'after')
-      }
-      el.ondragleave=e=>{if(!el.contains(e.relatedTarget))markEdge(el)}
-      el.ondrop=e=>{
-        const curCtx=this.ctx
-        const targetRow=S.doc.pages[el.dataset.row]
-        if(S.drag?.type!=='dbrow'||S.drag.db!==curCtx.db.id||!targetRow)return
-        stop(e)
-        const source=S.doc.pages[S.drag.row],after=el.classList.contains('drop-after');S.drag=null
-        el.classList.remove('drop-before','drop-after')
-        if(!source||source.locked||source===targetRow)return
-        if(e.altKey&&!curCtx.configLocked&&!targetRow.locked){
-          viewChange(curCtx,()=>{
-            if(!setRecordParent(S.doc,source,targetRow))throw Error(L('不能移入自己的子项目','Cannot move into a descendant'))
-            S.collapsed.delete(foldedKey(curCtx,targetRow))
-          })
-          return
-        }
-        if(filteredView(curCtx).sorts.length&&!curCtx.v.group){toast(L('请先移除排序，再手动调整行顺序。','Remove sorts before manually reordering.'));return}
-        const gKey=this.flatItems[Number(el.dataset.flatIdx)]?.groupKey
-        viewChange(curCtx,()=>{
-          moveTo(curCtx.db.order,source.id,targetRow.id,after)
-          invalidateDB(curCtx.db)
-          if(curCtx.v.group&&gKey!=null)moveGroup(curCtx,source,gKey)
-        })
-      }
-    }
     return {el,itemKey:item.key,item,colMap,checkEl,rowNoEl,tailEl}
   }
 
@@ -1529,6 +1545,7 @@ function buildContext(p,b,v,db,root,expanded){
   ctx.menu=(rec,r)=>rowMenu(ctx,rec,r)
   ctx.move=(rec,k)=>moveGroup(ctx,rec,k)
   ctx.drag=(rec,t)=>dragRow(ctx,rec,t)
+  ctx.rowTools=(rec,el,key)=>rowTools(ctx,rec,el,()=>key)
   ctx.select=rec=>selectRow(ctx,rec,!selected(ctx).has(rec.id))
   return ctx
 }

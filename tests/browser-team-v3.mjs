@@ -153,10 +153,93 @@ try {
       await hit(desk, menu, touch)
       await desk.locator('#pop:empty').waitFor({ state: 'attached' })
       assert.equal(await desk.locator('[data-panel-lock]').count(), 0)
+      if (touch) {
+        const entries = desk.locator('#scroll .record-list')
+        assert.equal(await entries.first().locator('.row-tools').isVisible(), false)
+        const cdp = await desk.context().newCDPSession(desk)
+        const hold = (type, point) => cdp.send('Input.dispatchTouchEvent', {
+          type, touchPoints: point ? [point] : [],
+        })
+        const start = await entries.first().locator('.card-name').boundingBox()
+        const end = await entries.nth(1).boundingBox()
+        const x = start.x + 12
+        const id = await entries.first().getAttribute('data-row')
+        await hold('touchStart', { x, y: start.y + start.height / 2 })
+        await desk.locator('.record-list.hold-ready').waitFor()
+        await hold('touchMove', { x, y: end.y + end.height - 7 })
+        await desk.locator('.record-list.drop-after').waitFor()
+        await hold('touchEnd')
+        await desk.waitForFunction((id) => document.querySelectorAll('.record-list')[1]?.dataset.row === id, id)
+        assert.equal(await desk.locator('#peek>*').count(), 0)
+        console.log('PASS touch hold to reorder list with no visible handle')
+      }
       console.log('PASS calendar, menu and outside click isolation', touch ? 'touch' : 'mouse')
     } finally {
       await desk.context().close()
     }
+  }
+
+  // A filtered list without a grouping property still accepts row drops.
+  const { page: desk } = await open('sample')
+  try {
+    await desk.goto(origin + '/#/desk')
+    const list = desk.locator('#scroll .record-list')
+    const ids = () => list.evaluateAll((rows) => rows.map((r) => r.dataset.row))
+    const handle = desk.locator('.b-database > .block-handle')
+    await list.first().waitFor()
+    const [first, second, third] = await ids()
+    await desk.locator('.database .db-title').first().hover()
+    await desk.waitForFunction(() => getComputedStyle(document.querySelector('.b-database > .block-handle')).opacity === '1')
+    await list.nth(1).locator('.card-name').hover()
+    await desk.waitForFunction(() => getComputedStyle(document.querySelector('.b-database > .block-handle')).opacity === '0')
+    assert.ok(await handle.count())
+    const tools = list.nth(1).locator('.row-tools')
+    await tools.locator('.row-grip').hover()
+    const geometry = await tools.evaluate((bar) => {
+      const r = bar.parentElement.getBoundingClientRect()
+      return [...bar.children].map((el) => {
+        const b = el.getBoundingClientRect()
+        return [b.x, Math.abs(b.y + b.height / 2 - r.y - r.height / 2)]
+      })
+    })
+    assert.ok(geometry[0][0] < geometry[1][0] && geometry[1][0] < geometry[2][0])
+    assert.ok(geometry.every(([, y]) => y <= 1))
+    assert.equal(await tools.evaluate((el) => getComputedStyle(el).opacity), '1')
+    await tools.locator('input').check()
+    assert.equal(await list.nth(1).evaluate((el) => el.classList.contains('selected-row')), true)
+    await tools.locator('input').uncheck()
+    await tools.locator('.row-grip').click()
+    await desk.locator('#pop [aria-label="在下方插入"]').waitFor()
+    await desk.keyboard.press('Escape')
+    async function move(from, to, after) {
+      await list.nth(from).hover()
+      const grip = list.nth(from).locator('.row-grip')
+      await grip.hover()
+      const g = await grip.boundingBox(), t = await list.nth(to).boundingBox()
+      const x = g.x + g.width / 2
+      const y = t.y + t.height * (after ? 0.75 : 0.25)
+      await desk.mouse.down()
+      await desk.mouse.move(x, y, { steps: 12 })
+      await desk.mouse.move(x, y)
+      await desk.waitForSelector('.record-list.' + (after ? 'drop-after' : 'drop-before'))
+      const saved = desk.waitForResponse((r) => r.url() === origin + '/api/team' && r.request().postDataJSON()?.action === 'commit')
+      await desk.mouse.up()
+      assert.equal((await saved).status(), 200)
+      await desk.reload()
+      await list.first().waitFor()
+    }
+    await move(0, 2, true)
+    assert.deepEqual(await ids(), [second, third, first])
+    await move(2, 0, false)
+    assert.deepEqual(await ids(), [first, second, third])
+    await list.first().hover()
+    await list.first().locator('.row-insert').click()
+    await desk.locator('#peek .page-title').waitFor()
+    assert.equal((await ids()).length, 4)
+    assert.deepEqual((await ids()).filter((_, i) => i !== 1), [first, second, third])
+    console.log('PASS list controls, gutter drag both directions, reload, insert below')
+  } finally {
+    await desk.context().close()
   }
 
   // Full database + AI pane. A mounted last row can still be outside the screen.
@@ -225,8 +308,25 @@ try {
   await page.mouse.wheel(0, 12000)
   await page.waitForTimeout(600)
   await checkBounds(true)
+  const lastRow = page.locator('.db-vrow').filter({ hasText: 'Row 120' })
+  await lastRow.locator('.row-name').hover()
+  const lastTools = lastRow.locator('.row-tools')
+  const rowId = await lastRow.getAttribute('data-row')
+  const endGrip = lastTools.locator('.row-grip')
+  await endGrip.hover()
+  const controlXs = await lastTools.evaluate((el) => [...el.children].map((n) => n.getBoundingClientRect().x))
+  assert.ok(controlXs[0] < controlXs[1] && controlXs[1] < controlXs[2])
+  await lastTools.locator('input').check()
+  assert.equal(await page.locator('.db-vrow.selected-row').getAttribute('data-row'), rowId)
+  await lastTools.locator('input').uncheck()
+  await endGrip.click()
+  await page.locator('#pop [aria-label="在下方插入"]').waitFor()
+  await page.keyboard.press('Escape')
+  console.log('PASS virtual table shows ordered row controls on correct recycled record')
   await page.setViewportSize({ width: 1340, height: 740 })
   await page.waitForTimeout(350)
+  // The previous last-row grip is now outside the resized viewport.
+  await page.mouse.move(560, 500)
   await page.mouse.wheel(0, 12000)
   await page.waitForTimeout(500)
   await checkBounds(true)

@@ -12,7 +12,7 @@
   }
   .item,.side-page,.page-open,.nav-btn,.record-list,.record-card,.page-link,.upload-btn,.card-add{--press:.988}
   .icon-btn,.page-emoji,.side-ico,.emoji-btn,.tick,.marker{--press:.9}
-  .record-card:has(:is(button,input,.card-prop):active),.side-page:has(button:active){--press:1}
+  :is(.record-card,.record-list):has(:is(button,input,.card-prop):active),.side-page:has(button:active){--press:1}
   .knob{transition:transform 225ms var(--release)}
   .switch{transition:background-color .17s}
   .tick.tick-acted:checked:after{animation:draw-tick .19s var(--settle) both}
@@ -24,7 +24,7 @@
   .card-section.drop-over{border-radius:10px}
   /* Animate the insertion line only. Moving a hit target makes a stationary
      pointer alternate between that row and the seam directly above it. */
-  :is(.block,.db-row,.record-card):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
+  :is(.block,.db-row,.record-card,.record-list):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
     animation:drop-line-in .11s var(--settle)
   }
   .board .record-card.drop-before::after,.board .record-card.drop-after::after{content:"";position:absolute;left:6px;right:6px;height:2.5px;border-radius:2px;background:var(--line-blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--line-blue) 22%,transparent);pointer-events:none;z-index:6}
@@ -179,16 +179,19 @@
   .database.layout-table{--bleed:min(26px,var(--inset))}
   .database.selecting-rows .row-tools{display:flex;opacity:1;padding:0;width:var(--bleed);justify-content:center}
   .database.selecting-rows .row-tools .tick{opacity:1;width:17px;height:17px}
-  .row-tools .row-grip{display:none}
-  .db-row,.board .record-card{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-  .board .record-card{-webkit-user-drag:none}
+  .row-tools :is(.row-insert,.row-grip){display:none}
+  .db-row,.record-list,.board .record-card{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  .board .record-card,.record-list{-webkit-user-drag:none}
   .db-row a{-webkit-touch-callout:default}
   .db-row .row-icon,.db-row .row-name{touch-action:manipulation}
   .hold-ready .rich,.hold-ready .page-link{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 }
 @media screen and (max-width:680px) and (hover:hover) and (pointer:fine){
-  .doc .block:hover>.block-handle,.database:not(.selecting-rows) .db-row:hover .row-tools{display:flex;opacity:1}
-  .doc .block:hover>.block-handle>.grip,.db-row:hover .row-tools .row-grip{display:flex;pointer-events:auto}
-  .database:not(.selecting-rows) .db-row:hover .row-selector{display:none}
+  .doc .block:hover>.block-handle,.database:not(.selecting-rows) :is(.db-row,.record-list):hover .row-tools{display:flex;opacity:1}
+  .doc .block:hover>.block-handle>.grip,:is(.db-row,.record-list):hover .row-tools .row-grip{display:flex;pointer-events:auto}
+  .database:not(.selecting-rows) :is(.db-row,.record-list):hover .row-selector{display:none}
 }
 .hold-ready{background-color:var(--focus)!important;box-shadow:inset 0 0 0 1px var(--line-blue);border-radius:5px;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+
+/* Keep the block handle on the database header, never on the row canvas. */
+.doc .b-database:has(> .database .db-canvas:hover)>.block-handle:not(:has(:focus-visible)){opacity:0;pointer-events:none}

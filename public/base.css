@@ -149,16 +149,16 @@ textarea.input{resize:vertical}
 #tooltip{position:fixed;z-index:140;pointer-events:none;color:#fff;background:#0d0d0d;box-shadow:0 2px 8px #0003;border-radius:5px;padding:5px 9px;max-width:260px;display:flex;align-items:center;gap:9px;font-size:12px;line-height:1.35;animation:appear .09s}
 .tip-key{color:#b5b5b5;font-size:11px}
 .drop-over{background:var(--focus)!important;outline:1px solid var(--line-blue);outline-offset:-1px}
-.drop-before:not(.block,.db-row){box-shadow:0 -2px var(--line-blue)!important}
-.drop-after:not(.block,.db-row){box-shadow:0 2px var(--line-blue)!important}
-:is(.block,.db-row):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
+.drop-before:not(.block,.db-row,.record-list){box-shadow:0 -2px var(--line-blue)!important}
+.drop-after:not(.block,.db-row,.record-list){box-shadow:0 2px var(--line-blue)!important}
+:is(.block,.db-row,.record-list):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
   content:'';position:absolute;pointer-events:none;z-index:5;
   background:var(--line-blue);border-radius:2px
 }
-:is(.block,.db-row):is(.drop-before,.drop-after)::after{left:0;right:0;height:2px}
-:is(.block,.db-row).drop-before::after{top:-1px}
+:is(.block,.db-row,.record-list):is(.drop-before,.drop-after)::after{left:0;right:0;height:2px}
+:is(.block,.db-row,.record-list).drop-before::after{top:-1px}
 .block.drop-after::after{bottom:-1px}
-.db-row.drop-after::after{bottom:-2px}
+:is(.db-row,.record-list).drop-after::after{bottom:-2px}
 .block:is(.drop-left,.drop-right)::after{top:0;bottom:0;width:3px}
 .block.drop-left::after{left:0}.block.drop-right::after{right:0}
 @keyframes appear{from{opacity:0}to{opacity:1}}@keyframes modalIn{from{opacity:0;transform:translateY(5px) scale(.99)}to{opacity:1;transform:none}}
