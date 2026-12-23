@@ -89,13 +89,15 @@ def operation_info(operation, args, result, doc):
     if operation in ("create_page", "append_markdown"):
         values["block"] = (result.get("block_ids") or [doc["pages"][page]["blocks"][0]["id"]])[0]
     if operation == "rewrite_page":
-        values.update(added=result["added"], preserved=result["preserved"])
+        values.update(added=result["added"], replaced=result["replaced"])
+    if operation == "edit_blocks" and args.get("action")=="delete":
+        values["arguments"]={**args,"block_ids":result["affected"]}
     if operation == "append_markdown":
         values["blocks"] = result["block_ids"]
     if operation == "create_database":
         values["block"] = result["block_id"]
-        if "preserved" in result:
-            values["preserved"] = result["preserved"]
+        if "replaced" in result:
+            values["replaced"] = result["replaced"]
         # Use server-normalized ids and option order in previews, including default status choices.
         values["columns"] = preview_columns(doc["dbs"][db]["columns"])
     if operation == "add_property":

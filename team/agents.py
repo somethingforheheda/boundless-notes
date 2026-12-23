@@ -71,7 +71,7 @@ create_database: title, optional page_id, title_column, columns (array of {name,
 For an inline database use current_page.page_id. For a list database use layout="list" directly. For example:
 {"page_id":"CURRENT_ID","title":"Bug 清单","layout":"list","title_column":"问题","columns":[{"name":"状态","type":"status"}]}.
 The title column is automatic. Do not include it in columns. For a request to turn the current page into just
-a database, set replace_body=true to fold the previous body in the same operation. Otherwise omit it.
+a database, set replace_body=true to replace the body in the same operation. Otherwise omit it.
 You can also combine rewrite_page, create_database, create_record, and other changes in one plan.
 Use the returned database_id and view_id for subsequent changes. Do not create a duplicate list view.
 Types: text, number, date, select, multi, check, status, url. options is a list of strings.
@@ -102,7 +102,8 @@ Only act on explicit user requests. Block operations require review. Never claim
 
 REWRITE_GUIDE = """The user explicitly requested new page content. Read current_page.\nFor rewrite_page, arguments_json must encode {page_id: current_page.page_id, markdown: the complete NEW body}.
 Write substantive, editable Markdown. Do not restyle or rearrange the old text. Do not duplicate the old body.
-The page title stays. The app folds the original blocks under 改写前的内容 and requires manual approval.
+Keep the page title. The previous body remains in version history and the app asks for approval.
+Never append a copy of the old content. Replacing the body does not trash subpages or source databases.
 Do not invent real issues, owners or status. If details are missing provide a useful template with labeled examples.
 Summarize the proposed content briefly. Never claim it has been applied."""
 
@@ -249,7 +250,6 @@ class Proposal:
         self.guest = bool(getattr(s, "u", None) and not s.u.member)
         self.intent = ""
         self.rewrite = ""
-        self.archive = None
         self.prefer_list = False
         self.images = ()
         self.excerpts_only = False
@@ -388,7 +388,7 @@ class Proposal:
             # Normalize common model output before validating it against the same
             # schema as a hand-created database. Never guess a different page ID.
             args = dict(args)
-            if self.archive is not None and "page_id" not in args:
+            if "page_id" not in args and any(op.get("replaced") is not None for op in self.operations):
                 args["page_id"] = self.whole
             if self.prefer_list and not args.get("layout"):
                 args["layout"] = "list"
@@ -481,15 +481,13 @@ class Proposal:
         pid = args.get("page_id")
         inline = operation == "create_database" and pid == self.whole and bool(pid)
         replacing = operation == "rewrite_page" or (inline and args.get("replace_body"))
-        archive = self.archive
         if replacing:
             body = {"page_id": pid, "markdown": ""} if inline else args
-            rewrite, archive = rewrite_page(
+            rewrite = rewrite_page(
                 view,
                 body,
                 "database" if inline else self.rewrite,
                 self.original["pages"][pid]["blocks"],
-                archive,
             )
         if operation == "edit_blocks":
             result = edit_blocks(view, args, self.block_ids)
@@ -523,13 +521,12 @@ class Proposal:
             }
             result["view"] = api.configure_view(view, settings, False)["view"]
             if replacing:
-                result["preserved"] = rewrite["preserved"]
+                result["replaced"] = rewrite["replaced"]
         elif operation == "format_page":
             result = format_page(view, args)
         else:
             result = api.write_note(view, operation, args, None)
         op = operation_info(operation, args, result, candidate)
-        self.archive = archive
         if layout and self.block_ids and (operation == "reorder_blocks" or "columns" in args):
             op["selection"] = sorted(self.block_ids)
         self.visible.update(candidate["pages"].keys() - self.doc["pages"].keys())
@@ -543,12 +540,7 @@ class Proposal:
             return None
         need(s.access == self.access, "权限已发生变化，请重新生成", 409)
         # The partial tool document has a synthetic home. It must not replace anyone's homepage.
-        proposed = self.doc
-        if self.archive is not None:
-            page = self.doc["pages"][self.whole]
-            page = {**page, "blocks": [*page["blocks"], *self.archive]}
-            proposed = {**self.doc, "pages": {**self.doc["pages"], self.whole: page}}
-        delta = {k: v for k, v in diff(self.original, proposed).items() if k in ("pages", "dbs")}
+        delta = {k: v for k, v in diff(self.original, self.doc).items() if k in ("pages", "dbs")}
         if not delta:
             return None
         guard_write(site, s, delta, self.whole)
@@ -565,7 +557,7 @@ class Proposal:
         if any(op["tool"] == "edit_blocks" for op in self.operations):
             pid = self.whole
             before = {b["id"] for b in self.original["pages"][pid]["blocks"]}
-            gone = before - {b["id"] for b in proposed["pages"][pid]["blocks"]}
+            gone = before - {b["id"] for b in self.doc["pages"][pid]["blocks"]}
             if gone:
                 unreferenced(s.db, pid, gone)
                 removed[pid] = sorted(gone)
@@ -998,7 +990,7 @@ async def run_agent(
         if plan.writable_body:
             extra += "\n" + BLOCK_GUIDE
             if not plan.block_ids:
-                extra += "\nFor explicit full-content transformations, propose rewrite_page once with page_id and markdown containing the complete new body. Original blocks fold at the end. Use this for content changes, not styling."
+                extra += "\nFor explicit full-content transformations, propose rewrite_page once with page_id and markdown containing the complete new body. The previous body stays in version history, outside the new page. Use this for content changes, not styling."
         if plan.guest and plan.can_write:
             extra += "\nOnly the attached current page and its inline databases may be edited. Do not trash pages or create standalone pages."
         if plan.block_ids and plan.can_write:

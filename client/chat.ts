@@ -319,7 +319,7 @@ function explainAction(op: Data, operations: Data[]) {
     if (args.markdown) add('新内容', args.markdown)
     return body
   }
-  if (op.preserved != null) add('原内容', op.preserved + ' 个区块将折叠保留在页尾，展开仍可查看。')
+  if (op.replaced != null) add('整页替换', '将替换原有 ' + op.replaced + ' 个区块，旧正文可从版本历史恢复。子页面和源数据库保留。')
   if (layoutOperation(op)) {
     add('版式', layoutDescription(op).join(' · '))
     add('原文', '保留文字、链接和附件')

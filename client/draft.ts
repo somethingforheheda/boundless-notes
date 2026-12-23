@@ -61,6 +61,8 @@ function tablePreview(
   })
   const heading = h('h2', '', icon('table', 22), name)
   const result = div('bl-draft-db', heading, bar)
+  const replaced = ops.find((op) => op.tool === 'create_database')?.replaced
+  if (replaced != null) result.prepend(sub('将替换原有 ' + replaced + ' 个区块，旧正文可从版本历史恢复。'))
   function property(c: Data, value: string, raw?: any): any {
     if (c.type === 'title') return div('bl-draft-title', icon('page', 16), span('', value || '无标题'))
     if (c.type === 'check' && typeof raw === 'boolean') return icon(raw ? 'checkSquare' : 'square', 16)
@@ -396,16 +398,8 @@ function pagePreview(op: Data) {
         el.append(h('ins', '', key === 'closed' ? (args.closed ? '收起' : '展开') : args[key] || '（清空）'))
     }
   }
-  if (op.tool === 'rewrite_page')
-    el.append(
-      sub(
-        '新正文共 ' +
-          op.added +
-          ' 个区块，原有 ' +
-          op.preserved +
-          ' 个区块折叠保存在页尾「改写前的内容」中。',
-      ),
-    )
+  if (op.replaced != null)
+    el.append(sub('将替换原有 ' + op.replaced + ' 个区块，旧正文可从版本历史恢复。'))
   if (args.markdown) el.append(div('bl-proposed', richAnswer(args.markdown)))
   if (op.tool === 'update_table') {
     const table = p?.blocks.find((b: Data) => b.id === args.block_id)

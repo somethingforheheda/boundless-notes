@@ -1,5 +1,5 @@
 import {S,change,title,undo} from './state.js'
-import {block,clamp,clone} from './model.js'
+import {block,blockTrees,blockRemoval,trashPage,trashDatabase,clamp} from './model.js'
 import {$,$$,div,span,btn,ib,line,icon,stop,toast,hasPop,isModal,dismiss,L,copyText,confirmAction,pop} from './ui.js'
 import {caret,plain,textHTML,cleanHTML,saveRange,restoreRange,colorList} from './rich.js'
 import {toMarkdown} from './transfer.js'
@@ -31,50 +31,78 @@ function release(silent=false){
 function markdown(p,items){
   return toMarkdown({...p,title:'',db:null,blocks:items}).split('\n').slice(2).join('\n')
 }
+export function removeBlocks(p,roots,focus=false){
+  if(!roots.length||p.locked||p.database)return
+  const plan=blockRemoval(S.doc,p,roots)
+  const {items,children:pages,sources:dbs}=plan
+  if(!items.length)return
+  const chosen=new Set(items)
+  const run=()=>{
+    const live=blockRemoval(S.doc,p,roots)
+    if(S.doc.pages[p.id]!==p||p.locked||Object.keys(plan).some(k=>
+      live[k].length!==plan[k].length||live[k].some((b,i)=>b!==plan[k][i]))){
+      release()
+      return toast(L('页面已变化，请重新选择','The page changed. Select the blocks again.'))
+    }
+    release()
+    const index=p.blocks.indexOf(items[0])
+    change(title(p),()=>{
+      for(const page of pages){
+        page.removedAt=index
+        trashPage(S.doc,page)
+      }
+      for(const b of dbs)trashDatabase(S.doc,p,b)
+      p.blocks=p.blocks.filter(b=>!chosen.has(b))
+      if(!p.blocks.length)p.blocks.push(block())
+    },true,p)
+    const prev=p.blocks[Math.max(0,index-1)]
+    if(focus&&prev&&!prev.html)S.focusBlock(p,prev)
+    toast(L('内容块已删除','Blocks removed'),L('撤销','Undo'),()=>undo())
+  }
+  if(!pages.length&&!dbs.length)return run()
+  const detail=[
+    pages.length&&L(pages.length+' 个子页面',pages.length+' subpages'),
+    dbs.length&&L(dbs.length+' 个数据库及其记录',dbs.length+' databases and their records')
+  ].filter(Boolean).join(L('、',' and '))
+  confirmAction(L('删除所选内容？','Remove selected blocks?'),
+    L(detail+'将移到回收站。仍被引用的页面和数据库会保留。',detail+' will move to Trash. Referenced pages and databases will be kept.'),
+    run,L('移到回收站','Move to trash'),true)
+}
 function run(p,items,command){
   if(!items.length||p.database)return release()
   const start=p.blocks.indexOf(items[0]),last=p.blocks.indexOf(items.at(-1))
   if(start<0||last<0)return release()
   if(command==='copy'){copyText(markdown(p,items));return}
   if(p.locked)return
+  if(command==='delete')return removeBlocks(p,items)
   const chosen=new Set(items)
-  const doChange=()=>{
-    release()
-    let after
-    change(title(p),()=>{
-      if(command==='delete'){
-        for(const b of items)S.handleDelete(p,b)
-        p.blocks=p.blocks.filter(b=>!chosen.has(b))
-        if(!p.blocks.length)p.blocks.push(block())
-      }else if(command==='duplicate'){
-        const many=S.cloneBlocks(p,items)
-        p.blocks.splice(last+1,0,...many)
-        after=[many[0],many.at(-1)]
-      }else if(command==='indent'||command==='outdent'){
-        const depth=items[0].depth||0
-        const changeBy=command==='outdent'?depth>0?-1:0:start&&depth<=(p.blocks[start-1].depth||0)?1:0
-        for(const b of items)b.depth=clamp((b.depth||0)+changeBy,0,8)
-        after=[items[0],items.at(-1)]
-      }else if(command==='up'||command==='down'){
-        const direction=command==='up'?-1:1
-        for(const item of direction===-1?items:[...items].reverse()){
-          const pos=p.blocks.indexOf(item),near=p.blocks[pos+direction]
-          if(near&&!chosen.has(near)){
-            p.blocks[pos]=near
-            p.blocks[pos+direction]=item
-          }
+  release()
+  let after
+  change(title(p),()=>{
+    if(command==='duplicate'){
+      const many=S.cloneBlocks(p,items)
+      p.blocks.splice(last+1,0,...many)
+      after=[many[0],many.at(-1)]
+    }else if(command==='indent'||command==='outdent'){
+      const depth=items[0].depth||0
+      const changeBy=command==='outdent'?depth>0?-1:0:start&&depth<=(p.blocks[start-1].depth||0)?1:0
+      for(const b of items)b.depth=clamp((b.depth||0)+changeBy,0,8)
+      after=[items[0],items.at(-1)]
+    }else if(command==='up'||command==='down'){
+      const direction=command==='up'?-1:1
+      for(const item of direction===-1?items:[...items].reverse()){
+        const pos=p.blocks.indexOf(item),near=p.blocks[pos+direction]
+        if(near&&!chosen.has(near)){
+          p.blocks[pos]=near
+          p.blocks[pos+direction]=item
         }
-        after=[items[0],items.at(-1)]
-      }else if(typeof command==='function'){
-        for(const b of items)command(b)
       }
-    },true,p)
-    if(after)selectBlocks(p,after[0],after[1],command==='duplicate'?null:items.map(b=>b.id))
-    else if(command==='delete')toast(L('内容块已删除','Blocks removed'),L('撤销','Undo'),()=>undo())
-  }
-  if(command==='delete'&&items.some(b=>['database','page'].includes(b.type)&&!b.linked)){
-    confirmAction(L('删除所选内容？','Remove selected blocks?'),L('其中的子页面和数据库会移到回收站。','Included subpages and databases will go to Trash.'),doChange,L('删除','Delete'),true)
-  }else doChange()
+      after=[items[0],items.at(-1)]
+    }else if(typeof command==='function'){
+      for(const b of items)command(b)
+    }
+  },true,p)
+  if(after)selectBlocks(p,after[0],after[1],command==='duplicate'?null:items.map(b=>b.id))
 }
 export function selectBlocks(p,first,last=first,ids=null){
   if(p.database||!first||!last)return
@@ -158,7 +186,7 @@ export function setupSelection(){
     if(!p||isModal()||hasPop()||e.target.closest?.('.bl-pane,.bl-inline-writer,input,textarea,[contenteditable=true],[contenteditable=plaintext-only]'))return
     const items=selection(p)
     if(!items.length)return
-    stop(e);e.clipboardData.setData('text/plain',markdown(p,items))
+    stop(e);e.clipboardData.setData('text/plain',markdown(p,blockTrees(p.blocks,items)))
     if(event==='cut'&&!p.locked)run(p,items,'delete')
   })
 }

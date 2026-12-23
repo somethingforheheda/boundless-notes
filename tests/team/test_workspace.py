@@ -157,3 +157,104 @@ def test_scoped_mcp(server):
     key = post(member, "api-list")["keys"][0]["id"]
     post(member, "api-delete", id=key)
     assert call("list_pages").status_code == 401
+
+
+def test_block_deletion_rechecks_inbound_references_outside_user_scope(server):
+    app, c, _ = server
+    state = post(c, "sync")
+    root = state["doc"]["pages"][state["doc"]["home"]]
+    children = [api.make_page("Child", root["id"]) for _ in range(3)]
+    root["blocks"] = [
+        api.make_block("toggle", "Group", closed=True),
+        *(api.make_block("page", page=b["id"], depth=1) for b in children),
+    ]
+    commit(c, state, {root["id"]: root, **{b["id"]: b for b in children}})
+    peer = add(app, c, "reader")
+    peer_id = post(peer, "me")["user"]["id"]
+    post(c, "grant", page=children[0]["id"], target=peer_id, role=1)
+    other = post(peer, "sync")
+    hidden = api.make_page("Other workspace page")
+    hidden["blocks"] = [api.make_block("link", page=children[0]["id"])]
+    commit(peer, other, {hidden["id"]: hidden})
+    post(c, "grant", page=children[0]["id"], target=peer_id, role=0)
+    state = post(c, "sync")
+    assert hidden["id"] not in state["doc"]["pages"]
+    root["blocks"] = [api.make_block("text", '<a href="#/' + children[1]["id"] + '">entry</a>')]
+    commit(c, state, {root["id"]: root, **{b["id"]: {**b, "trash": 123} for b in children}})
+    result = post(c, "sync")["doc"]["pages"]
+    assert [bool(result[b["id"]].get("trash")) for b in children] == [False, False, True]
+
+
+def test_remove_tree_keeps_referenced_pages_and_database_records():
+    doc = api.new_doc()
+    root = api.make_page("root")
+    other = api.make_page("other")
+    child = api.make_page("child", root["id"])
+    doc["pages"] = {p["id"]: p for p in (root, other, child)}
+    toggle = api.make_block("toggle", "parent", closed=True)
+    root["blocks"] = [
+        toggle,
+        api.make_block("toggle", "inner", depth=1),
+        api.make_block("page", page=child["id"], depth=2),
+    ]
+    created = api.write_note(doc, "create_database", {"title": "table", "page_id": root["id"]}, None)
+    source = root["blocks"][-1]
+    source["depth"] = 1
+    did = created["database_id"]
+    row = api.write_note(doc, "create_record", {"database_id": did, "title": "row"}, None)
+    root["blocks"].append(api.make_block("text", "end"))
+    other["blocks"] = [
+        api.make_block("table", cells=[['<a data-ref="' + child["id"] + '">link</a>']]),
+        dict(source, linked=True, id=api.new_id()),
+    ]
+    import copy
+
+    no_refs = copy.deepcopy(doc)
+    no_refs["pages"][other["id"]]["blocks"] = []
+    args = {"page_id": root["id"], "block_id": toggle["id"]}
+    assert api.write_note(doc, "remove_block", args, None)["removed_blocks"] == 4
+    assert len(root["blocks"]) == 1 and root["blocks"][0]["html"] == "end"
+    assert (
+        not child.get("trash")
+        and not doc["dbs"][did].get("trash")
+        and not doc["pages"][row["id"]].get("trash")
+    )
+    api.write_note(no_refs, "remove_block", args, None)
+    assert no_refs["pages"][child["id"]]["trash"]
+    assert no_refs["dbs"][did]["trash"] == no_refs["pages"][row["id"]]["trash"]
+
+
+def test_mcp_nested_delete_preview_commit_and_recover(server):
+    from team.access import Scope, account
+    from team.tools import call_tool
+
+    _, c, site = server
+    state = post(c, "sync")
+    pid = state["doc"]["home"]
+    page = state["doc"]["pages"][pid]
+    child = api.make_page("Sole", pid)
+    toggle = api.make_block("toggle", "Nested", closed=True, depth=1)
+    page["blocks"] = [
+        api.make_block("h2", "Above"),
+        toggle,
+        api.make_block("page", page=child["id"], depth=2),
+        api.make_block("text", "inside", depth=3),
+        api.make_block("text", "below"),
+    ]
+    commit(c, state, {pid: page, child["id"]: child})
+    before = post(c, "sync")
+    args = {"page_id": pid, "block_id": toggle["id"], "if_revision": before["rev"]}
+    with site.db(True) as db:
+
+        def remove(**options):
+            return call_tool(
+                site, Scope(db, account(db, state["user"]["id"])), "remove_block", {**args, **options}, True
+            )
+
+        assert remove(dry_run=True)["preview"]["removed_blocks"] == 3
+        assert api.get_page(before["doc"], pid)["blocks"] == page["blocks"]
+        assert remove()["removed_blocks"] == 3
+    after = post(c, "sync")
+    assert after["doc"]["pages"][child["id"]]["trash"]
+    assert after["doc"]["pages"][pid]["blocks"] == [page["blocks"][0], page["blocks"][-1]]
+    assert post(c, "history", page=pid, rev=before["rev"])["history"]["blocks"] == page["blocks"]

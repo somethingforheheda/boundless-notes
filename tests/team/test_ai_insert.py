@@ -732,7 +732,7 @@ def test_rewrite_with_styling_preserves_dashboard(models, shared):
     assert not card.get("rememberPage") and not card.get("automatic")
     style, op = card["operations"]
     assert style["tool"] == "format_page"
-    assert op["tool"] == "rewrite_page" and op["preserved"] == len(old["blocks"])
+    assert op["tool"] == "rewrite_page" and op["replaced"] == len(old["blocks"])
     assert post(c, "sync")["doc"] == before
     if shared:
         request(c, "approve", 409, id=card["id"])
@@ -743,9 +743,10 @@ def test_rewrite_with_styling_preserves_dashboard(models, shared):
     assert after["dbs"] == before["dbs"]
     assert all(after["pages"][key] == before["pages"][key] for key in (*links, *records))
     blocks = page["blocks"]
-    assert [x["type"] for x in blocks[:4]] == ["h2", "todo", "todo", "toggle"]
-    assert blocks[3]["closed"] and blocks[2]["checked"] and not blocks[1]["checked"]
-    assert blocks[4:] == [dict(b, depth=b.get("depth", 0) + 1) for b in old["blocks"]]
+    assert [x["type"] for x in blocks] == ["h2", "todo", "todo"]
+    assert blocks[2]["checked"] and not blocks[1]["checked"]
+    versions=post(c,"history",page=pid)["history"]
+    assert post(c,"history",page=pid,rev=versions[1]["rev"])["history"]["blocks"]==old["blocks"]
     request(c, "undo", id=card["id"])
     assert post(c, "sync")["doc"] == before
 
@@ -1060,9 +1061,8 @@ def test_inline_database_rewrite_as_one_plan(models, mode):
     expected = ["database"] if mode == "only_db" else ["h2", "database"]
     if mode == "extended":
         expected.append("text")
-    assert [b["type"] for b in blocks[: len(expected) + 1]] == expected + ["toggle"]
-    assert blocks[len(expected)]["closed"]
-    assert blocks[len(expected) + 1 :] == [dict(b, depth=b.get("depth", 0) + 1) for b in old]
+    assert [b["type"] for b in blocks]==expected
+    assert not {b["id"] for b in old}.intersection(b["id"] for b in blocks)
     assert after["dbs"][did] == before["dbs"][did]
     assert all(after["pages"][k] == before["pages"][k] for k in [*children, *records])
     table = after["dbs"][created["database"]]
@@ -1117,4 +1117,4 @@ def test_edit_hints_never_exclude_followup_tools(models, prompt):
     at = next(i for i, b in enumerate(page["blocks"]) if b["type"] == "database")
     assert page["blocks"][at + 1]["html"] == "二"
     if prompt == "重写当前页面":
-        assert page["blocks"][at + 2]["closed"]
+        assert len(page["blocks"]) == at + 2

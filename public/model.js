@@ -162,6 +162,81 @@ export function movePage(doc,p,to,before=null){
   }
   return true
 }
+// A selected root covers the following run of deeper blocks, including hidden ones.
+export function blockTrees(blocks,roots){
+  const selected=new Set(roots)
+  let depth=null
+  return blocks.filter(b=>{
+    const level=b.depth||0
+    if(depth!==null&&level>depth)return true
+    depth=selected.has(b)?level:null
+    return depth!==null
+  })
+}
+
+// Resolve incoming links after the complete selection has been removed. A
+// reference to a row or nested page must also keep its containing object live.
+export function blockRemoval(doc,p,roots){
+  const items=blockTrees(p.blocks,roots),chosen=new Set(items)
+  const children=new Set(),sources=new Map()
+  for(const b of items){
+    if(b.linked)continue
+    if(b.type==='page'&&doc.pages[b.page]?.parent===p.id&&!doc.pages[b.page].trash)children.add(b.page)
+    if(b.type==='database'&&doc.dbs[b.db]?.page===p.id&&!doc.dbs[b.db].trash)sources.set(b.db,b)
+  }
+  const result={items,children:[],sources:[]}
+  if(!children.size&&!sources.size)return result
+  const edges=new Map()
+  function owner(id){
+    const seen=new Set()
+    while(id&&doc.pages[id]&&!seen.has(id)){
+      seen.add(id)
+      const target=doc.pages[id]
+      if(target.trash)return false
+      if(children.has(id))return 'p:'+id
+      if(sources.has(target.db))return 'd:'+target.db
+      id=target.parent
+    }
+    return null
+  }
+  const dbOwner=id=>sources.has(id)?'d:'+id:owner(doc.dbs[id]?.page)
+  function ref(src,dst){
+    if(!dst||src===false||src===dst)return
+    if(!edges.has(src))edges.set(src,new Set())
+    edges.get(src).add(dst)
+  }
+  function links(src,value){
+    if(Array.isArray(value))for(const part of value)links(src,part)
+    else if(typeof value==='string'){
+      for(const m of value.matchAll(/(?:#\/|data-ref\s*=\s*["'])([a-zA-Z0-9_-]+)/g))ref(src,owner(m[1]))
+    }
+  }
+  for(const id of [doc.home,...(doc.favorites||[])])ref(null,owner(id))
+  for(const page of Object.values(doc.pages)){
+    const src=owner(page.id)
+    if(src===false)continue
+    for(const b of page.blocks){
+      if(chosen.has(b))continue
+      if(b.page)ref(src,owner(b.page))
+      if(b.db)ref(src,dbOwner(b.db))
+      for(const k of ['html','cells','url','href'])links(src,b[k])
+    }
+    for(const c of doc.dbs[page.db]?.columns||[]){
+      const value=page.props?.[c.id]
+      if(c.type==='relation'&&Array.isArray(value))for(const id of value)ref(src,owner(id))
+      else links(src,value)
+    }
+  }
+  for(const db of Object.values(doc.dbs))if(!db.trash){
+    for(const c of db.columns)if(c.type==='relation'&&c.target)ref(dbOwner(db.id),dbOwner(c.target))
+  }
+  const live=new Set([null])
+  for(const src of live)for(const dst of edges.get(src)||[])live.add(dst)
+  result.children=[...children].filter(id=>!live.has('p:'+id)).map(id=>doc.pages[id])
+  result.sources=[...sources.values()].filter(b=>!live.has('d:'+b.db))
+  return result
+}
+
 export function trashPage(doc,p){
   if(!p)return
   p.trash=Date.now()

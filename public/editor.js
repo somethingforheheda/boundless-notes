@@ -1,10 +1,10 @@
 import {S,change,typing,title,page,editing,locationFor,pageURL,locked} from './state.js'
-import {workspaceName,newPage,block,pages,children,ancestors,trashed,trashPage,trashDatabase,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
+import {workspaceName,newPage,block,pages,children,ancestors,trashed,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
 import {$,$$,h,div,span,grow,append,btn,ib,icon,input,field,select,toggle,label,item,line,note,checkbox,pageIcon,pop,hasPop,dismiss,pos,modal,modalHead,closeModal,confirmAction,promptText,copyText,toast,fail,tip,L,pref,preferences,stop,focusSoon} from './ui.js'
 import {cleanHTML,fillRich,plain,textHTML,saveRange,restoreRange,insertRich,wrapRange,splitAt,caret,offsetOf,parseMarkdown,colorList,linkPrompt,setupRich} from './rich.js'
 import {simpleTable,simpleData} from './simple.js'
 import {parseDelimited} from './model.js'
-import {setupSelection} from './blocks.js'
+import {setupSelection,removeBlocks} from './blocks.js'
 import {importedCaption} from './model.js'
 import {mediaBlock,mediaPicker,pickBlockMedia,previewNode,insertMedia,mediaKind,linkMedia,embedURL} from './media.js'
 
@@ -71,27 +71,8 @@ function addText(p,idx,depth=0){
   change(title(p),()=>p.blocks.splice(idx,0,next),true,p)
   focusBlock(p,next)
 }
-function handleDelete(p,b){
-  if(b.type==='page'&&S.doc.pages[b.page]?.parent===p.id){
-    S.doc.pages[b.page].removedAt=p.blocks.indexOf(b)
-    trashPage(S.doc,S.doc.pages[b.page])
-  }
-  if(b.type==='database')trashDatabase(S.doc,p,b)
-}
 function removeBlock(p,b){
-  if(p.locked)return
-  const index=p.blocks.indexOf(b)
-  if(index<0)return
-  function run(){
-    change(title(p),()=>{
-      handleDelete(p,b)
-      p.blocks.splice(index,1)
-      if(!p.blocks.length)p.blocks.push(block())
-    },true,p)
-    if(!p.blocks[Math.max(0,index-1)]?.html)focusBlock(p,p.blocks[Math.max(0,index-1)])
-  }
-  if(b.type==='database'&&!b.linked)return confirmAction(L('删除数据库？','Delete database?'),L('数据库和记录将一起移到回收站。可以整表恢复。','The entire database and its records can be restored from Trash.'),run,L('移到回收站','Move to trash'),true)
-  run()
+  removeBlocks(p,[b],true)
 }
 function cloneBlocks(p,run){
   const groups=new Map()
@@ -913,7 +894,7 @@ export function documentView(p,peek=false){
 export function setupEditor(){
   setupRich()
   setupSelection()
-  Object.assign(S,{convert,insertKind,removeBlock,duplicateBlock,cloneBlocks,handleDelete,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions})
+  Object.assign(S,{convert,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions})
   document.addEventListener('paste',e=>{
     if(e.defaultPrevented||e.target.closest('input,textarea,[contenteditable],#dialog,#pop,.db-cell')||!e.clipboardData?.files?.length)return
     const p=editing()

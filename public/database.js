@@ -3,7 +3,7 @@ import {query,visibleCols,groupBy,column,cell,display,calculate,calculateColumn,
 import {getFormulaGraph} from './formula.js'
 import {$,$$,h,div,span,append,grow,icon,btn,ib,tag,item,label,line,note,pop,pos,dismiss,hasPop,modal,modalHead,closeModal,confirmAction,promptText,checkbox,preferences,pref,L,toast,copyText,stop,dragResize,fail,rebindMenu,input} from './ui.js'
 import {cellContent,editCell,columnMenu,chooseColumnType,propertySettings,viewChange,labelFor,typeIcon,calcMenu,aggLabel,formatNumber,rowProperties,fileDrop,uniqueName} from './properties.js'
-import {toolbar,settings,setupViews} from './views.js'
+import {toolbar,settings,setupViews,openSource} from './views.js'
 import {renderLayout,groupLabel} from './layouts.js'
 import {sendFiles} from './media.js'
 import {viewBefore,viewAfter,touchMove,markEdge,animateUI,moving} from './motion.js'
@@ -1484,7 +1484,7 @@ function databaseTitle(ctx){
   const tools=ib('more',L('数据库操作','Database options'),(e,t)=>settings(ctx,t),'db-name-more tiny')
   tools.dataset.menuAction='db-title'
   tools.append(icon('down',18))
-  return div('db-title-row',b.linked?ib('arrowUpRight',L('前往数据源','Open source'),()=>S.navigate(S.doc.pages[db.page]),'tiny'):null,name,db.locked?icon('lock',17):null,tools)
+  return div('db-title-row',b.linked?ib('arrowUpRight',L('前往数据源','Open source'),()=>openSource(ctx),'tiny'):null,name,db.locked?icon('lock',17):null,tools)
 }
 function databaseHeading(ctx){
   const name=databaseTitle(ctx)

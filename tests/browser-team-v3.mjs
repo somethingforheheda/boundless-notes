@@ -268,18 +268,18 @@ try {
   const card = page.locator('.bl-plan').last()
   await card.waitFor({ timeout: 15000 })
   assert.match(await card.innerText(), /重写整页正文/)
-  assert.match(await card.innerText(), /展开仍可查看/)
+  assert.match(await card.innerText(), /版本历史/)
   assert.equal(await current.textContent(), original)
   await card.getByText('确认执行', { exact: true }).click()
   await waitText(page, '#scroll .blocks', '示例缺陷 A')
-  assert.equal(await current.locator('.toggle-marker').count(), 1)
+  assert.equal(await current.locator('.toggle-marker').count(), 0)
   assert.doesNotMatch(await current.innerText(), /常用页面/)
   await card.getByText('撤销修改', { exact: true }).click()
   await page.locator('#dialog .modal-foot .primary').click()
   await waitText(page, '#scroll .blocks', '常用页面')
   assert.equal(await current.textContent(), original)
   assert.deepEqual(errors, [])
-  console.log('PASS chat rewrite: preview, confirm, editable blocks, folded originals, undo')
+  console.log('PASS chat rewrite: preview, confirm, editable blocks, history only, undo')
   await prompt.fill('在第一行插入文字')
   await prompt.press('Enter')
   const insertion = page.locator('.bl-plan').nth(1)
@@ -300,12 +300,134 @@ try {
   assert.equal(await current.textContent(), '新增第一行' + original)
   await combo.getByText('确认执行', { exact: true }).click()
   await waitText(page, '#scroll .record-list', '示例列表记录')
-  assert.equal(await current.locator('.toggle-marker').count(), 1)
+  assert.equal(await current.locator('.toggle-marker').count(), 0)
   assert.doesNotMatch(await current.innerText(), /常用页面/)
   await page.reload()
   await waitText(page, '#scroll .record-list', '示例列表记录')
   assert.deepEqual(errors, [])
   console.log('PASS rewrite, inline list database and record in one proposal, approval and reload')
+
+  // A folded block with nested text, an owned subpage, a page referenced
+  // elsewhere and a linked database. Only the unreferenced subpage is trashed.
+  const state = await a.post('sync')
+  const hub = state.doc.pages.desk
+  const bug = hub.blocks.find((b) => b.type === 'database' && !b.linked)
+  assert.ok(bug)
+  const child = (id) => ({
+    id,
+    parent: 'desk',
+    title: id,
+    props: {},
+    created: Date.now(),
+    updated: Date.now(),
+    blocks: [{ id: id + 'body', type: 'text', html: 'inside' }],
+  })
+  const legacy = [
+    { id: 'oldroot', type: 'toggle', closed: true, depth: 1, html: '改写前的内容' },
+    { id: 'nested', type: 'toggle', closed: true, depth: 2, html: 'nested' },
+    { id: 'deep', type: 'text', depth: 3, html: 'hidden grandchild' },
+    { id: 'owned', type: 'page', page: 'sole', depth: 2, html: '' },
+    { id: 'other', type: 'page', page: 'kept', depth: 2, html: '' },
+    { ...doc.pages.desk.blocks.find((b) => b.linked), id: 'linked', depth: 2 },
+  ]
+  const tail = { id: 'sibling', type: 'text', html: 'next sibling' }
+  hub.blocks = [bug, ...legacy, tail, { id: 'another', type: 'link', page: 'kept', html: '' }]
+  await a.post('commit', {
+    since: state.rev,
+    versions: state.versions,
+    access: state.access,
+    label: 'fixture',
+    delta: { pages: { desk: hub, sole: child('sole'), kept: child('kept') } },
+  })
+  await page.reload()
+  const group = page.locator('#scroll .block[data-bid="oldroot"]')
+  const pick = async (label) => {
+    await group.hover()
+    await group.locator('.grip').click()
+    await page.locator('#pop .item').filter({ hasText: label }).click()
+  }
+  const saved = async (action) => {
+    const result = page.waitForResponse(
+      (r) => r.url() === origin + '/api/team' && r.request().postDataJSON()?.action === 'commit',
+    )
+    await action()
+    const response = await result
+    assert.equal(response.status(), 200)
+    await page.waitForTimeout(250)
+    return (await a.post('sync')).doc
+  }
+  const remove = async () => {
+    assert.match(await page.locator('#dialog .modal-body').innerText(), /1 个子页面/)
+    const latest = await saved(() => page.locator('#dialog .modal-foot .danger-fill').click())
+    assert.deepEqual(
+      latest.pages.desk.blocks.map((b) => b.id),
+      [bug.id, tail.id, 'another'],
+    )
+    assert.ok(latest.pages.sole.trash)
+    assert.ok(!latest.pages.kept.trash && !latest.dbs[legacy.at(-1).db].trash)
+    await waitText(page, '#scroll .blocks', 'next sibling')
+    assert.doesNotMatch(await current.innerText(), /hidden grandchild/)
+  }
+  await pick(/^删除$/)
+  await remove()
+  const undone = await saved(() => page.keyboard.press('Control+z'))
+  assert.deepEqual(undone.pages.desk.blocks, hub.blocks)
+  assert.ok(!undone.pages.sole.trash)
+  await pick(/^选择内容块$/)
+  await page.keyboard.press('Delete')
+  await remove()
+  await page.reload()
+  await waitText(page, '#scroll .blocks', 'next sibling')
+  assert.equal(await group.count(), 0)
+  await waitText(page, '#scroll .record-list', '示例列表记录')
+  assert.equal(await current.locator('.record-list').count(), 1)
+  assert.deepEqual(errors, [])
+  console.log('PASS nested menu and keyboard delete, linked sources, last reference, undo, reload')
+
+  const shared = await a.post('sync')
+  const host = shared.doc.pages.desk
+  const group2 = { id: 'sourcegroup', type: 'toggle', html: 'Source container', closed: true }
+  host.blocks = [group2, { ...bug, depth: 1 }, tail]
+  const mirror = child('mirror')
+  mirror.parent = null
+  mirror.blocks = [
+    { ...bug, id: 'mirrorview', linked: true, views: bug.views.map((v) => ({ ...v, id: 'mirrorlist' })) },
+  ]
+  await a.post('commit', {
+    since: shared.rev,
+    versions: shared.versions,
+    access: shared.access,
+    label: 'fixture',
+    delta: { pages: { desk: host, mirror } },
+  })
+  await page.reload()
+  const holder = page.locator('#scroll .block[data-bid="sourcegroup"]')
+  await holder.hover()
+  await holder.locator('.grip').click()
+  const after = await saved(() =>
+    page
+      .locator('#pop .item')
+      .filter({ hasText: /^删除$/ })
+      .click(),
+  )
+  assert.deepEqual(after.pages.desk.blocks, [tail])
+  assert.ok(!after.dbs[bug.db].trash)
+  const rid = after.dbs[bug.db].order[0]
+  assert.ok(!after.pages[rid].trash)
+  await page.goto(origin + '/#/mirror')
+  await page.reload()
+  await waitText(page, '#scroll .record-list', '示例列表记录')
+  await page.locator('#scroll [aria-label="前往数据源"]').click()
+  await page.locator('.expanded-doc .record-list .card-name').click()
+  const recordTitle = page.locator('#peek .page-title')
+  await recordTitle.waitFor()
+  const updated = await saved(() => recordTitle.fill('链接页修改了原记录'))
+  assert.equal(updated.pages[rid].title, '链接页修改了原记录')
+  await page.reload()
+  await waitText(page, '.expanded-doc .record-list', '链接页修改了原记录')
+  assert.equal(await page.locator('.expanded-doc .database').getAttribute('data-db'), bug.db)
+  assert.deepEqual(errors, [])
+  console.log('PASS remove source group, open linked database, edit original record and reload')
 } finally {
   try {
     await browser?.close()

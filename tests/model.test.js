@@ -218,3 +218,29 @@ test('branding keeps existing workspace data and custom names intact',()=>{
   assert.equal(legacy.name,'墨页')
   assert.equal(workspaceName({name:'自定义空间'}),'自定义空间')
 })
+
+test('delete trees include every hidden descendant once and stop at the next sibling',async()=>{
+  const {blockTrees,blockRemoval}=await import('../public/model.js')
+  const blocks=[{type:'text'},{type:'toggle',closed:true,depth:1},{type:'toggle',depth:2},
+    {type:'text',depth:3},{type:'page',page:'child',depth:2},{type:'database',db:'db',depth:2},
+    {type:'text',depth:1},{type:'text'}]
+  assert.deepEqual(blockTrees(blocks,[blocks[1],blocks[2]]),blocks.slice(1,6))
+  assert.deepEqual(blockTrees(blocks,[blocks[2],blocks[6]]),[blocks[2],blocks[3],blocks[6]])
+  const p={id:'hub',blocks},child={id:'child',parent:p.id,blocks:[]}
+  const doc={pages:{hub:p,child,other:{id:'other',blocks:[]}},dbs:{db:{id:'db',page:'hub',columns:[]}}}
+  const plan=()=>blockRemoval(doc,p,[blocks[1]])
+  assert.deepEqual(plan().children,[child])
+  assert.deepEqual(plan().sources,[blocks[5]])
+  doc.pages.other.blocks=[{type:'text',html:'<a href="#/child?x=1">child</a>'},{type:'database',linked:true,db:'db'}]
+  assert.deepEqual(plan().children,[])
+  assert.deepEqual(plan().sources,[])
+  doc.pages.other.trash=10
+  assert.deepEqual(plan().children,[child])
+  assert.deepEqual(plan().sources,[blocks[5]])
+  doc.pages.other.trash=0
+  doc.pages.other.blocks=[{type:'link',page:'child'}]
+  child.blocks=[{type:'database',db:'db',linked:true}]
+  assert.deepEqual(plan().sources,[])
+  doc.pages.other.blocks=[]
+  assert.deepEqual(plan().sources,[blocks[5]])
+})

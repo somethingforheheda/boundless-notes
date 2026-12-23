@@ -1147,7 +1147,7 @@
     "/api/v1/tools/remove_block": {
       "post": {
         "operationId": "remove_block",
-        "description": "Remove one non-container block. Use trash_page for pages. Prior content remains in version history.",
+        "description": "Remove a block and its nested contents. Only unreferenced owned subpages and databases go to Trash. Use trash_page for a page itself.",
         "parameters": [
           {
             "name": "X-Boundless",

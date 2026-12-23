@@ -6,7 +6,7 @@ import copy
 import re
 import zlib
 
-from notebook_api import make_page
+from notebook_api import make_page, referenced_nodes
 
 from .anchors import update_anchors
 from .core import (
@@ -424,6 +424,64 @@ def changed_attrs(a, b, keys):
     return any(a.get(k) != b.get(k) for k in keys)
 
 
+def pinned_pages(db):
+    for r in db.execute("SELECT prefs FROM users WHERE disabled=0"):
+        prefs = load(r[0], {})
+        yield prefs.get("home")
+        yield from prefs.get("favorites", [])
+    for r in db.execute(
+        "SELECT pid FROM links WHERE expires>? UNION SELECT pid FROM acl WHERE role>0 UNION SELECT pid FROM invites WHERE expires>?",
+        (now(), now()),
+    ):
+        yield r[0]
+
+
+def keep_referenced(db, before, pending):
+    """Recheck block cascades against the whole workspace, including hidden inbound links."""
+    pages, dbs = pending["pages"], pending["dbs"]
+    if not any(v and v.get("trash") for group in (pages, dbs) for v in group.values()):
+        return
+    pp, dd = set(), set()
+    for pid, old in before.items():
+        new = pages.get(pid)
+        if not new or new.get("trash"):
+            continue
+        remaining = {b["id"] for b in new["blocks"]}
+        for b in old["blocks"]:
+            if b["id"] in remaining or b.get("linked"):
+                continue
+            if b["type"] == "page" and (pages.get(b["page"]) or {}).get("trash"):
+                pp.add(b["page"])
+            if b["type"] == "database" and (dbs.get(b["db"]) or {}).get("trash"):
+                dd.add(b["db"])
+    if not pp and not dd:
+        return
+    all_pages = {k: load(v) for k, v in db.execute("SELECT id,data FROM pages")}
+    all_dbs = {k: load(v) for k, v in db.execute("SELECT id,data FROM dbs")}
+    for key, v in pages.items():
+        if v and key not in pp and v.get("db") not in dd:
+            all_pages[key] = v
+        if v is None:
+            all_pages.pop(key, None)
+    for key, v in dbs.items():
+        if v and key not in dd:
+            all_dbs[key] = v
+        if v is None:
+            all_dbs.pop(key, None)
+    protected = referenced_nodes(all_pages, all_dbs, pp, dd, pinned_pages(db))
+    for kind, key in protected:
+        if kind == "page":
+            pages[key].pop("trash", None)
+            pages[key].pop("removedAt", None)
+        else:
+            d = dbs[key]
+            stamp = d.pop("trash")
+            d.pop("removed", None)
+            for p in pages.values():
+                if p and p.get("db") == key and p.get("trash") == stamp:
+                    p.pop("trash")
+
+
 def save(s, m, *, strict=False):
     db, u = s.db, s.u
     validate(m)
@@ -522,6 +580,7 @@ def save(s, m, *, strict=False):
             else:
                 validate_db(d)
             pending[kind][key] = d
+    keep_referenced(db,before,pending)
     parents = {i: r["parent"] for i, r in s.pages.items()}
     for key, d in pending["pages"].items():
         if d is None:

@@ -94,7 +94,7 @@ SPEC = {
                       'header':B,'first_column':B}, ['page_id','block_id']),
     'replace_text': ('Replace an exact, unique text fragment in a text block. Existing formatting is preserved. Use all=true for multiple matches.',
                      {**PAGE, 'block_id': IDENT, 'old': {**S, 'minLength': 1}, 'new': S, 'all': B}, ['page_id','old','new']),
-    'remove_block': ('Remove one non-container block. Use trash_page for pages. Prior content remains in version history.',
+    'remove_block': ('Remove a block and its nested contents. Only unreferenced owned subpages and databases go to Trash. Use trash_page for a page itself.',
                      BLOCK, ['page_id','block_id']),
     'trash_page': ('Move a page or row to Trash. Descendants are hidden. No permanent deletion.', PAGE, ['page_id']),
     'restore_page': ('Restore a page or row from Trash, including any trashed ancestors.', PAGE, ['page_id']),
@@ -818,6 +818,93 @@ def reorder_blocks(p,ids):
     p['blocks']=[by_id[bid] for bid in ids]
 
 
+def referenced_nodes(pages,dbs,candidate_pages,candidate_dbs,pins=()):
+    """Find live paths into a deletion set. Exclude links inside the removed block run."""
+    if not candidate_pages and not candidate_dbs:
+        return set()
+    edges={}
+    def owner(pid):
+        seen=set()
+        while isinstance(pid,str) and pid in pages and pid not in seen:
+            seen.add(pid)
+            p=pages[pid]
+            if p.get('trash'):return False
+            if pid in candidate_pages:return ('page',pid)
+            if p.get('db') in candidate_dbs:return ('database',p['db'])
+            pid=p.get('parent')
+        return None
+
+    def ref(src,dst):
+        if dst and src!=dst and src is not False:
+            edges.setdefault(src,set()).add(dst)
+
+    def database(key):
+        if not isinstance(key,str):return None
+        if key in candidate_dbs:return ('database',key)
+        return owner(dbs.get(key,{}).get('page'))
+
+    def links(src,value):
+        if isinstance(value,str):
+            for m in re.finditer(r"""(?:#/|data-ref\s*=\s*["'])([a-zA-Z0-9_-]+)""",value):
+                ref(src,owner(m[1]))
+        elif isinstance(value,list):
+            for part in value:links(src,part)
+
+    for pid in pins:ref(None,owner(pid))
+    for pid,p in pages.items():
+        source=owner(pid)
+        if source is False:continue
+        for b in p['blocks']:
+            if b.get('page'):ref(source,owner(b['page']))
+            if b.get('db'):ref(source,database(b['db']))
+            for k in ('html','cells','url','href'):links(source,b.get(k))
+        if p.get('db'):
+            for col in dbs.get(p['db'],{}).get('columns',[]):
+                v=p['props'].get(col['id'])
+                if col.get('type')=='relation' and isinstance(v,list):
+                    for target in v:
+                        if isinstance(target,str):ref(source,owner(target))
+                else:links(source,v)
+    for did,d in dbs.items():
+        if d.get('trash'):continue
+        for c in d['columns']:
+            if c['type']=='relation' and c.get('target'):ref(database(did),database(c['target']))
+    live=set()
+    pending=[None]
+    while pending:
+        for dst in edges.get(pending.pop(),()):
+            if dst not in live:
+                live.add(dst)
+                pending.append(dst)
+    return live
+
+
+def remove_tree(doc,p,index,stamp):
+    entries=p['blocks']
+    root=entries[index]
+    require(root['type'] not in ('page','database'),'Cannot remove a page or database block')
+    end=index+1
+    while end<len(entries) and entries[end].get('depth',0)>root.get('depth',0):
+        end+=1
+    run=entries[index:end]
+    del entries[index:end]
+    if not entries:entries.append(make_block())
+    pages,dbs=doc['pages'],doc['dbs']
+    children={b['page'] for b in run if b['type']=='page' and not b.get('linked') and pages.get(b['page'],{}).get('parent')==p['id']}
+    sources={b['db']:b for b in run if b['type']=='database' and not b.get('linked') and dbs.get(b['db'],{}).get('page')==p['id']}
+    kept=referenced_nodes(pages,dbs,children,sources,[doc.get('home'),*doc.get('favorites',[])])
+    for key in children:
+        if ('page',key) not in kept and not pages[key].get('trash'):
+            get_page(doc,key,write=True).update(trash=stamp,removedAt=index)
+    for key,source in sources.items():
+        if ('database',key) in kept:continue
+        d=get_db(doc,key,structure=True)
+        rows=[k for k in d['order']+d['templates'] if k in pages and not pages[k].get('trash')]
+        d.update(trash=stamp,removed=dict(block=source,index=index,rows=rows))
+        for k in rows:pages[k]['trash']=stamp
+    return {'removed_block_id':root['id'],'removed_blocks':len(run)}
+
+
 def write_note(doc,name,a,store):
     if name=='batch':
         results=[]
@@ -967,11 +1054,7 @@ def write_note(doc,name,a,store):
                 b['checked']=a['checked']
             result['block']=block_meta(doc,b)
         else:
-            require(b['type'] not in ('page','database'),'Cannot remove a page or database block')
-            p['blocks'].pop(i)
-            if not p['blocks']:
-                p['blocks']=[make_block()]
-            result['removed_block_id']=b['id']
+            result=remove_tree(doc,p,i,now)
     elif name=='replace_text':
         result=replace_text(p,a)
     elif name=='attach_asset':

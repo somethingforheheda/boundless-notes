@@ -170,6 +170,11 @@ def edit_blocks(doc, args, selected):
     need([b["id"] for b in old] == ids, "请按顺序选择连续区块", 422)
     first = old[0]
     depth = first.get("depth", 0)
+    if action == "delete":
+        while end < len(items) and items[end].get("depth",0)>depth:
+            end+=1
+        old=items[start:end]
+        need(not selected or all(b["id"] in selected for b in old), "请一并选中下级区块")
     if action != "before":
         need(end == len(items) or items[end].get("depth", 0) <= depth, "请保留完整的缩进组", 422)
     if action in ("delete", "replace") or moving:
@@ -217,11 +222,11 @@ def edit_blocks(doc, args, selected):
         if not items:
             items.append(api.make_block())
     page["updated"] = api.timestamp()
-    return {"block_ids": [b["id"] for b in replacement]}
+    return {"block_ids": [b["id"] for b in replacement], "affected": [b["id"] for b in old]}
 
 
-def rewrite_page(doc, args, kind, original, archive=None):
-    """Install new editable blocks, keeping every original id and reference on the same page."""
+def rewrite_page(doc, args, kind, original):
+    """Replace the body only. Versions and the undo receipt already hold the previous page."""
     api.check_schema(
         args, obj({**api.PAGE, "markdown": {**api.S, "maxLength": 120000}}, ["page_id", "markdown"])
     )
@@ -241,15 +246,10 @@ def rewrite_page(doc, args, kind, original, archive=None):
     # Keep newly created inline sources and children visible, regardless of tool order.
     old_ids = {b["id"] for b in original}
     body.extend(b for b in page["blocks"] if b["type"] in ("page", "database") and b["id"] not in old_ids)
-    # Keep the previous version outside the working body until the whole plan
-    # is ready. Later appends and replacements must never modify the archive.
-    if archive is None:
-        need(all((b.get("depth") or 0) < 32 for b in original), "原文已达到最大嵌套层数，无法安全折叠", 422)
-        archive = [api.make_block("toggle", "改写前的内容", closed=True)]
-        archive.extend({**b, "depth": b.get("depth", 0) + 1} for b in original)
     page["blocks"] = body
     page["updated"] = api.timestamp()
-    return {"page_id": page["id"], "added": len(body), "preserved": len(archive) - 1}, archive
+    return {"page_id": page["id"], "added": len(body), "replaced": len(original)}
+
 
 
 def format_page(doc, args):

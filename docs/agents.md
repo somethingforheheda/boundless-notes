@@ -85,7 +85,7 @@ python3 -B boundless.py list --trash
 | `reorder_blocks` | 给出一页全部块 ID 的新顺序。缩进和分栏中的内容需整组移动 |
 | `replace_text` | 在单个格式片段内做精确替换。默认只允许唯一匹配 |
 | `update_table` | 修改简单表格、追加多行或设置合并区域。行列从 0 开始 |
-| `remove_block` | 移除单个非容器块。历史版本保留之前的内容 |
+| `remove_block` | 移除块及下级内容，仍有引用的子页和数据库保留。删除页面本身请使用 `trash_page` |
 | `trash_page`、`restore_page` | 将页面或记录移到回收站、恢复 |
 | `create_database` | 整页或内嵌数据库 |
 | `add_property` | 为未锁定的数据库添加属性 |

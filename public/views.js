@@ -613,8 +613,17 @@ function viewItem(symbol,text,run,value){
   const after=span('view-option-meta',value!==undefined&&value!==''?span('truncate',String(value)):null,icon('right',14))
   return item(symbol,text,run,after)
 }
+// An inline source may have been removed while other views still use the
+// database. Keep the original permissions and open the surviving view by ID.
+export function openSource(ctx){
+  const {db,p,b}=currentView(ctx)
+  const source=sourceBlock(S.doc,db)
+  dismiss()
+  if(source)return S.navigate(S.doc.pages[db.page],{block:source.id})
+  if(S.expanded?.id!==b.id)S.expandDB(p,b)
+}
 function sourceMenu(ctx,r){
-  const {db,b}=ctx,p=S.doc.pages[db.page],source=sourceBlock(S.doc,db)
+  const {db,b}=ctx,p=S.doc.pages[db.page]
   const links=[]
   for(const page of Object.values(S.doc.pages)){
     if(page.template||trashed(S.doc,page))continue
@@ -625,7 +634,7 @@ function sourceMenu(ctx,r){
   const name=db.title||title(p)
   pop(r,[head(L('管理数据源','Manage data sources'),()=>settings(ctx,r)),
     label(L('数据源','Data source')),
-    item('database',name,()=>S.navigate(p,{block:source?.id}),icon('arrowUpRight',14)),
+    item('database',name,()=>openSource(ctx),icon('arrowUpRight',14)),
     !ctx.configLocked?viewItem('list',L('编辑属性','Edit properties'),()=>properties(ctx,r,'edit')):null,
     S.store.private?item('id',L('复制数据库 ID','Copy database ID'),()=>copyText(db.id)):null,
     links.length?[line(),label(L('链接的数据库','Linked databases')),div('menu-scroll',links)]:null
@@ -675,8 +684,8 @@ export function settings(ctx,target){
   const page=S.doc.pages[db.page]
   const identity=viewIdentity(ctx),effective=filteredView(ctx),tools=toolsFor(ctx)
   const back=()=>settings(ctx,r)
-  const linked=b.linked&&source&&page
-  const origin=item('source',L('来源','Source'),()=>{if(linked)S.navigate(page,{block:source.id})},
+  const linked=b.linked&&page&&(source||!ctx.expanded)
+  const origin=item('source',L('来源','Source'),()=>{if(linked)openSource(ctx)},
     span('meta truncate',db.title||title(page)),'view-source')
   origin.disabled=!linked
   const controls=!ctx.configLocked?[
