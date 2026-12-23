@@ -17,6 +17,8 @@ export const tools: Record<string, string> = {
   rewrite_page: '重写整页正文',
   append_markdown: '追加内容',
   edit_block: '编辑段落',
+  edit_blocks: '调整页面区块',
+  update_block: '修改区块属性',
   update_table: '编辑简单表格',
   format_page: '调整页面排版',
   reorder_blocks: '调整区块顺序',
@@ -338,6 +340,30 @@ function designPreview(p: Data, ops: Data[], compare: boolean) {
   draw(true)
   return result
 }
+export function blockAction(op: Data) {
+  const actions: Record<string, string> = {
+    before: '在上方插入',
+    after: '在下方插入',
+    replace: '替换区块',
+    delete: '删除区块',
+    move_before: '移到目标上方',
+    move_after: '移到目标下方',
+  }
+  return actions[op.arguments.action] || tools[op.tool]
+}
+
+export function blockName(op: Data, id: string) {
+  const b = S.doc.pages[op.target]?.blocks.find((b: Data) => b.id === id)
+  if (!b) return '原区块'
+  return (
+    plain(b.html || '') ||
+    b.caption ||
+    b.media?.name ||
+    (S.doc.pages[b.page] && title(S.doc.pages[b.page])) ||
+    b.type
+  ).slice(0, 120)
+}
+
 function pagePreview(op: Data) {
   const args = op.arguments
   const p = S.doc.pages[op.target || args.page_id]
@@ -355,8 +381,31 @@ function pagePreview(op: Data) {
     if (near?.html) el.append(div('bl-nearby', plain(near.html).slice(-220)))
     el.append(sub(args.after_block_id ? '插入下方' : '追加到页尾'))
   }
+  if (op.tool === 'edit_blocks') {
+    el.append(sub(blockAction(op) + ' · ' + args.block_ids.length + ' 个区块'))
+    for (const id of args.block_ids) {
+      const name = blockName(op, id)
+      el.append(['delete', 'replace'].includes(args.action) ? h('del', '', name) : div('bl-nearby', name))
+    }
+    if (args.anchor_id) el.append(sub('移动目标 · ' + blockName(op, args.anchor_id)))
+  }
+  if (op.tool === 'update_block') {
+    el.append(div('bl-nearby', blockName(op, args.block_id)))
+    for (const key of ['caption', 'alt', 'language', 'emoji', 'closed']) {
+      if (args[key] != null)
+        el.append(h('ins', '', key === 'closed' ? (args.closed ? '收起' : '展开') : args[key] || '（清空）'))
+    }
+  }
   if (op.tool === 'rewrite_page')
-    el.append(sub('新正文共 ' + op.added + ' 个区块，原有 ' + op.preserved + ' 个区块折叠保存在页尾「改写前的内容」中。'))
+    el.append(
+      sub(
+        '新正文共 ' +
+          op.added +
+          ' 个区块，原有 ' +
+          op.preserved +
+          ' 个区块折叠保存在页尾「改写前的内容」中。',
+      ),
+    )
   if (args.markdown) el.append(div('bl-proposed', richAnswer(args.markdown)))
   if (op.tool === 'update_table') {
     const table = p?.blocks.find((b: Data) => b.id === args.block_id)

@@ -566,7 +566,7 @@ def test_review_invite_and_readonly_guest_do_not_auto_execute(models):
         models=["quill"],
         defaults={"agent": {"model": "quill"}},
     )
-    assert flags["reviewModes"] == ["readonly"]
+    assert flags["reviewModes"] == ["readonly", "ask"]
     assert request(guest, "generate", **args)[-1]["finished"]["plan"] is None
     assert "追加的内容" not in str(post(c, "sync")["doc"])
 

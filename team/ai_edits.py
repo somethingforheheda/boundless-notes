@@ -33,7 +33,7 @@ def unreferenced(db, pid, inserted_ids):
     anchors = db.execute(
         "SELECT bid FROM discussion WHERE pid=? UNION ALL SELECT bid FROM anchors WHERE pid=?", (pid, pid)
     )
-    need(not any(r[0] in inserted_ids for r in anchors), "新增区块已有评论，未撤销", 409)
+    need(not any(r[0] in inserted_ids for r in anchors), "区块已有评论，已保留原内容", 409)
 
 
 def undo_later_append(site, scope, plan_id, data, pid, before):
@@ -206,6 +206,11 @@ def edit_kind(query):
             return "layout"
     if not task or DISCUSS.search(task):
         return ""
+    if re.search(
+        r"(?:第一行|首行|最开头|页面顶部)(?:前面?|之前|上面)?(?:随便|随意|帮我|再)?(?:添加|插入|加|新增)",
+        task,
+    ) and not re.search(r"后面|下方|下面|另外|同时|并且", task):
+        return "prepend"
     if not OTHER.search(task) and APPEND.search(task):
         return "append"
     if EDIT.search(task):

@@ -815,3 +815,168 @@ def test_rewrite_is_exclusive_and_fails_closed(models, case):
     packets = request(c, "generate", **req)
     assert "error" in packets[-1], packets[-1]
     assert post(c, "sync")["doc"] == before
+
+
+def block_change(pid, ids, action, **options):
+    return call(
+        "propose",
+        {
+            "operation": "edit_blocks",
+            "arguments_json": {"page_id": pid, "block_ids": ids, "action": action, **options},
+        },
+    )
+
+
+@pytest.mark.parametrize("action", ["before", "after", "replace", "delete", "move_before", "move_after"])
+def test_edit_block_range_is_reviewed_scoped_and_reversible(models, action):
+    _, c, site, _ = models
+    pid = example(c)
+    chat, _ = authorize(site, c, pid)
+    before = post(c, "sync")["doc"]
+    old = before["pages"][pid]["blocks"]
+    start = 2 if action == "move_before" else 0
+    ids = [b["id"] for b in old[start : start + 2]]
+    body = {}
+    if action.startswith("move"):
+        body["anchor_id"] = old[0 if start else 3]["id"]
+    elif action != "delete":
+        body["markdown"] = "- [ ] 需要复查"
+    site.mock = Script(block_change(pid, ids, action, **body), "已提交预览")
+    result = request(
+        c,
+        "generate",
+        **append_req(
+            pid,
+            chat=chat,
+            approval="page",
+            runId="range001",
+            prompt="修改选中区块",
+            blockIds=[b["id"] for b in old[:4]],
+        ),
+    )[-1]
+    assert "finished" in result, result
+    card = result["finished"]["plan"]
+    assert not card.get("automatic") and not card.get("rememberPage")
+    assert post(c, "sync")["doc"] == before
+    request(c, "approve", id=card["id"])
+    changed = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    if action.startswith("move"):
+        assert changed == old[2:4] + old[:2] + old[4:]
+    elif action == "delete":
+        assert changed == old[2:]
+    else:
+        index = 2 if action == "after" else 0
+        assert changed[index]["type"] == "todo"
+        assert changed[:index] + changed[index + 1 :] == (old[2:] if action == "replace" else old)
+    request(c, "undo", id=card["id"])
+    assert post(c, "sync")["doc"] == before
+
+
+@pytest.mark.parametrize("role", [2, 3, 4])
+def test_registered_guest_uses_actual_page_rights(models, role):
+    from test_agent_graph import tools
+
+    app, c, site, _ = models
+    pid = example(c)
+    guest = add(app, c, "guest_edit", kind="guest", page=pid, role=role)
+    request(
+        guest,
+        "provider",
+        name="demo",
+        base="https://provider.example/v1",
+        secret="demo-writing",
+        models=["quill"],
+        defaults={"agent": {"model": "quill"}},
+    )
+    before = post(c, "sync")["doc"]
+    bid = before["pages"][pid]["blocks"][0]["id"]
+    site.mock = (
+        Script(block_change(pid, [bid], "before", markdown="首行"), "预览") if role == 4 else Script("只读")
+    )
+    result = request(guest, "generate", **append_req(pid, prompt="在第一行插入一句", approval="review"))[-1]
+    assert "finished" in result, result
+    plan = result["finished"]["plan"]
+    assert ("propose" in tools(site.mock.calls[0])) == (role == 4)
+    assert post(c, "sync")["doc"] == before
+    if role != 4:
+        assert not plan
+        return
+    assert plan["approval"] == "ask" and not plan.get("automatic") and not plan.get("rememberPage")
+    request(guest, "approve", id=plan["id"], shared=True)
+    assert post(c, "sync")["doc"]["pages"][pid]["blocks"][0]["html"] == "首行"
+    request(guest, "undo", id=plan["id"])
+    assert post(c, "sync")["doc"] == before
+    site.mock = Script(rewrite(pid), "预览")
+    card = request(guest, "generate", **append_req(pid, prompt="把整页改成清单"))[-1]["finished"]["plan"]
+    post(c, "grant", page=pid, target=post(guest, "me")["user"]["id"], role=2)
+    request(guest, "approve", 409, id=card["id"], shared=True)
+    assert post(c, "sync")["doc"] == before
+
+
+def test_media_edits_and_protected_block_guards(models):
+    from test_ai import sample_dashboard
+    from team.access import Scope, account
+    from team.agents import Proposal
+    from team.core import Problem
+
+    _, c, site, _ = models
+    pid, _, _, _ = sample_dashboard(c)
+    before = post(c, "sync")
+    b = before["doc"]["pages"][pid]["blocks"]
+    img = b[-2]["id"]
+    with site.db() as db:
+        s = Scope(db, account(db, before["user"]["id"]))
+        plan = Proposal(s, [pid], [], whole=pid, block_ids=[img])
+        with pytest.raises(Problem):
+            plan.prepare("edit_blocks", {"page_id": pid, "block_ids": [b[-1]["id"]], "action": "delete"})
+        plan.prepare("update_block", {"page_id": pid, "block_id": img, "caption": "新图注", "alt": "说明"})
+        changed = plan.doc["pages"][pid]["blocks"][-2]
+        assert changed == {**b[-2], "caption": "新图注", "alt": "说明"}
+        for i in [1, 6]:
+            whole = Proposal(s, [pid], [], whole=pid)
+            with pytest.raises(Problem):
+                whole.prepare("edit_blocks", {"page_id": pid, "block_ids": [b[i]["id"]], "action": "delete"})
+            assert whole.doc == whole.original
+
+
+def test_unclassified_explicit_rewrite_not_limited_to_keywords(models):
+    _, c, site, _ = models
+    pid = example(c)
+    site.mock = Script(rewrite(pid, "## 行程\n- 集合"), "已提交")
+    packet = request(c, "generate", **append_req(pid, prompt="左边这份，整体换一版旅行计划"))[-1]
+    assert packet["finished"]["plan"]["operations"][0]["tool"] == "rewrite_page"
+    assert "rewrite_page" in json.dumps(site.mock.calls[0]["messages"])
+
+
+def test_first_line_insert_does_not_replace_heading(models):
+    _, c, site, _ = models
+    pid = example(c)
+    original = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    bid = original[0]["id"]
+    wrong = call(
+        "propose",
+        {"operation": "edit_block", "arguments_json": {"page_id": pid, "block_id": bid, "text": "覆盖"}},
+    )
+    site.mock = Script(wrong, block_change(pid, [bid], "before", markdown="新第一行"), "已提交")
+    packets = request(c, "generate", **append_req(pid, prompt="你在第一行随便加点东西"))
+    assert "finished" in packets[-1], packets[-1]
+    plan = packets[-1]["finished"]["plan"]
+    assert [op["tool"] for op in plan["operations"]] == ["edit_blocks"]
+    request(c, "approve", id=plan["id"])
+    blocks = post(c, "sync")["doc"]["pages"][pid]["blocks"]
+    assert blocks[0]["html"] == "新第一行" and blocks[1:] == original
+
+
+def test_removing_entire_selection_never_widens_next_read(models):
+    from team.access import Scope, account
+    from team.agents import Proposal
+
+    _, c, site, _ = models
+    pid = example(c)
+    state = post(c, "sync")
+    block = state["doc"]["pages"][pid]["blocks"][0]["id"]
+    with site.db() as db:
+        s = Scope(db, account(db, state["user"]["id"]))
+        plan = Proposal(s, [pid], [], whole=pid, block_ids=[block])
+        plan.prepare("edit_blocks", {"page_id": pid, "action": "delete", "block_ids": [block]})
+        assert json.loads(plan.read_slice(pid, 0))["blocks"] == []

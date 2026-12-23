@@ -227,7 +227,7 @@ def local(site, db, u, cmd, m):
         "skills": skill_items(db, u),
         "chats": chat_list(db, u),
         "agents": list_agents(db, u),
-        "reviewModes": ["readonly"] if not u.member else ["readonly", "ask", "review"],
+        "reviewModes": ["readonly", "ask"] if not u.member else ["readonly", "ask", "review"],
     }
 
 
@@ -290,12 +290,27 @@ def content_messages(db, u, site, m, s):
     if agent and skill:
         instruction += "\n" + skill
     if agent and not m.get("search"):
-        approval = mode_for(m, u, prefs_now)
+        approval = mode_for(m, u, prefs_now, s)
         need(isinstance(pages, list) and len(pages) <= 40 and all(ident(k) for k in pages))
         active = [whole, m.get("originPage")]
         if not any(active):
             need(isinstance(dbs, list) and len(dbs) <= 20 and all(ident(k) for k in dbs))
             active = pages + [s.dbs[k]["page"] for k in dbs if k in s.dbs and s.db_role(k)]
+        if (
+            whole
+            and re.match(
+                r"^(?:请|帮我)?(?:概括|总结|解释|只读|只看|只需回答|summarize\b|explain\b)",
+                query.strip(),
+                re.IGNORECASE,
+            )
+            and not re.search(
+                r"写入|插入|追加|添加|修改|改为|改成|改写|重写|删除|替换|保存|新建|创建|写到|放到|放在|整理成|insert|append|edit|replace",
+                query,
+                re.IGNORECASE,
+            )
+        ):
+            approval = "readonly"
+            design = False
         if busy_page(site, s, active):
             if approval != "readonly":
                 m["transientReadOnly"] = True
@@ -337,7 +352,7 @@ def content_messages(db, u, site, m, s):
                     plan.rewrite = rewrite_request(query, page["title"])
                     if plan.rewrite:
                         plan.intent = "rewrite"
-                if plan.intent == "append" and page.get("database"):
+                if plan.intent in ("append", "prepend") and (page.get("database") or not page.get("blocks")):
                     plan.intent = ""
 
     else:
@@ -554,7 +569,7 @@ async def execute(site, r, u, m, gw, messages, plan, instruction, query, citatio
             if citations:
                 result["citations"] = citations
             if plan:
-                policy = mode_for(m, u, settings(db, u.id))
+                policy = mode_for(m, u, settings(db, u.id), s)
                 if policy == "readonly":
                     need(not plan.operations, "当前账号已切换为只读")
                 if m.get("agent"):

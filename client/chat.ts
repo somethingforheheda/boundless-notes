@@ -28,7 +28,7 @@ import { parseMarkdown, plain } from '../public/rich.js'
 import { ai, type Data, checkAiWrite } from './net'
 import { attachFiles } from './attachments'
 import { face } from './agent-ui'
-import { previewStage, tools as actionNames, type Stage, type Draft } from './draft'
+import { blockAction, blockName, previewStage, tools as actionNames, type Stage, type Draft } from './draft'
 import { appendTarget } from './append-preview'
 import { paneLive, changePane, enterPane, refreshPanelContent, installPaneResize } from './panels'
 import { previousTrace, trace } from './trace'
@@ -277,6 +277,11 @@ function explainAction(op: Data, operations: Data[]) {
     page_id: '目标页',
     parent_id: '父页面',
     block_id: '目标块',
+    caption: '说明',
+    alt: '替代文字',
+    language: '代码语言',
+    emoji: '图标',
+    closed: '折叠',
     database_id: '目标数据库',
     properties: '属性值',
     markdown: '内容',
@@ -307,8 +312,14 @@ function explainAction(op: Data, operations: Data[]) {
   const body = div('bl-plan-table')
   const add = (a: string, b: any, c: any = '') =>
     body.append(row(span('bl-sub', a), flex(String(b ?? '')), c ? badge(String(c)) : null))
-  if (op.tool === 'rewrite_page')
-    add('原内容', op.preserved + ' 个区块将折叠保留在页尾，展开仍可查看。')
+  if (op.tool === 'edit_blocks') {
+    add('操作', blockAction(op))
+    add('涉及区块', args.block_ids.map((id: string) => blockName(op, id)).join(' · '))
+    if (args.anchor_id) add('移动目标', blockName(op, args.anchor_id))
+    if (args.markdown) add('新内容', args.markdown)
+    return body
+  }
+  if (op.tool === 'rewrite_page') add('原内容', op.preserved + ' 个区块将折叠保留在页尾，展开仍可查看。')
   if (layoutOperation(op)) {
     add('版式', layoutDescription(op).join(' · '))
     add('原文', '保留文字、链接和附件')
@@ -442,7 +453,13 @@ function planNode(
     const details = h(
       'details',
       { open: plan.operations.length <= 2 && !plan.status },
-      h('summary', '', actionNames[op.tool] || op.tool, ' ', summary),
+      h(
+        'summary',
+        '',
+        op.tool === 'edit_blocks' ? blockAction(op) : actionNames[op.tool] || op.tool,
+        ' ',
+        summary,
+      ),
       explainAction(op, plan.operations),
     )
     if (plan.independent && !plan.status) {
@@ -1169,7 +1186,9 @@ export async function chat(sel?: Selection, options: Data = {}) {
   const collaborating = () =>
     !full && !!editing() && S.team.online.some((peer: Data) => peer.id !== S.team.info.user.id)
   const lockedApproval = () =>
-    cfg.defaults.approval === 'readonly' || !S.team.info.canCreate || collaborating()
+    cfg.defaults.approval === 'readonly' ||
+    collaborating() ||
+    (scope !== 'off' && sourcePage() ? !S.team.canEdit(sourcePage()) : !S.team.info.canCreate)
   const consents = new Map<string, string>()
   const consentTarget = () => (scope === 'off' ? '' : sourcePage()?.id || '')
   const policy = () =>

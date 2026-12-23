@@ -280,6 +280,16 @@ try {
   assert.equal(await current.textContent(), original)
   assert.deepEqual(errors, [])
   console.log('PASS chat rewrite: preview, confirm, editable blocks, folded originals, undo')
+  await prompt.fill('在第一行插入文字')
+  await prompt.press('Enter')
+  const insertion = page.locator('.bl-plan').nth(1)
+  await insertion.waitFor({ timeout: 15000 })
+  assert.match(await insertion.innerText(), /在上方插入/)
+  await insertion.getByText('确认执行', { exact: true }).click()
+  await waitText(page, '#scroll .blocks', '新增第一行')
+  assert.equal(await current.textContent(), '新增第一行' + original)
+  assert.deepEqual(errors, [])
+  console.log('PASS first line inserted without overwriting the old heading')
 } finally {
   try {
     await browser?.close()

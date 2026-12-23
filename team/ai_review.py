@@ -10,6 +10,8 @@ NAMES = {
     "create_page": "新建页面",
     "update_page": "更新页面",
     "append_markdown": "追加段落",
+    "edit_blocks": "调整页面区块",
+    "update_block": "修改区块属性",
     "edit_block": "编辑段落",
     "rewrite_page": "重写整页正文",
     "format_page": "调整页面排版",
@@ -51,12 +53,17 @@ def guard_write(site, scope, delta, whole=None):
     need(not busy_page(site, scope, targets), BUSY, 409)
 
 
-def mode_for(request, user, prefs):
+def mode_for(request, user, prefs, scope):
     # A saved read-only policy is a hard ceiling. Review is never a stored default.
     requested = request.get("approval", "ask")
     need(requested in ("ask", "readonly", "review", "page"), "请选择有效的审批模式", 422)
-    if not user.member or prefs.get("approval") == "readonly" or request.get("readonly"):
+    if user.public or prefs.get("approval") == "readonly" or request.get("readonly"):
         return "readonly"
+    pid = request.get("wholePage")
+    if pid and not scope.can_write(pid):
+        return "readonly"
+    if not user.member:
+        return "ask" if user.kind == "guest" and pid and requested != "readonly" else "readonly"
     return requested
 
 

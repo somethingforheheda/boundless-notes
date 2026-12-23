@@ -113,6 +113,113 @@ def page_content(doc, pid, labels):
     return result
 
 
+BLOCK_EDITS = ("before", "after", "replace", "delete", "move_before", "move_after")
+SPLICE = obj(
+    {
+        **api.PAGE,
+        "action": {**api.S, "enum": BLOCK_EDITS},
+        "block_ids": IDS,
+        "anchor_id": api.IDENT,
+        "markdown": {**api.S, "maxLength": 120000},
+    },
+    ["page_id", "action", "block_ids"],
+)
+BLOCK_ATTRS = {
+    "caption": {"image", "video", "audio", "file", "pdf", "embed", "bookmark"},
+    "alt": {"image"},
+    "language": {"code"},
+    "closed": {"toggle"},
+    "emoji": {"callout"},
+}
+
+
+def update_block(doc, args, selected):
+    fields = {
+        key: B if key == "closed" else {**api.S, "maxLength": 4000 if key in ("caption", "alt") else 40}
+        for key in BLOCK_ATTRS
+    }
+    api.check_schema(args, obj({**api.BLOCK, **fields}, ["page_id", "block_id"]))
+    page = api.get_page(doc, args["page_id"], write=True)
+    bid = args["block_id"]
+    need(not selected or bid in selected, "只能编辑所选区块")
+    _, block = api.find_block(page, bid)
+    keys = args.keys() & BLOCK_ATTRS.keys()
+    need(keys and all(block["type"] in BLOCK_ATTRS[k] for k in keys), "该区块不支持这些属性", 422)
+    block.update({k: args[k] for k in keys})
+    page["updated"] = api.timestamp()
+    return {"block_id": bid}
+
+
+def edit_blocks(doc, args, selected):
+    """Splice a bounded run in place. Never take a model-supplied block object or source URL."""
+    api.check_schema(args, SPLICE)
+    page = api.get_page(doc, args["page_id"], write=True)
+    need(not page.get("database"), "数据库页面请使用记录和视图工具")
+    items = page["blocks"]
+    positions = {b["id"]: i for i, b in enumerate(items)}
+    ids, action = args["block_ids"], args["action"]
+    moving = action.startswith("move_")
+    writing = action in ("before", "after", "replace")
+    need(("markdown" in args) == writing and ("anchor_id" in args) == moving, "请核对区块操作参数", 422)
+    anchor = args.get("anchor_id")
+    targets = set(ids) | ({anchor} if moving else set())
+    need(targets <= positions.keys() and (not selected or targets <= selected), "操作超出区块范围")
+    start = positions[ids[0]]
+    end = start + len(ids)
+    old = items[start:end]
+    need([b["id"] for b in old] == ids, "请按顺序选择连续区块", 422)
+    first = old[0]
+    depth = first.get("depth", 0)
+    if action != "before":
+        need(end == len(items) or items[end].get("depth", 0) <= depth, "请保留完整的缩进组", 422)
+    if action in ("delete", "replace") or moving:
+        need(all(b.get("depth", 0) >= depth for b in old), "不能跨越缩进组", 422)
+    if action in ("delete", "replace"):
+        need(
+            not any(b["type"] == "page" or (b["type"] == "database" and not b.get("linked")) for b in old),
+            "请单独处理子页面或源数据库",
+            422,
+        )
+    if moving:
+        need(anchor not in ids, "移动目标不能在选区内", 422)
+        dest = positions[anchor]
+        if selected:
+            need(
+                all(b["id"] in selected for b in items[min(start, dest) : max(end, dest + 1)]),
+                "不能跨越未选中的区块",
+            )
+        dest += int(action == "move_after")
+        candidate = items.copy()
+        del candidate[start:end]
+        if dest >= end:
+            dest -= len(old)
+        candidate[dest:dest] = old
+        api.reorder_blocks(page, [b["id"] for b in candidate])
+        replacement = old
+    else:
+        replacement = []
+        if writing:
+            need(args["markdown"].strip(), "需要非空 Markdown", 422)
+            replacement = api.markdown_blocks(args["markdown"].strip())
+            for b in replacement:
+                b["depth"] = b.get("depth", 0) + depth
+                need(b["depth"] <= 8, "嵌套过深", 422)
+                for field in ("columns", "side", "columnRatio"):
+                    if field in first:
+                        b[field] = first[field]
+        if action == "before":
+            end = start
+        elif action == "after":
+            start = end
+        elif action == "replace":
+            replacement[0]["id"] = first["id"]
+        items[start:end] = replacement
+        if not items:
+            items.append(api.make_block())
+    page["updated"] = api.timestamp()
+    return {"block_ids": [b["id"] for b in replacement]}
+
+
 def rewrite_page(doc, args, kind):
     """Install new editable blocks, keeping every original id and reference on the same page."""
     api.check_schema(
@@ -202,13 +309,13 @@ def format_page(doc, args):
     return {"id": p["id"]}
 
 
-def selected_doc(doc, pid, ids):
+def selected_doc(doc, pid, ids, *, allow_removed=False):
     """The tools and plain chat see the exact same bounded projection."""
     if not ids:
         return doc
     page = doc["pages"][pid]
     narrowed = [b for b in page["blocks"] if b["id"] in ids]
-    need(len(narrowed) == len(ids), "选择已改变，请重新框选区块", 409)
+    need(allow_removed or len(narrowed) == len(ids), "选择已改变，请重新框选区块", 409)
     selected = {**page, "blocks": narrowed, "props": {}}
     return {**doc, "pages": {**doc["pages"], pid: selected}}
 
@@ -224,7 +331,9 @@ def change_selection(doc, pid, ids, operation, args):
     )
     original = doc["pages"][pid]
     positions = [i for i, b in enumerate(original["blocks"]) if b["id"] in ids]
-    view = selected_doc(doc, pid, ids)
+    view = selected_doc(doc, pid, ids, allow_removed=True)
+    ids = {b["id"] for b in view["pages"][pid]["blocks"]}
+    need(ids, "选区已为空")
     if operation == "format_page":
         need(set(args) <= {"page_id", "blocks", "columns"}, "不能调整整页样式")
     if operation == "reorder_blocks" or "columns" in args:

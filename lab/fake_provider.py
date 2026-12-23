@@ -230,6 +230,14 @@ class Fake:
             elif "演示分步" in prompt and steps == 1 and source.get("can_propose"):
                 tool = "propose"
                 args = dict(operation="create_page",arguments_json=json.dumps({"title":"设计周工作计划","markdown":"## 重点安排\n- [ ] 确定方向\n- [ ] 核对范围\n- [ ] 交付评审"}))
+            elif source.get("current_page") and "第一行插入" in prompt:
+                if not steps and self.write and source.get("can_propose"):
+                    tool = "propose"
+                    page = source["current_page"]
+                    args = dict(operation="edit_blocks", arguments_json=json.dumps({
+                        "page_id": page["page_id"], "block_ids":[page["blocks"][0]["block_id"]],
+                        "action":"before", "markdown":"新增第一行",
+                    }))
             elif source.get("current_page") and "改成一个bug清单列表" in prompt:
                 if not steps and self.write and source.get("can_propose"):
                     tool = "propose"
