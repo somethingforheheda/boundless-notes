@@ -1,5 +1,6 @@
-import {compileFormula,pageReference} from './formula.js'
+import {compileFormula,pageReference,getFormulaGraph,getCachedComputed,setCachedComputed,invalidateFormulaRecord,invalidateFormulaDatabase,invalidateCrossDatabaseDependents} from './formula.js'
 import {spanIndex} from './cells.js'
+import {queryDatabase,groupRows,groupRowsNested,aggregateValues,evaluateFilterMatch,getTableIndex,invalidateDatabaseIndex,invalidateRecordIndex} from './db-query.js'
 
 export const uid=()=>[...crypto.getRandomValues(new Uint32Array(3))].map(n=>n.toString(36)).join('')
 export const clone=v=>v===undefined?undefined:structuredClone(v)
@@ -76,6 +77,8 @@ export function row(doc,db,title='',props={},extra={}){
   if(p.template)db.templates.push(p.id)
   else {p.num=++db.seq;db.order.push(p.id)}
   doc.pages[p.id]=p
+  markDirtyFull(db.id)
+  invalidateDatabaseIndex(db)
   return p
 }
 export function setRecordParent(doc,p,parent=null){
@@ -85,6 +88,8 @@ export function setRecordParent(doc,p,parent=null){
   p.parent=parent?.id||db.page
   if(parent)db.subitems=true
   p.updated=Date.now()
+  markDirtyFull(db.id)
+  invalidateDatabaseIndex(db)
   return true
 }
 export function recordTree(rows,collapsed=()=>false){
@@ -134,6 +139,8 @@ export function insertColumn(doc,db,c,near=null,after=true){
     view.columnOrder=order
   }
   db.columns.splice(index<0?db.columns.length:index+Number(after),0,c)
+  markDirtyFull(db.id)
+  invalidateDatabaseIndex(db)
 }
 export function moveTo(arr,from,to,after=false){
   const i=arr.indexOf(from)
@@ -161,6 +168,8 @@ export function movePage(doc,p,to,before=null){
 export function trashPage(doc,p){
   if(!p)return
   p.trash=Date.now()
+  if(p.db&&doc.dbs[p.db]){markDirtyFull(p.db);invalidateDatabaseIndex(doc.dbs[p.db])}
+  for(const db of Object.values(doc.dbs))if(db.page===p.id||db.subitems){markDirtyFull(db.id);invalidateDatabaseIndex(db)}
 }
 export function restorePage(doc,p){
   for(const a of ancestors(doc,p.id)){
@@ -170,7 +179,9 @@ export function restorePage(doc,p){
       parent.blocks.splice(a.removedAt??parent.blocks.length,0,block('page','',{page:a.id}))
     }
     delete a.removedAt
+    if(a.db&&doc.dbs[a.db])invalidateDatabaseIndex(doc.dbs[a.db])
   }
+  for(const db of Object.values(doc.dbs))invalidateDatabaseIndex(db)
 }
 export function trashDatabase(doc,p,b){
   const db=doc.dbs[b.db]
@@ -206,6 +217,7 @@ export function purgePage(doc,p,seen=new Set()){
   }
   doc.favorites=doc.favorites.filter(id=>id!==p.id)
   if(doc.home===p.id)doc.home=null
+  if(db)invalidateDatabaseIndex(db)
   delete doc.pages[p.id]
 }
 export function copyPage(doc,source,extra={},withChildren=true){
@@ -266,36 +278,7 @@ export function stringify(v){
   return String(v)
 }
 export function calculate(values,mode='count'){
-  const valid=values.filter(x=>!empty(x)),n=values.length,nums=valid.map(Number).filter(Number.isFinite)
-  const ratio=num=>n?Math.round(num*1000/n)/10+'%':'—'
-  const sum=()=>nums.reduce((s,v)=>s+v,0)
-  const min=()=>nums.length?Math.min(...nums):'',max=()=>nums.length?Math.max(...nums):''
-  switch(mode){
-    case 'all':return valid.flat()
-    case 'uniqueValues':return [...new Set(valid.flat())]
-    case 'count':return n
-    case 'empty':return n-valid.length
-    case 'filled':return valid.length
-    case 'unique':return new Set(valid.flat().map(stringify)).size
-    case 'percent':return ratio(valid.length)
-    case 'percentEmpty':return ratio(n-valid.length)
-    case 'checked':return values.filter(Boolean).length
-    case 'unchecked':return n-values.filter(Boolean).length
-    case 'percentChecked':return ratio(values.filter(Boolean).length)
-    case 'sum':return Math.round(sum()*1e9)/1e9
-    case 'avg':return nums.length?Math.round(sum()/nums.length*10000)/10000:''
-    case 'median':{
-      if(!nums.length)return ''
-      nums.sort((a,b)=>a-b)
-      return (nums[Math.floor((nums.length-1)/2)]+nums[Math.floor(nums.length/2)])/2
-    }
-    case 'min':return min()
-    case 'max':return max()
-    case 'range':return nums.length?max()-min():''
-    case 'earliest':return valid.map(x=>dayRange(x)[0]).sort()[0]||''
-    case 'latest':return valid.map(x=>dayRange(x)[1]||dayRange(x)[0]).sort().at(-1)||''
-    default:return ''
-  }
+  return aggregateValues(values,mode)
 }
 export function value(doc,p,c,stack=new Set()){
   if(!c||!p)return ''
@@ -305,26 +288,47 @@ export function value(doc,p,c,stack=new Set()){
   if(c.type==='created'||c.type==='updated')return new Date(p[c.type]).toISOString()
   if(c.type==='check')return !!v
   if(c.type==='formula'||c.type==='rollup'){
+    const db=doc.dbs[p.db]
+    const graph=db?getFormulaGraph(db):null
+    const useCache=stack.size===0&&db&&graph&&c===graph.getColumnById(c.id)
+    if(useCache){
+      const cycleMsg=graph.getCycleError(c.id)
+      if(cycleMsg)throw Error(cycleMsg)
+      const hit=getCachedComputed(db,p.id,c.id,p.updated||0,graph)
+      if(hit){
+        if(hit.ok)return hit.value
+        throw Error(hit.error)
+      }
+    }
     const key=p.id+':'+c.id
     if(stack.has(key)||stack.size>=16)throw Error('检测到循环引用')
     stack.budget??={left:30000}
     if(--stack.budget.left<0)throw Error('公式计算量过大')
     stack.add(key)
     try{
-      const db=doc.dbs[p.db]
-      if(c.type==='formula')return compileFormula(c.formula)((name,recordId)=>{
-        const record=recordId?doc.pages[recordId]:p
-        const dep=doc.dbs[record?.db]?.columns.find(x=>x.name===name)
-        if(!dep)throw Error('找不到属性 '+name)
-        const val=value(doc,record,dep,stack)
-        if(dep.type==='relation')return (val||[]).map(id=>doc.pages[id]).filter(r=>r&&!trashed(doc,r)).map(r=>pageReference(r.id,r.title))
-        if(dep.type==='number'&&empty(val))return 0
-        return val
-      },p.id,stack.budget)
-      const rel=column(db,c.rel),dest=doc.dbs[rel?.target],prop=column(dest,c.prop)
-      if(!rel||!prop)return ''
-      return calculate((p.props[rel.id]||[]).map(id=>doc.pages[id]).filter(x=>!trashed(doc,x))
-        .map(x=>value(doc,x,prop,stack)),c.aggregation||'count')
+      let out
+      if(c.type==='formula'){
+        out=compileFormula(c.formula)((name,recordId)=>{
+          const record=recordId?doc.pages[recordId]:p
+          const recDb=doc.dbs[record?.db]
+          const dep=recDb===db&&graph?graph.getColumnByName(name):recDb?.columns.find(x=>x.name===name)
+          if(!dep)throw Error('找不到属性 '+name)
+          const val=value(doc,record,dep,stack)
+          if(dep.type==='relation')return (val||[]).map(id=>doc.pages[id]).filter(r=>r&&!trashed(doc,r)).map(r=>pageReference(r.id,r.title))
+          if(dep.type==='number'&&empty(val))return 0
+          return val
+        },p.id,stack.budget)
+      }else{
+        const rel=graph?graph.getColumnById(c.rel):column(db,c.rel),dest=doc.dbs[rel?.target],prop=column(dest,c.prop)
+        if(!rel||!prop)out=''
+        else out=calculate((p.props[rel.id]||[]).map(id=>doc.pages[id]).filter(x=>!trashed(doc,x))
+          .map(x=>value(doc,x,prop,stack)),c.aggregation||'count')
+      }
+      if(useCache)setCachedComputed(db,p.id,c.id,p.updated||0,{ok:true,value:out},graph)
+      return out
+    }catch(err){
+      if(useCache)setCachedComputed(db,p.id,c.id,p.updated||0,{ok:false,error:err.message},graph)
+      throw err
     }finally{stack.delete(key)}
   }
   return v??(['multi','file','relation','person'].includes(c.type)?[]:'')
@@ -355,6 +359,18 @@ export function setCell(doc,p,c,v){
     else p.props[c.id]=v
   }
   p.updated=Date.now()
+  if(p.db&&doc.dbs[p.db]){
+    const db=doc.dbs[p.db]
+    recordDirtyCell(db.id,p,c.id)
+    const affected=invalidateFormulaRecord(db,p.id,c.id)
+    invalidateRecordIndex(doc,db,p.id,[c.id,...affected],queryEvaluator)
+    invalidateCrossDatabaseDependents(doc.dbs,db.id)
+  }
+  if(c.type==='relation'&&c.target&&doc.dbs[c.target]){
+    markDirtyFull(c.target)
+    invalidateFormulaDatabase(doc.dbs[c.target])
+    invalidateDatabaseIndex(doc.dbs[c.target])
+  }
 }
 export function parseCell(doc,c,raw,{add=true}={}){
   const s=stringify(raw).trim()
@@ -399,6 +415,8 @@ export function renameOption(doc,db,c,old,next){
   for(const v of allViews(doc,db)){
     for(const f of [...filterLeaves(v.filters),...(v.colors||[])])if(f.col===c.id&&f.value===old)f.value=next
   }
+  markDirtyFull(db.id)
+  invalidateDatabaseIndex(db)
   return true
 }
 export function removeColumn(doc,db,c){
@@ -418,8 +436,9 @@ export function removeColumn(doc,db,c){
     for(const k of ['widths','wrap','calc'])delete v[k][c.id]
     for(const k of ['freeze','group','date','chartValue'])if(v[k]===c.id)delete v[k]
   }
+  markDirtyFull(db.id)
+  invalidateDatabaseIndex(db)
 }
-const collator=new Intl.Collator('zh-Hans-CN',{numeric:true,sensitivity:'base'})
 export const filterLeaves=rules=>rules.flatMap(x=>x.filters?filterLeaves(x.filters):[x])
 export function pruneFilters(rules,id){
   const result=[]
@@ -442,102 +461,45 @@ export function activeFilters(rules){
   }
   return result
 }
-function filterRow(doc,db,p,group){
-  return !group.filters.length||group.filters[group.logic==='or'?'some':'every'](rule=>
-    rule.filters?filterRow(doc,db,p,rule):matches(doc,p,column(db,rule.col),rule))
+const queryEvaluator={cell,display,trashed}
+const dirtyEdits=new Map()
+function markDirtyFull(dbId){if(dbId)dirtyEdits.set(dbId,'full')}
+function recordDirtyCell(dbId,p,colId){
+  const cur=dirtyEdits.get(dbId)
+  if(cur==='full')return
+  if(!cur){dirtyEdits.set(dbId,{rows:new Set([p]),cols:new Set([colId])});return}
+  cur.rows.add(p);cur.cols.add(colId)
+  if(cur.rows.size>64)dirtyEdits.set(dbId,'full')
 }
-const relativeDay=key=>key==='today'?dayKey():key==='tomorrow'?plusDays(1):key==='yesterday'?plusDays(-1):key
+export function consumeCellEdits(dbId){
+  const cur=dirtyEdits.get(dbId)
+  dirtyEdits.delete(dbId)
+  return cur||null
+}
+export function invalidateDB(db){if(db?.id)markDirtyFull(db.id);invalidateFormulaDatabase(db);invalidateDatabaseIndex(db)}
 export function matches(doc,p,c,f){
   if(!c)return true
-  const raw=cell(doc,p,c)
-  const arr=Array.isArray(raw)
-  let a=typeof raw==='object'&&raw?.start?raw.start:stringify(raw).toLowerCase()
-  let b=stringify(f.value).toLowerCase()
-  const date=['date','created','updated'].includes(c.type)
-  if(date){
-    if(a)a=c.type==='date'?a.slice(0,10):dayKey(new Date(a))
-    b=relativeDay(b)
-  }
-  if(f.op==='empty')return empty(raw)
-  if(f.op==='notEmpty')return !empty(raw)
-  if(f.op==='checked')return !!raw
-  if(f.op==='unchecked')return !raw
-  if(f.op==='next7')return a>=dayKey()&&a<=plusDays(7)
-  if(f.op==='last7')return a<=dayKey()&&a>=plusDays(-7)
-  if(f.op==='thisMonth')return a.slice(0,7)===dayKey().slice(0,7)
-  if(f.op==='lastMonth'){
-    const d=new Date()
-    return a.slice(0,7)===dayKey(new Date(d.getFullYear(),d.getMonth()-1,1)).slice(0,7)
-  }
-  if(f.op==='thisWeek'){
-    const day=new Date().getDay()||7
-    return a>=plusDays(1-day)&&a<=plusDays(7-day)
-  }
-  if(empty(b))return true
-  if(!empty(raw)&&(c.type==='number'||typeof raw==='number')){
-    a=Number(raw);b=Number(b)
-  }
-  const eq=arr?raw.some(x=>stringify(x).toLowerCase()===b):a===b
-  switch(f.op){
-    case 'eq':return eq
-    case 'neq':return !eq
-    case 'contains':return arr&&c.type!=='file'?eq:String(a).includes(b)
-    case 'excludes':return arr&&c.type!=='file'?!eq:!String(a).includes(b)
-    case 'starts':return String(a).startsWith(b)
-    case 'ends':return String(a).endsWith(b)
-    case 'gt':return !empty(raw)&&a>b
-    case 'gte':return !empty(raw)&&a>=b
-    case 'lt':return !empty(raw)&&a<b
-    case 'lte':return !empty(raw)&&a<=b
-    default:return true
-  }
+  return evaluateFilterMatch(cell(doc,p,c),c,f)
 }
-export function query(doc,db,v,search=''){
-  const q=search.trim().toLowerCase()
-  const conditions={logic:v.logic,filters:activeFilters(v.filters)}
-  const out=db.order.map(id=>doc.pages[id]).filter(p=>p&&!p.trash&&!p.template&&
-      (p.parent===db.page||!trashed(doc,p))&&
-      (v.subitems==='parents'?p.parent===db.page:v.subitems==='children'?p.parent!==db.page:true))
-    .filter(p=>filterRow(doc,db,p,conditions))
-    .filter(p=>!q||db.columns.some(c=>display(doc,p,c).toLowerCase().includes(q)))
-  if(v.sorts.length)out.sort((a,b)=>{
-    for(const s of v.sorts){
-      const c=column(db,s.col)
-      if(!c)continue
-      let x=cell(doc,a,c),y=cell(doc,b,c)
-      if(empty(x)||empty(y)){
-        if(empty(x)!==empty(y))return empty(x)?1:-1
-        continue
-      }
-      if(['select','status'].includes(c.type)){
-        x=c.options.findIndex(o=>o.name===x);y=c.options.findIndex(o=>o.name===y)
-      }
-      if(c.type==='relation'){x=display(doc,a,c);y=display(doc,b,c)}
-      const result=(typeof x==='number'||typeof x==='boolean')?x-y:collator.compare(stringify(x),stringify(y))
-      if(result)return s.desc?-result:result
-    }
-    return 0
-  })
-  return out
+export function query(doc,db,v,search='',options={}){
+  return queryDatabase(doc,db,v,queryEvaluator,{search,...options})
+}
+export function calculateColumn(doc,db,rows,c,mode='count'){
+  return getTableIndex(db).aggregateColumn(doc,rows,c,mode,queryEvaluator)
+}
+export function getCachedColumnAggregate(db,rows,c,mode='count'){
+  return getTableIndex(db).getCachedAggregate(c.id,mode,rows.length)
+}
+export function setCachedColumnAggregate(db,rows,c,mode,val){
+  getTableIndex(db).setCachedAggregate(c.id,mode,rows.length,val)
 }
 export function groupBy(doc,rows,c,showEmpty=false){
-  if(!c)return [['',rows]]
-  const groups=new Map()
-  if(['select','multi','status'].includes(c.type))c.options.forEach(o=>groups.set(o.name,[]))
-  if(c.type==='check'){groups.set('false',[]);groups.set('true',[])}
-  for(const p of rows){
-    const v=cell(doc,p,c)
-    const keys=empty(v)?['']:Array.isArray(v)?v:[v]
-    for(let k of keys){
-      k=stringify(k)
-      if(['date','created','updated'].includes(c.type))k=k.slice(0,10)
-      if(!groups.has(k))groups.set(k,[])
-      groups.get(k).push(p)
-    }
-  }
-  if(!groups.size)groups.set('',[])
-  return [...groups].filter(([,items])=>showEmpty||items.length)
+  return groupRows(doc,rows,c,queryEvaluator,showEmpty)
 }
+export function groupByNested(doc,rows,c,subCol,showEmpty=false){
+  return groupRowsNested(doc,rows,c,subCol,queryEvaluator,showEmpty)
+}
+const relativeDay=key=>key==='today'?dayKey():key==='tomorrow'?plusDays(1):key==='yesterday'?plusDays(-1):key
 export function seedForView(doc,db,v,group,day){
   const props={}
   function initial(group){

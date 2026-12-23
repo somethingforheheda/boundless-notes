@@ -1,7 +1,7 @@
 import {S,change,typing,title,page,editing} from './state.js'
 import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn} from './model.js'
 import {filteredView} from './view-filters.js'
-import {compileFormula,functionNames} from './formula.js'
+import {compileFormula,functionNames,analyzeFormula,functionCatalog,getFunctionMeta,inspectFormulaCaret} from './formula.js'
 import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,stop,focusSoon,prettyTime,submenu} from './ui.js'
 import {mediaPicker,mediaKind,previewNode,fileList,lightbox,sendFiles,saveMedia} from './media.js'
 
@@ -94,10 +94,11 @@ export function cellContent(ctx,p,c,options={}){
 }
 function commit(ctx,rows,c,v,after){
   if(ctx.locked||readOnly.includes(c.type)||S.team?.columnLocked(ctx,c))return
+  const hint={type:'db',db:ctx.db.id,kind:'cell',rows,colId:c.id,delta:!after&&rows.length===1&&c.type!=='relation'}
   change(c.name,()=>{
     for(const p of rows)if(!p.locked)setCell(S.doc,p,c,clone(v))
     after?.()
-  },'db:'+ctx.db.id,rows[0])
+  },hint,rows[0])
 }
 function optionEdit(ctx,c,option,target,back){
   const r=pos(target)
@@ -157,7 +158,7 @@ function tagsPicker(ctx,rows,c,target,initial=''){
     $('.tag-option',results)?.classList.add('current')
   }
   draw()
-  pop(r,[div('tag-top',chips,text),results],{over:true,width:Math.max(260,Math.min(450,r.width+25)),focus:text,cls:'tag-menu'})
+  pop(r,[div('tag-top',chips,text),results],{over:true,width:Math.max(260,Math.min(450,r.width+25)),focus:text,cls:'tag-menu',sheet:true})
 }
 function relationPicker(ctx,rows,c,target){
   const r=pos(target),dest=S.doc.dbs[c.target]
@@ -183,7 +184,7 @@ function relationPicker(ctx,rows,c,target){
     }))
     if(selected.length)list.append(item('x',L('清除关联','Clear relations'),()=>commit(ctx,rows,c,[])))
   }
-  draw();pop(r,[div('pad',query),list],{over:true,width:310,focus:query,active:true})
+  draw();pop(r,[div('pad',query),list],{over:true,width:310,focus:query,active:true,sheet:true})
 }
 export function calendarGrid(date,render,weekStart=1){
   const first=new Date(date.getFullYear(),date.getMonth(),1,12)
@@ -248,7 +249,7 @@ function datePicker(ctx,rows,c,target){
       start=fmt(start||dayKey());end=end?fmt(end):'';modified=true;update()
     },'clock'),line(),div('row',btn(null,L('清除','Clear'),()=>{dismiss('escape');commit(ctx,rows,c,'')},'btn subtle'),
       btn(null,L('今天','Today'),()=>pick(dayKey()),'btn subtle'),grow(),btn(null,L('完成','Done'),()=>dismiss(),'btn primary'))],
-    {width:285,cls:'date-pop',arrows:false,close:save})
+    {width:285,cls:'date-pop',arrows:false,close:save,sheet:true})
 }
 function filesPicker(ctx,rows,c,target){
   const r=pos(target)
@@ -260,7 +261,7 @@ function filesPicker(ctx,rows,c,target){
   const drop=h('div',{class:'file-drop',ondragover:e=>{stop(e);drop.classList.add('drop-over')},ondragleave:()=>drop.classList.remove('drop-over'),
     ondrop:e=>{stop(e);dismiss();sendFiles([...e.dataTransfer.files],add)}},
     files.length?fileList(files,next=>{commit(ctx,rows,c,next);filesPicker(ctx,rows,c,r)}):note(L('拖放文件，或点击下方按钮上传。','Drop files here or upload below.')),line(),actions)
-  pop(r,[drop],{width:352,over:true})
+  pop(r,[drop],{width:352,over:true,sheet:true})
 }
 export function fileDrop(el,ctx,p,c){
   if(!c||p.locked||ctx.locked||S.team?.columnLocked(ctx,c))return
@@ -298,8 +299,11 @@ export function editCell(ctx,p,c,target,options={}){
     control.closest('.popover')?.reposition?.()
   }
   control.oninput=resize
+  let composing=false
+  control.addEventListener('compositionstart',()=>{composing=true})
+  control.addEventListener('compositionend',()=>{composing=false})
   control.onkeydown=e=>{
-    if(e.isComposing)return
+    if(e.isComposing||composing||e.keyCode===229)return
     if((e.key==='Enter'&&!e.shiftKey)||e.key==='Tab'){
       stop(e);const tab=e.key==='Tab';dismiss()
       if(!ctx.detail)S.stepCell?.(ctx,p,c,tab?0:1,tab?(e.shiftKey?-1:1):0)
@@ -310,6 +314,7 @@ export function editCell(ctx,p,c,target,options={}){
     if(!ctx.detail&&text.includes('\t')&&S.pasteGrid){stop(e);dismiss('escape');S.pasteGrid(ctx,p,c,text)}
   }
   function save(reason){
+    S.setEditingCell?.(null)
     if(reason==='escape'||control.value===stringify(v))return
     const raw=control.value
     const next=parseCell(S.doc,c,raw)
@@ -318,6 +323,7 @@ export function editCell(ctx,p,c,target,options={}){
   }
   const body=[control]
   if(['url','email','phone'].includes(c.type)&&v)body.push(line(),div('row pad',linkNode(v,c.type),grow(),ib('duplicate',L('复制','Copy'),()=>copyText(v),'tiny',16)))
+  if(ctx.b?.id)S.setEditingCell?.({block:ctx.b.id,rowId:p.id,colId:c.id})
   pop(r,body,{over:true,width:clamp(Math.ceil(r.width)+2,200,620),x:-1,y:-1,gap:0,focus:control,select:!!options.select,cls:'text-cell-pop',arrows:false,close:save})
   resize()
   if(!options.select)queueMicrotask(()=>control.setSelectionRange(control.value.length,control.value.length))
@@ -414,51 +420,206 @@ function updateName(ctx,c,desired,metadata){
   })
 }
 function formulaDialog(ctx,c){
-  const text=h('textarea',{class:'input formula-input',spellcheck:false,rows:5,placeholder:'prop("数量") * prop("单价")',value:c.formula||''})
-  const result=div('formula-result'),rows=ctx.db.order.map(id=>S.doc.pages[id]).filter(p=>p&&!p.trash)
-  let i=0
+  const colTypes=Object.fromEntries(ctx.db.columns.map(o=>[o.name,o.type]))
+  const text=h('textarea',{class:'input formula-input formula-textarea',spellcheck:false,rows:5,placeholder:'prop("数量") * prop("单价")',value:c.formula||''})
+  const highlight=h('pre',{class:'formula-highlight','aria-hidden':'true'})
+  const editorWrap=div('formula-editor-wrap',highlight,text)
+  const sigBar=div('formula-sig-bar')
+  sigBar.hidden=true
+  const suggest=div('formula-suggest')
+  suggest.hidden=true
+  const result=div('formula-result'),typeTag=span('formula-type-badge','')
+  const rows=ctx.db.order.map(id=>S.doc.pages[id]).filter(p=>p&&!p.trash)
+  let i=0,activeSuggest=0,suggestItems=[],activeCategory='all'
+
+  const typeLabels={number:L('数字','Number'),string:L('文本','Text'),boolean:L('布尔','Bool'),date:L('日期','Date'),list:L('列表','List'),page:L('页面','Page'),any:L('动态','Any'),unknown:L('错误','Error')}
+  const categories=[['all',L('全部','All')],['property',L('属性','Prop')],['logic',L('逻辑','Logic')],['math',L('数学','Math')],['text',L('文本','Text')],['date',L('日期','Date')],['list',L('列表','List')]]
+
   const insert=(s,inside=false)=>{
     const selected=text.value.slice(text.selectionStart,text.selectionEnd)
     text.setRangeText(inside?s.slice(0,-1)+selected+')':s,text.selectionStart,text.selectionEnd,'end')
     if(inside&&!selected)text.setSelectionRange(text.selectionEnd-1,text.selectionEnd-1)
+    suggest.hidden=true
     text.focus();draw()
   }
+
+  function renderHighlight(src,analysis,caretInfo){
+    highlight.replaceChildren()
+    if(!src){highlight.append(document.createTextNode('\n'));return}
+    const errStart=analysis.diagnostics[0]?.start??-1
+    const errEnd=analysis.diagnostics[0]?.end??-1
+    const matchSet=new Set(caretInfo.matchingBrackets||[])
+    const badSet=new Set(caretInfo.unmatchedBrackets||[])
+    const tokens=analysis.tokens||[]
+    let cursor=0
+    const pushSeg=(str,cls)=>{
+      if(!str)return
+      highlight.append(cls?h('span',{class:cls},str):document.createTextNode(str))
+    }
+    for(let idx=0;idx<tokens.length;idx++){
+      const tok=tokens[idx]
+      if(tok.start>cursor)pushSeg(src.slice(cursor,tok.start),'')
+      let cls='ft-'+tok.kind
+      if(tok.kind==='ident'&&tokens[idx+1]?.raw==='(')cls='ft-fn'
+      if(tok.kind==='string'&&tokens[idx-1]?.raw==='('&&tokens[idx-2]?.raw==='prop')cls='ft-prop'
+      if(matchSet.has(tok.start))cls+=' ft-bracket-match'
+      if(badSet.has(tok.start))cls+=' ft-bracket-bad'
+      if(errStart>=0&&tok.start<errEnd&&tok.end>errStart)cls+=' ft-err'
+      pushSeg(src.slice(tok.start,tok.end),cls)
+      cursor=tok.end
+    }
+    if(cursor<src.length){
+      const tail=src.slice(cursor)
+      pushSeg(tail,errStart>=cursor?'ft-err':'')
+    }
+    if(src.endsWith('\n'))highlight.append(document.createTextNode(' '))
+    highlight.scrollTop=text.scrollTop
+    highlight.scrollLeft=text.scrollLeft
+  }
+
+  function renderSuggest(caretInfo){
+    const w=caretInfo.wordAtCaret
+    if(!w.text&&!w.inPropString){suggest.hidden=true;suggestItems=[];return}
+    const q=w.text.toLowerCase()
+    const items=[]
+    if(w.inPropString){
+      for(const o of ctx.db.columns){
+        if(o===c)continue
+        if(!q||o.name.toLowerCase().includes(q)){
+          items.push({kind:'prop',label:o.name,meta:typeName(o.type),apply:()=>{
+            text.setRangeText(o.name,w.start,w.end,'end')
+            suggest.hidden=true;text.focus();draw()
+          }})
+        }
+      }
+    }else if(q.length>=1){
+      for(const o of ctx.db.columns){
+        if(o===c)continue
+        if(o.name.toLowerCase().includes(q)){
+          items.push({kind:'prop',label:'prop("'+o.name+'")',meta:typeName(o.type),apply:()=>{
+            text.setRangeText('prop('+JSON.stringify(o.name)+')',w.start,w.end,'end')
+            suggest.hidden=true;text.focus();draw()
+          }})
+        }
+      }
+      for(const fn of functionCatalog){
+        if(fn.name.toLowerCase().startsWith(q)||fn.name.toLowerCase().includes(q)){
+          items.push({kind:'fn',label:fn.name+'()',meta:fn.signature,apply:()=>{
+            const emptyArgs=['id','pi','today','now'].includes(fn.name)
+            text.setRangeText(fn.name+'()',w.start,w.end,'end')
+            if(!emptyArgs)text.setSelectionRange(text.selectionEnd-1,text.selectionEnd-1)
+            suggest.hidden=true;text.focus();draw()
+          }})
+        }
+      }
+    }
+    suggestItems=items.slice(0,8)
+    if(!suggestItems.length){suggest.hidden=true;return}
+    activeSuggest=Math.min(activeSuggest,suggestItems.length-1)
+    suggest.hidden=false
+    suggest.replaceChildren(...suggestItems.map((it,idx)=>h('button',{
+      type:'button',
+      class:'formula-suggest-item'+(idx===activeSuggest?' active':''),
+      onmousedown:e=>{stop(e);it.apply()}
+    },span('fs-kind fs-'+it.kind,it.kind==='prop'?L('属性','P'):'ƒ'),span('fs-label',it.label),span('fs-meta truncate',it.meta))))
+  }
+
+  function renderSignature(caretInfo){
+    const call=caretInfo.activeCall
+    if(!call?.meta){sigBar.hidden=true;return}
+    sigBar.hidden=false
+    sigBar.replaceChildren(
+      span('fsig-sig',call.meta.signature),
+      span('fsig-desc',call.meta.description),
+      span('fsig-ex',L('示例：','Example: ')+call.meta.example))
+  }
+
   function draw(){
+    const src=text.value
+    const analysis=analyzeFormula(src,colTypes)
+    const caretInfo=inspectFormulaCaret(src,text.selectionStart||0)
+    renderHighlight(src,analysis,caretInfo)
+    renderSignature(caretInfo)
+    renderSuggest(caretInfo)
+
     const preview=rows[i]
+    typeTag.textContent=typeLabels[analysis.inferredType]||''
+    typeTag.dataset.kind=analysis.inferredType
+    const errDiag=analysis.diagnostics.find(d=>d.severity==='error')
+    if(errDiag){
+      result.classList.add('danger')
+      result.textContent=L('第 '+errDiag.line+' 行第 '+errDiag.column+' 列：','Line '+errDiag.line+', col '+errDiag.column+': ')+errDiag.message
+      return false
+    }
     try{
-      compileFormula(text.value)
+      compileFormula(src)
       result.classList.remove('danger')
-    }catch(e){result.classList.add('danger');result.textContent=e.message;return false}
+    }catch(e){
+      result.classList.add('danger')
+      result.textContent=e.message
+      return false
+    }
     try{
-      const v=preview?value(S.doc,preview,{...c,formula:text.value}):''
-      result.textContent=preview?L('预览 · ','Preview · ')+title(preview)+' → '+(stringify(v)||L('空','Empty')):L('语法检查通过','Valid expression')
+      const v=preview?value(S.doc,preview,{...c,formula:src}):''
+      const warn=analysis.diagnostics.find(d=>d.severity==='warning')
+      result.textContent=(preview?L('预览 · ','Preview · ')+title(preview)+' → '+(stringify(v)||L('空','Empty')):L('语法检查通过','Valid expression'))+(warn?'  ·  ⚠ '+warn.message:'')
     }catch(e){
       result.classList.add('danger')
       result.textContent=title(preview)+' · '+e.message
     }
     return true
   }
+
   const save=()=>{if(!draw())return;closeModal();viewChange(ctx,()=>c.formula=text.value.trim())}
-  text.oninput=draw;text.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){stop(e);save()}}
+  text.oninput=draw
+  text.onscroll=()=>{highlight.scrollTop=text.scrollTop;highlight.scrollLeft=text.scrollLeft}
+  text.onclick=draw
+  text.onkeyup=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))draw()}
+  text.onkeydown=e=>{
+    if(e.isComposing)return
+    if(!suggest.hidden&&suggestItems.length){
+      if(e.key==='ArrowDown'){stop(e);activeSuggest=(activeSuggest+1)%suggestItems.length;renderSuggest(inspectFormulaCaret(text.value,text.selectionStart||0));return}
+      if(e.key==='ArrowUp'){stop(e);activeSuggest=(activeSuggest+suggestItems.length-1)%suggestItems.length;renderSuggest(inspectFormulaCaret(text.value,text.selectionStart||0));return}
+      if(e.key==='Tab'||(e.key==='Enter'&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey)){stop(e);suggestItems[activeSuggest]?.apply();return}
+      if(e.key==='Escape'){stop(e);suggest.hidden=true;return}
+    }
+    if(e.key==='Tab'){stop(e);insert('  ');return}
+    if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){stop(e);save()}
+  }
+
   const actions=rows.length<2?null:[ib('left',L('上一条记录','Previous record'),()=>{i=(i+rows.length-1)%rows.length;draw()},'tiny',14),
     ib('right',L('下一条记录','Next record'),()=>{i=(i+1)%rows.length;draw()},'tiny',14)]
   const catalog=div('cluster formula-catalog')
-  const samples={map:'list.map(current)',filter:'list.filter(current > 0)',let:'let(x, 2, x * x)',lets:'lets(x, 2, y, 3, x + y)',
-    if:'if(true, 1, 0)',ifs:'ifs(false, 1, true, 2, 0)',prop:'prop("…")',dateBetween:'dateBetween(today(), now(), "days")',
-    dateAdd:'dateAdd(today(), 7, "days")',formatDate:'formatDate(today(), "YYYY-MM-DD")',join:'join(["a", "b"], ", ")'}
-  const renderFns=(s='')=>{
-    catalog.replaceChildren(...functionNames.filter(name=>name.toLowerCase().includes(s.toLowerCase().trim())).map(name=>
-      btn(null,name,()=>insert(name+'()',!['id','pi','today','now'].includes(name)),'btn border small',samples[name]||name+'(…)')))
+  const helpBox=div('formula-help-box',span('muted',L('悬浮或点击下方函数查看签名与示例','Hover a function to inspect its signature and example')))
+  const catTabs=div('formula-cats')
+  const lookup=input('',L('查找函数…','Find a function…'),()=>renderFns(lookup.value))
+
+  function renderCats(){
+    catTabs.replaceChildren(...categories.map(([id,name])=>btn(null,name,()=>{
+      activeCategory=id;renderCats();renderFns(lookup.value)
+    },'btn small formula-cat'+(activeCategory===id?' active':''))))
+  }
+  function renderFns(s=''){
+    const q=s.toLowerCase().trim()
+    const list=functionCatalog.filter(m=>(activeCategory==='all'||m.category===activeCategory)&&
+      (!q||m.name.toLowerCase().includes(q)||m.description.toLowerCase().includes(q)))
+    catalog.replaceChildren(...list.map(m=>{
+      const b=btn(null,m.name,()=>insert(m.name+'()',!['id','pi','today','now'].includes(m.name)),'btn border small',m.signature)
+      b.onmouseenter=()=>helpBox.replaceChildren(span('fh-sig',m.signature),span('fh-desc',m.description),span('fh-ex',m.example))
+      return b
+    }))
     if(!catalog.childElementCount)catalog.append(note(L('没有匹配的函数','No matching functions')))
     catalog.scrollTop=0
   }
-  const lookup=input('',L('查找函数…','Find a function…'),renderFns)
-  draw();renderFns()
-  modal([modalHead(L('编辑公式','Edit formula')),div('modal-body stack',S.team?.ai.formula(ctx,c,text,draw),text,div('row formula-preview',result,grow(),actions),label(L('属性','Properties')),
+  renderCats();draw();renderFns()
+  modal([modalHead(L('编辑公式','Edit formula')),div('modal-body stack',S.team?.ai.formula(ctx,c,text,draw),
+    div('formula-stage',editorWrap,suggest),sigBar,
+    div('row formula-preview',typeTag,result,grow(),actions),
+    label(L('属性','Properties')),
     div('cluster',ctx.db.columns.filter(o=>o!==c).map(o=>btn(typeIcon(o),o.name,()=>insert('prop('+JSON.stringify(o.name)+')'),'btn border small'))),
-    div('row formula-find',label(L('函数','Functions')),grow(),lookup),catalog,
-    note(L('选中一段表达式，再点函数名即可套用。按 ⌘ 或 Ctrl 加回车保存。','Select a part of your formula and click a function to wrap it. Press ⌘ or Ctrl + Enter to save.'))),
-    div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),btn(null,L('完成','Done'),save,'btn primary'))],{width:630,focus:text})
+    div('row formula-find',label(L('函数','Functions')),catTabs,grow(),lookup),catalog,helpBox,
+    note(L('支持语法高亮、自动补全（↑↓ / Tab）、括号匹配和多行编辑。按 ⌘ 或 Ctrl 加回车保存。','Supports syntax highlighting, autocomplete, bracket matching and multi-line editing. Press ⌘/Ctrl + Enter to save.'))),
+    div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),btn(null,L('完成','Done'),save,'btn primary'))],{width:680,focus:text})
 }
 function relationSettings(ctx,c,r,again){
   const targets=Object.values(S.doc.dbs).filter(d=>!d.trash&&!trashed(S.doc,S.doc.pages[d.page]))
@@ -591,8 +752,9 @@ export function columnMenu(ctx,c,target){
     submenu('sort',L('排序','Sort'),sorting),
     c.type!=='file'?submenu('group',L('群组','Group'),group):null,
     submenu('sigma',L('计算','Calculate'),()=>calcOptions(ctx,c)),
-    item('pin',v.freeze===c.id?L('取消冻结','Unfreeze'):L('冻结','Freeze'),()=>viewChange(ctx,()=>v.freeze=v.freeze===c.id?'':c.id)),
+    item('pin',v.freeze===c.id?L('取消冻结','Unfreeze'):L('冻结至此列','Freeze up to here'),()=>viewChange(ctx,()=>v.freeze=v.freeze===c.id?'':c.id)),
     !primary?item('eye',L('隐藏','Hide'),()=>viewChange(ctx,()=>{if(!v.hidden.includes(c.id))v.hidden.push(c.id)})):null,
+    v.hidden?.length?item('eye',L('恢复已隐藏的列 ('+v.hidden.length+')','Restore hidden ('+v.hidden.length+')'),()=>viewChange(ctx,()=>v.hidden=[])):null,
     item('wrap',L('内容换行显示','Wrap content'),()=>viewChange(ctx,()=>v.wrap[c.id]=!(v.wrap[c.id]??v.wrapAll)),checked(v.wrap[c.id]??v.wrapAll))
   ]
   const box=pop(r,[head,desc,choose,

@@ -1,4 +1,4 @@
-import {workspaceName,clone,uid,same,validateDoc,trashed,pages} from './model.js'
+import {workspaceName,clone,uid,same,validateDoc,trashed,pages,invalidateDB} from './model.js'
 import {NotebookStore,mergeChanges} from './storage.js'
 import {exampleWorkspace} from './seed.js'
 import {applyUploads} from './uploads.js'
@@ -55,13 +55,48 @@ export function statusText(){
     offline:L('尚未同步，正在重试','Waiting to sync, retrying'),conflict:L('需要合并更改','Resolve changes')
   })[S.status]||''
 }
-function checkpoint(group){
+function captureDelta(p,dbId){
+  const pages={},dbs={}
+  if(p&&S.doc.pages[p.id])pages[p.id]=clone(S.doc.pages[p.id])
+  if(dbId&&S.doc.dbs[dbId])dbs[dbId]=clone(S.doc.dbs[dbId])
+  return {delta:true,pages,dbs,page:S.pageId,peek:S.peekId}
+}
+function applyDeltaEntry(entry){
+  const reverse={delta:true,pages:{},dbs:{},page:S.pageId,peek:S.peekId}
+  const touchedDbs=new Set()
+  for(const [id,val] of Object.entries(entry.pages||{})){
+    const cur=S.doc.pages[id]
+    if(cur?.db)touchedDbs.add(cur.db)
+    if(val?.db)touchedDbs.add(val.db)
+    reverse.pages[id]=cur?clone(cur):null
+    if(val===null)delete S.doc.pages[id]
+    else S.doc.pages[id]=clone(val)
+  }
+  for(const [id,val] of Object.entries(entry.dbs||{})){
+    touchedDbs.add(id)
+    reverse.dbs[id]=S.doc.dbs[id]?clone(S.doc.dbs[id]):null
+    if(val===null)delete S.doc.dbs[id]
+    else S.doc.dbs[id]=clone(val)
+  }
+  for(const dbId of touchedDbs){
+    const db=S.doc.dbs[dbId]
+    if(db)invalidateDB(db)
+  }
+  return reverse
+}
+function checkpoint(group,deltaHint=null){
   const now=Date.now()
   if(!group||group!==groupKey||now-groupTime>1000){
-    const snapshot=JSON.stringify(S.doc)
-    undoStack.push({snapshot,page:S.pageId,peek:S.peekId})
-    const max=Math.max(3,Math.min(80,Math.floor(36000000/snapshot.length)))
-    if(undoStack.length>max)undoStack.splice(0,undoStack.length-max)
+    const pageCount=Object.keys(S.doc.pages).length
+    if(deltaHint&&pageCount>400){
+      undoStack.push(captureDelta(deltaHint.p,deltaHint.db))
+      if(undoStack.length>60)undoStack.splice(0,undoStack.length-60)
+    }else{
+      const snapshot=JSON.stringify(S.doc)
+      undoStack.push({snapshot,page:S.pageId,peek:S.peekId})
+      const max=Math.max(3,Math.min(80,Math.floor(36000000/snapshot.length)))
+      if(undoStack.length>max)undoStack.splice(0,undoStack.length-max)
+    }
   }
   groupKey=group;groupTime=now;redoStack=[]
 }
@@ -81,10 +116,15 @@ function keepDraft(){
 export function change(label,fn,refresh=true,p=editing(),group=''){
   if(S.team)return S.team.change(label,fn,refresh,p,group)
   if(!S.doc||paused)return
-  checkpoint(group)
+  const deltaHint=refresh&&typeof refresh==='object'&&refresh.delta&&refresh.rows?.length===1?{p:refresh.rows[0],db:null}:
+    refresh&&typeof refresh==='object'&&refresh.type==='db'&&refresh.kind==='col-width'?{p:p,db:refresh.db}:null
+  checkpoint(group,deltaHint)
   try{fn()}catch(err){
     const prior=undoStack.pop()
-    if(prior)S.doc=JSON.parse(prior.snapshot)
+    if(prior){
+      if(prior.delta)applyDeltaEntry(prior)
+      else S.doc=JSON.parse(prior.snapshot)
+    }
     S.render();fail(err);console.error(err);return
   }
   if(p&&S.doc.pages[p.id]===p)p.updated=Date.now()
@@ -116,8 +156,12 @@ export function undo(redo=false){
   const from=redo?redoStack:undoStack,to=redo?undoStack:redoStack
   if(!from.length)return
   const saved=from.pop()
-  to.push({snapshot:JSON.stringify(S.doc),page:S.pageId,peek:S.peekId})
-  S.doc=JSON.parse(saved.snapshot)
+  if(saved.delta){
+    to.push(applyDeltaEntry(saved))
+  }else{
+    to.push({snapshot:JSON.stringify(S.doc),page:S.pageId,peek:S.peekId})
+    S.doc=JSON.parse(saved.snapshot)
+  }
   applyUploads(S.doc,finishedUploads)
   if(!trashed(S.doc,S.doc.pages[saved.page]))S.pageId=saved.page
   S.peekId=!trashed(S.doc,S.doc.pages[saved.peek])?saved.peek:null

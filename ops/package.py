@@ -15,7 +15,7 @@ else:
 ROOT=Path(__file__).resolve().parents[1]
 # Keep release inputs explicit, even inside docs and tests.
 PUBLIC = """
-app.js archive.js base.css blocks.js cells.js database.css database.js editor.css editor.js
+app.js archive.js base.css blocks.js cells.js database.css database.js db-formula.js db-interact.js db-query.js db-virtual.js editor.css editor.js
 formula.js history.js icons.js index.html boundless.svg apple-touch-icon.png favicon.ico layouts.js media.js motion.js motion.css migration.js model.js
 navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simple.js state.js storage.js
 transfer.js ui.js uploads.js view-filters.js views.js
@@ -24,10 +24,10 @@ DOCS = """
 agents.md deploy.md guide.md migrate.md openapi.json
 """.split()
 TESTS = """
-browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
-formulas.test.js large_upload.py migration.test.js model.test.js recents.test.js test_api.py
+browser-e2e-v3.mjs browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
+formula-engine.test.js formulas.test.js interaction.test.js large_upload.py migration.test.js model.test.js query-engine.test.js recents.test.js stress-consistency.test.js test_api.py
 test_backup.py test_media_store.py test_release.py test_server.py test_tunnel.py
-test_web_access.py uploads.test.js motion.test.js picker.test.js panels.test.js view-filters.test.js browser-motion.js
+test_web_access.py uploads.test.js motion.test.js picker.test.js panels.test.js view-filters.test.js virtual-engine.test.js browser-motion.js
 """.split()
 RUNTIME={'server.py','web_access.py','access.html','access.js','media_store.py','notebook_api.py','boundless.py','ops/__init__.py','ops/linux.py','ops/tunnel.py','ops/backup.py','ops/standalone.py','LICENSE'}
 SOURCE={'README.md','README.en.md','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md','.gitignore',
@@ -54,7 +54,7 @@ TEAM_LAB = """
 fake_provider.py qa_team.py team_load.py team_mcp.py paint.js agent-bench/README.md agent-bench/benchmark.py
 agent-bench/package-lock.json agent-bench/package.json agent-bench/requirements.in agent-bench/vercel.mjs
 """.split()
-SOURCE.update({'package-lock.json','ops/team-build.mjs','tsconfig.json','pytest.ini','requirements-team.in',
+SOURCE.update({'package-lock.json','ops/team-build.mjs','ops/engine-build.mjs','tsconfig.json','tsconfig.engine.json','engine/formula-engine.ts','engine/query.ts','engine/table-interaction.ts','engine/virtual.ts','bench/dataset.mjs','bench/run-bench.mjs','bench/prototypes-compare.mjs','pytest.ini','requirements-team.in',
                'requirements-team.txt','requirements-team-dev.txt','docs/team.md','docs/team-validation.md'})
 for prefix,names in [('team/',TEAM),('client/',TEAM_UI),('tests/team/',TEAM_TESTS),('lab/',TEAM_LAB)]:
     SOURCE.update(prefix+name for name in names)

@@ -314,6 +314,18 @@ export function initMotion(pref){
   sync()
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',sync)
   document.addEventListener('visibilitychange',sync)
+  const syncViewport=()=>{
+    const vv=window.visualViewport
+    if(!vv)return
+    const h=Math.round(vv.height)
+    document.documentElement.style.setProperty('--vvh',h+'px')
+    document.documentElement.classList.toggle('kb-open',window.innerHeight-h>120)
+  }
+  if(window.visualViewport){
+    syncViewport()
+    window.visualViewport.addEventListener('resize',syncViewport,{passive:true})
+    window.addEventListener('orientationchange',()=>setTimeout(syncViewport,120),{passive:true})
+  }
   document.addEventListener('change',e=>{
     if(e.target.matches('input.tick'))pulse(e.target)
   },true)
@@ -681,8 +693,8 @@ export function touchMove(handle,source,kind,start,stop,selector,menu){
     }
     ghost.style.transform='translate3d('+Math.min(innerWidth-ghost.offsetWidth-6,Math.max(6,e.clientX-30))+'px,'+Math.max(8,e.clientY-54)+'px,0)'
     locate(e)
-    const canvas=kind==='card'?source.closest('.db-canvas'):null
-    const scroll=source.closest('.scroller')
+    const canvas=kind==='card'?source.closest('.db-canvas'):source.closest('.db-vscroll')
+    const scroll=source.closest('.db-vscroll,.board-cards-scroll,.scroller')
     const edge=(x,lo,hi)=>x<lo+36?Math.max(-1,(x-lo-36)/36):Math.min(1,Math.max(0,(x-hi+36)/36))
     const horizontal=canvas?.getBoundingClientRect(),vertical=scroll?.getBoundingClientRect()
     const dx=canvas?edge(e.clientX,horizontal.left,horizontal.right):0

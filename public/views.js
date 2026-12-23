@@ -4,6 +4,13 @@ import {$,$$,h,div,span,append,grow,icon,btn,ib,input,select,field,toggle,tag,ch
 import {typeIcon,typeName,viewChange,propertySettings,chooseColumnType,aggOptions} from './properties.js'
 import {choiceFilter,singleProperty,choiceValues,filterState,filteredView,filterKey,keepFilters} from './view-filters.js'
 import {animateUI} from './motion.js'
+import {QuerySession} from './db-query.js'
+const searchSessions=new Map()
+function searchSessionFor(id){
+  let s=searchSessions.get(id)
+  if(!s){s=new QuerySession();searchSessions.set(id,s)}
+  return s
+}
 const noValue=new Set(unaryFilters)
 const ops={eq:['是','Is'],neq:['不是','Is not'],contains:['包含','Contains'],excludes:['不包含','Does not contain'],starts:['开头是','Starts with'],ends:['结尾是','Ends with'],gt:['大于','Greater than'],gte:['大于或等于','At least'],lt:['小于','Less than'],lte:['小于或等于','At most'],empty:['为空','Is empty'],notEmpty:['不为空','Is not empty'],checked:['已勾选','Checked'],unchecked:['未勾选','Unchecked'],last7:['过去 7 天','Past 7 days'],next7:['未来 7 天','Next 7 days']}
 const dates=['date','created','updated']
@@ -770,10 +777,16 @@ export function toolbar(ctx,inlineTitle=null){
   const actions=div('db-actions')
   const search=ib('search',L('搜索','Search'),()=>{S.query[b.id]='';S.render('db:'+db.id);queueMicrotask(()=>$('.database[data-block="'+b.id+'"] .db-search input')?.focus())},'search-action')
   if(S.query[b.id]!=null){
-    const close=()=>{delete S.query[b.id];S.render('db:'+db.id)}
+    const close=()=>{searchSessionFor(b.id).cancel();delete S.query[b.id];S.render('db:'+db.id)}
     const field=input(S.query[b.id],L('搜索…','Search…'),txt=>{
-      S.query[b.id]=txt;S.limits[b.id]=100
-      S.redrawRows(ctx)
+      S.query[b.id]=txt
+      const session=searchSessionFor(b.id)
+      const delay=ctx.db.order.length>2000?85:20
+      session.runDebounced(delay,token=>{
+        if(!session.isCurrent(token))return
+        const live=S.context?.(b.id)||ctx
+        if(live.root?.isConnected)S.redrawRows(live)
+      })
     },{onkeydown:e=>{if(e.key==='Escape'){stop(e);close()}},class:'plain-input'})
     actions.append(div('db-search',icon('search',16),field,ib('x',L('关闭搜索','Close search'),close,'tiny',14)))
   }

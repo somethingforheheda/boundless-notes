@@ -1,0 +1,1501 @@
+// Boundless Notes V3 Formula 2.0 Engine (Lexer with spans, AST, static dependency graph,
+// cycle detection, function registry, type inference, and memoized incremental evaluation).
+// Strictly zero eval / new Function; compiled to public/db-formula.js.
+
+export type FormulaValueType =
+  | 'number'
+  | 'string'
+  | 'boolean'
+  | 'date'
+  | 'list'
+  | 'page'
+  | 'any'
+  | 'unknown'
+
+export type TokenKind = 'number' | 'string' | 'ident' | 'keyword' | 'op' | 'punct'
+
+export interface Token {
+  kind: TokenKind
+  raw: string
+  value?: string | number
+  start: number
+  end: number
+}
+
+export interface FormulaDiagnostic {
+  start: number
+  end: number
+  line: number
+  column: number
+  message: string
+  severity: 'error' | 'warning'
+}
+
+export interface FormulaError extends Error {
+  start?: number
+  end?: number
+  line?: number
+  column?: number
+}
+
+export type FunctionCategory = 'logic' | 'math' | 'text' | 'date' | 'list' | 'property'
+
+export interface FunctionMeta {
+  name: string
+  category: FunctionCategory
+  signature: string
+  description: string
+  example: string
+  minArgs?: number
+  maxArgs?: number
+  returnType: FormulaValueType
+  volatile?: boolean
+}
+
+export interface AstNode {
+  type:
+    | 'literal'
+    | 'bool'
+    | 'ident'
+    | 'array'
+    | 'unary'
+    | 'binary'
+    | 'ternary'
+    | 'call'
+    | 'memberProp'
+  start: number
+  end: number
+  value?: unknown
+  name?: string
+  op?: string
+  items?: AstNode[]
+  arg?: AstNode
+  left?: AstNode
+  right?: AstNode
+  cond?: AstNode
+  yes?: AstNode
+  no?: AstNode
+  args?: AstNode[]
+  target?: AstNode
+  propName?: string
+}
+
+export interface FormulaAnalysis {
+  ok: boolean
+  source: string
+  tokens: Token[]
+  ast: AstNode | null
+  dependencies: string[]
+  crossTableAccess: boolean
+  volatile: boolean
+  inferredType: FormulaValueType
+  diagnostics: FormulaDiagnostic[]
+}
+
+export type FormulaRunner = (
+  get: (name: string, recordId?: string) => unknown,
+  id?: string,
+  budget?: { left: number },
+) => unknown
+
+const REFERENCE_SYM = Symbol('page')
+
+export interface PageRef {
+  [REFERENCE_SYM]: true
+  id: string
+  name: string
+}
+
+export function pageReference(id: string, name: string): PageRef {
+  return { [REFERENCE_SYM]: true, id, name }
+}
+
+function isPageRef(v: unknown): v is PageRef {
+  return typeof v === 'object' && v !== null && REFERENCE_SYM in v
+}
+
+function scalar(x: unknown): string {
+  if (x == null) return ''
+  if (Array.isArray(x)) return x.map(scalar).join(', ')
+  if (typeof x === 'object') {
+    const obj = x as { start?: string; end?: string; name?: string }
+    return obj.start ? [obj.start, obj.end].filter(Boolean).join(' → ') : obj.name || ''
+  }
+  return String(x)
+}
+
+function compareValue(x: unknown): unknown {
+  if (isPageRef(x)) return x.name
+  if (typeof x === 'object' && x !== null && 'start' in x) {
+    return (x as { start?: unknown }).start
+  }
+  return x
+}
+
+function equalValues(x: unknown, y: unknown): boolean {
+  if (isPageRef(x) && isPageRef(y)) return x.id === y.id
+  return compareValue(x) === compareValue(y)
+}
+
+function toNum(x: unknown): number {
+  const n = Number(x)
+  if (!Number.isFinite(n)) throw Error('需要数字')
+  return n
+}
+
+function asList(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [v]
+}
+
+function dateOnly(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+}
+
+function dateValue(v: unknown): Date {
+  const raw = typeof v === 'object' && v !== null && 'start' in v ? (v as { start?: unknown }).start : v
+  const d = new Date(dateOnly(raw) ? raw + 'T00:00:00' : String(raw))
+  if (!Number.isFinite(+d)) throw Error('日期无效')
+  return d
+}
+
+function calendarDate(d: Date): string {
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+    .map((x, i) => (i ? String(x).padStart(2, '0') : String(x)))
+    .join('-')
+}
+
+function dateShift(raw: unknown, n: unknown, unit: unknown = 'days'): string {
+  const d = dateValue(raw)
+  const kind = String(unit).replace(/s$/, '')
+  const amount = toNum(n)
+  if (kind === 'year' || kind === 'quarter' || kind === 'month') {
+    const day = d.getDate()
+    d.setDate(1)
+    d.setMonth(d.getMonth() + amount * (kind === 'year' ? 12 : kind === 'quarter' ? 3 : 1))
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
+  } else if (kind === 'week' || kind === 'day') {
+    d.setDate(d.getDate() + amount * (kind === 'week' ? 7 : 1))
+  } else if (kind === 'hour') d.setHours(d.getHours() + amount)
+  else if (kind === 'minute') d.setMinutes(d.getMinutes() + amount)
+  else if (kind === 'second') d.setSeconds(d.getSeconds() + amount)
+  else throw Error('日期单位无效')
+  if (!Number.isFinite(+d)) throw Error('日期无效')
+  const inner = typeof raw === 'object' && raw !== null && 'start' in raw ? (raw as { start?: unknown }).start : raw
+  if (dateOnly(inner) && kind !== 'hour' && kind !== 'minute' && kind !== 'second') return calendarDate(d)
+  return d.toISOString()
+}
+
+function weekNumber(v: unknown): number {
+  const x = dateValue(v)
+  const d = new Date(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()))
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7))
+  return Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7)
+}
+
+function joinValues(a: unknown, sep: unknown = ','): string {
+  const s = scalar(sep)
+  const list = asList(a)
+  if (Math.max(list.length - 1, 0) * s.length > 30000) throw Error('结果过长')
+  return list.map(scalar).join(s)
+}
+
+const sortList = (a: unknown): unknown[] =>
+  [...asList(a)].sort((x, y) =>
+    typeof x === 'number' && typeof y === 'number'
+      ? x - y
+      : scalar(x).localeCompare(scalar(y), 'zh-CN', { numeric: true }),
+  )
+
+// Built-in function registry (extensible via registerFormulaFunction)
+const fns: Record<string, (...args: unknown[]) => unknown> = {
+  if: (cond, yes, no) => (cond ? yes : no),
+  ifs: (...a) => {
+    for (let i = 0; i < a.length; i += 2) {
+      if (i === a.length - 1 || a[i]) return i === a.length - 1 ? a[i] : a[i + 1]
+    }
+    return ''
+  },
+  and: (...a) => a.every(Boolean),
+  or: (...a) => a.some(Boolean),
+  not: (v) => !v,
+  empty: (x) => x == null || x === 0 || x === false || x === '' || (Array.isArray(x) && !x.length),
+  format: scalar,
+  toNumber: toNum,
+  length: (x) => (Array.isArray(x) ? x.length : [...scalar(x)].length),
+  lower: (x) => scalar(x).toLowerCase(),
+  upper: (x) => scalar(x).toUpperCase(),
+  trim: (x) => scalar(x).trim(),
+  substring: (x, a, b) => scalar(x).substring(Number(a), b === undefined ? undefined : Number(b)),
+  slice: (x, a, b) => {
+    const start = Number(a)
+    const end = b === undefined ? undefined : Number(b)
+    return Array.isArray(x) ? x.slice(start, end) : scalar(x ?? '').slice(start, end)
+  },
+  replace: (x, a, b) => scalar(x).replace(scalar(a), () => scalar(b)),
+  replaceAll: (x, a, b) => {
+    const sx = scalar(x)
+    const sb = scalar(b)
+    if (sx.length * sb.length > 1000000) throw Error('结果过长')
+    return sx.replaceAll(scalar(a), () => sb)
+  },
+  contains: (x, a) => scalar(x).includes(scalar(a)),
+  includes: (x, a) => (Array.isArray(x) ? x.some((y) => equalValues(y, a)) : scalar(x).includes(scalar(a))),
+  equal: equalValues,
+  unequal: (x, y) => !equalValues(x, y),
+  repeat: (x, n) => {
+    const s = scalar(x)
+    const count = Math.trunc(toNum(n))
+    if (count < 0 || count > 30000 || count * s.length > 30000) throw Error('结果过长')
+    return s.repeat(count)
+  },
+  concat: (...a) => (a.some(Array.isArray) ? a.flat() : a.map(scalar).join('')),
+  split: (x, sep) => scalar(x).split(scalar(sep)),
+  join: joinValues,
+  at: (a, n) => asList(a).at(toNum(n)),
+  sort: sortList,
+  reverse: (a) => [...asList(a)].reverse(),
+  flat: (a) => asList(a).flat(),
+  first: (a) => asList(a)[0],
+  last: (a) => asList(a).at(-1),
+  unique: (a) => [...new Map(asList(a).map((x) => [isPageRef(x) ? x.id : x, x])).values()],
+  sign: (x) => Math.sign(toNum(x)),
+  cbrt: (x) => Math.cbrt(toNum(x)),
+  pi: () => Math.PI,
+  exp: (x) => Math.exp(toNum(x)),
+  log10: (x) => Math.log10(toNum(x)),
+  log2: (x) => Math.log2(toNum(x)),
+  ln: (x) => Math.log(toNum(x)),
+  median: (...a) => {
+    const list = a.flat().map(toNum).sort((x, y) => x - y)
+    const mid = Math.floor(list.length / 2)
+    return !list.length ? '' : list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2
+  },
+  abs: (x) => Math.abs(toNum(x)),
+  round: (x, n = 0) => {
+    const p = 10 ** Math.min(12, Math.max(-12, Number(n)))
+    return Math.round(toNum(x) * p) / p
+  },
+  floor: (x) => Math.floor(toNum(x)),
+  ceil: (x) => Math.ceil(toNum(x)),
+  sqrt: (x) => Math.sqrt(toNum(x)),
+  pow: (a, b) => toNum(a) ** toNum(b),
+  mod: (a, b) => toNum(a) % toNum(b),
+  min: (...a) => Math.min(...a.flat().map(toNum)),
+  max: (...a) => Math.max(...a.flat().map(toNum)),
+  sum: (...a) => a.flat().reduce<number>((prev, curr) => prev + toNum(curr), 0),
+  mean: (...a) => (fns.sum(...a) as number) / a.flat().length,
+  add: (a, b) => toNum(a) + toNum(b),
+  subtract: (a, b) => toNum(a) - toNum(b),
+  multiply: (a, b) => toNum(a) * toNum(b),
+  divide: (a, b) => toNum(a) / toNum(b),
+  now: () => new Date().toISOString(),
+  today: () => calendarDate(new Date()),
+  dateRange: (start, end) => ({
+    start: typeof start === 'object' && start !== null && 'start' in start ? (start as { start?: unknown }).start : start,
+    end:
+      typeof end === 'object' && end !== null && ('end' in end || 'start' in end)
+        ? (end as { end?: unknown; start?: unknown }).end ?? (end as { start?: unknown }).start
+        : end,
+  }),
+  dateStart: (x) => (typeof x === 'object' && x !== null && 'start' in x ? (x as { start?: unknown }).start : x),
+  dateEnd: (x) =>
+    typeof x === 'object' && x !== null && ('end' in x || 'start' in x)
+      ? (x as { end?: unknown; start?: unknown }).end || (x as { start?: unknown }).start || x
+      : x,
+  fromTimestamp: (x) => new Date(Math.floor(toNum(x) / 60000) * 60000).toISOString(),
+  week: weekNumber,
+  hour: (x) => dateValue(x).getHours(),
+  minute: (x) => dateValue(x).getMinutes(),
+  year: (x) => dateValue(x).getFullYear(),
+  month: (x) => dateValue(x).getMonth() + 1,
+  date: (x) => dateValue(x).getDate(),
+  day: (x) => dateValue(x).getDay() || 7,
+  timestamp: (x) => dateValue(x).getTime(),
+  parseDate: (x) => (dateOnly(x) ? calendarDate(dateValue(x)) : dateValue(x).toISOString()),
+  dateAdd: dateShift,
+  dateSubtract: (d, n, u) => dateShift(d, -toNum(n), u),
+  dateBetween: (x, y, u = 'days') => {
+    const a = dateValue(x)
+    const b = dateValue(y)
+    const unit = String(u)
+    const delta = (a.getFullYear() - b.getFullYear()) * 12 + a.getMonth() - b.getMonth()
+    if (unit === 'years' || unit === 'quarters' || unit === 'months') {
+      const shifted = dateValue(dateShift(b, delta, 'months'))
+      const months = delta - (delta > 0 && a < shifted ? 1 : delta < 0 && a > shifted ? -1 : 0)
+      return Math.trunc(months / (unit === 'years' ? 12 : unit === 'quarters' ? 3 : 1)) || 0
+    }
+    const ms =
+      a.getTime() -
+      b.getTime() +
+      (unit === 'weeks' || unit === 'days' ? (b.getTimezoneOffset() - a.getTimezoneOffset()) * 60000 : 0)
+    const div: Record<string, number> = {
+      seconds: 1000,
+      minutes: 60000,
+      hours: 3600000,
+      days: 86400000,
+      weeks: 604800000,
+    }
+    return Math.trunc(ms / (div[unit] || 86400000)) || 0
+  },
+  formatDate: (x, fmt = 'YYYY-MM-DD') => {
+    const d = dateValue(x)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const h24 = d.getHours()
+    const h12 = h24 % 12 || 12
+    const parts: Record<string, string | number> = {
+      YYYY: d.getFullYear(),
+      Y: d.getFullYear(),
+      YY: String(d.getFullYear()).slice(-2),
+      MM: pad(d.getMonth() + 1),
+      M: d.getMonth() + 1,
+      DD: pad(d.getDate()),
+      D: d.getDate(),
+      HH: pad(h24),
+      H: h24,
+      hh: pad(h12),
+      h: h12,
+      mm: pad(d.getMinutes()),
+      ss: pad(d.getSeconds()),
+      A: h24 < 12 ? 'AM' : 'PM',
+      d: d.getDay(),
+      W: weekNumber(d),
+    }
+    return String(fmt).replace(
+      /\[([^\]]*)\]|YYYY|YY|Y|MMMM|MMM|MM|DD|HH|hh|mm|ss|dddd|ddd|M|D|H|h|A|d|W/g,
+      (k, quoted) => {
+        if (quoted !== undefined) return quoted
+        if (k.length >= 3 && /^[Md]/.test(k)) {
+          return d.toLocaleDateString('en-US', { [k[0] === 'M' ? 'month' : 'weekday']: k.length === 4 ? 'long' : 'short' })
+        }
+        return String(parts[k])
+      },
+    )
+  },
+  formatNumber: (x, format = 'number', digits = 2) => {
+    const fmt = String(format).toUpperCase()
+    const n = Math.max(0, Math.min(12, Math.floor(toNum(digits))))
+    const opts: Intl.NumberFormatOptions = { minimumFractionDigits: n, maximumFractionDigits: n }
+    if (/^[A-Z]{3}$/.test(fmt)) {
+      opts.style = 'currency'
+      opts.currency = fmt
+    } else if (fmt === 'PERCENT') {
+      opts.style = 'percent'
+    }
+    return toNum(x).toLocaleString('en-US', opts)
+  },
+}
+
+// Rich metadata catalog for Notion Formula 2.0-style editor (signature, category, examples, return types)
+const FUNCTION_CATALOG_LIST: FunctionMeta[] = [
+  { name: 'prop', category: 'property', signature: 'prop("属性名") 或 prop(关联页面, "属性名")', description: '读取当前记录或关联页面的属性值', example: 'prop("工时") * prop("单价")', minArgs: 1, maxArgs: 2, returnType: 'any' },
+  { name: 'id', category: 'property', signature: 'id([页面])', description: '返回当前记录或指定页面的唯一 ID', example: 'id()', minArgs: 0, maxArgs: 1, returnType: 'string' },
+  { name: 'let', category: 'logic', signature: 'let(变量, 值, 表达式)', description: '定义单个局部变量并求值', example: 'let(total, prop("工时") * prop("单价"), round(total, 2))', minArgs: 3, maxArgs: 3, returnType: 'any' },
+  { name: 'lets', category: 'logic', signature: 'lets(变量1, 值1, 变量2, 值2, …, 表达式)', description: '依次定义多个局部变量并求值', example: 'lets(a, 10, b, a * 2, a + b)', minArgs: 3, returnType: 'any' },
+  { name: 'if', category: 'logic', signature: 'if(条件, 为真结果, 为假结果)', description: '按条件惰性返回两个分支之一', example: 'if(prop("完成"), "已达标", "进行中")', minArgs: 3, maxArgs: 3, returnType: 'any' },
+  { name: 'ifs', category: 'logic', signature: 'ifs(条件1, 结果1, 条件2, 结果2, …, 默认值)', description: '多条件顺序匹配分支', example: 'ifs(prop("工时") > 20, "高", prop("工时") > 8, "中", "低")', minArgs: 2, returnType: 'any' },
+  { name: 'and', category: 'logic', signature: 'and(条件1, 条件2, …)', description: '所有条件都为真时返回 true', example: 'and(prop("完成"), prop("工时") > 0)', returnType: 'boolean' },
+  { name: 'or', category: 'logic', signature: 'or(条件1, 条件2, …)', description: '任一条件为真时返回 true', example: 'or(prop("状态") == "已完成", prop("完成"))', returnType: 'boolean' },
+  { name: 'not', category: 'logic', signature: 'not(条件)', description: '逻辑取反', example: 'not(empty(prop("截止日期")))', minArgs: 1, maxArgs: 1, returnType: 'boolean' },
+  { name: 'empty', category: 'logic', signature: 'empty(值)', description: '判断值是否为空、0、false 或空列表', example: 'empty(prop("备注"))', minArgs: 1, maxArgs: 1, returnType: 'boolean' },
+  { name: 'equal', category: 'logic', signature: 'equal(值1, 值2)', description: '判断两个值或页面引用是否相等', example: 'equal(prop("状态"), "已完成")', minArgs: 2, maxArgs: 2, returnType: 'boolean' },
+  { name: 'unequal', category: 'logic', signature: 'unequal(值1, 值2)', description: '判断两个值是否不相等', example: 'unequal(prop("状态"), "已归档")', minArgs: 2, maxArgs: 2, returnType: 'boolean' },
+  { name: 'sum', category: 'math', signature: 'sum(数值或列表, …)', description: '求和', example: 'sum(prop("所属项目").map(current.prop("权重")))', returnType: 'number' },
+  { name: 'mean', category: 'math', signature: 'mean(数值或列表, …)', description: '计算算术平均值', example: 'mean(10, 20, 30)', returnType: 'number' },
+  { name: 'median', category: 'math', signature: 'median(数值或列表, …)', description: '计算中位数', example: 'median([1, 5, 9])', returnType: 'number' },
+  { name: 'min', category: 'math', signature: 'min(数值或列表, …)', description: '返回最小值', example: 'min(prop("工时"), 40)', returnType: 'number' },
+  { name: 'max', category: 'math', signature: 'max(数值或列表, …)', description: '返回最大值', example: 'max(prop("工时"), 0)', returnType: 'number' },
+  { name: 'round', category: 'math', signature: 'round(数值, [小数位])', description: '四舍五入到指定小数位', example: 'round(prop("预算总额") / 3, 2)', minArgs: 1, maxArgs: 2, returnType: 'number' },
+  { name: 'floor', category: 'math', signature: 'floor(数值)', description: '向下取整', example: 'floor(3.9)', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'ceil', category: 'math', signature: 'ceil(数值)', description: '向上取整', example: 'ceil(3.1)', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'abs', category: 'math', signature: 'abs(数值)', description: '返回绝对值', example: 'abs(-12)', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'sqrt', category: 'math', signature: 'sqrt(数值)', description: '平方根', example: 'sqrt(16)', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'pow', category: 'math', signature: 'pow(底数, 指数)', description: '幂运算', example: 'pow(2, 10)', minArgs: 2, maxArgs: 2, returnType: 'number' },
+  { name: 'mod', category: 'math', signature: 'mod(被除数, 除数)', description: '取余数', example: 'mod(10, 3)', minArgs: 2, maxArgs: 2, returnType: 'number' },
+  { name: 'toNumber', category: 'math', signature: 'toNumber(值)', description: '将值转换为数字', example: 'toNumber("42")', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'formatNumber', category: 'math', signature: 'formatNumber(数值, [格式], [小数位])', description: '格式化为千分位、货币(CNY/USD)或百分比', example: 'formatNumber(prop("预算总额"), "CNY", 2)', minArgs: 1, maxArgs: 3, returnType: 'string' },
+  { name: 'format', category: 'text', signature: 'format(值)', description: '将任意值转换为文本', example: 'format(prop("工时")) + " 小时"', minArgs: 1, maxArgs: 1, returnType: 'string' },
+  { name: 'concat', category: 'text', signature: 'concat(项1, 项2, …)', description: '拼接字符串或合并列表', example: 'concat(prop("编号"), " - ", prop("任务名称"))', returnType: 'any' },
+  { name: 'length', category: 'text', signature: 'length(文本或列表)', description: '返回字符数或列表元素数', example: 'length(prop("标签"))', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'contains', category: 'text', signature: 'contains(文本, 子串)', description: '判断文本是否包含指定子串', example: 'contains(prop("任务名称"), "引擎")', minArgs: 2, maxArgs: 2, returnType: 'boolean' },
+  { name: 'replace', category: 'text', signature: 'replace(文本, 查找, 替换)', description: '替换首个匹配子串', example: 'replace(prop("任务名称"), "旧", "新")', minArgs: 3, maxArgs: 3, returnType: 'string' },
+  { name: 'replaceAll', category: 'text', signature: 'replaceAll(文本, 查找, 替换)', description: '替换全部匹配子串', example: 'replaceAll("a-b-c", "-", "_")', minArgs: 3, maxArgs: 3, returnType: 'string' },
+  { name: 'lower', category: 'text', signature: 'lower(文本)', description: '转换为小写', example: 'lower("Boundless")', minArgs: 1, maxArgs: 1, returnType: 'string' },
+  { name: 'upper', category: 'text', signature: 'upper(文本)', description: '转换为大写', example: 'upper("v3")', minArgs: 1, maxArgs: 1, returnType: 'string' },
+  { name: 'trim', category: 'text', signature: 'trim(文本)', description: '去除首尾空白字符', example: 'trim(prop("备注"))', minArgs: 1, maxArgs: 1, returnType: 'string' },
+  { name: 'split', category: 'text', signature: 'split(文本, 分隔符)', description: '按分隔符拆分为列表', example: 'split("a,b,c", ",")', minArgs: 2, maxArgs: 2, returnType: 'list' },
+  { name: 'join', category: 'text', signature: 'join(列表, [分隔符])', description: '用分隔符将列表拼接为文本', example: 'join(prop("标签"), " / ")', minArgs: 1, maxArgs: 2, returnType: 'string' },
+  { name: 'slice', category: 'text', signature: 'slice(文本或列表, 起始, [结束])', description: '截取子串或子列表', example: 'slice(prop("任务名称"), 0, 10)', minArgs: 2, maxArgs: 3, returnType: 'any' },
+  { name: 'substring', category: 'text', signature: 'substring(文本, 起始, [结束])', description: '按索引提取子字符串', example: 'substring("Boundless", 0, 5)', minArgs: 2, maxArgs: 3, returnType: 'string' },
+  { name: 'repeat', category: 'text', signature: 'repeat(文本, 次数)', description: '重复文本指定次数', example: 'repeat("★", 5)', minArgs: 2, maxArgs: 2, returnType: 'string' },
+  { name: 'today', category: 'date', signature: 'today()', description: '返回当前本地日期 (YYYY-MM-DD)', example: 'dateBetween(prop("截止日期"), today(), "days")', minArgs: 0, maxArgs: 0, returnType: 'date', volatile: true },
+  { name: 'now', category: 'date', signature: 'now()', description: '返回当前时间戳 (ISO)', example: 'formatDate(now(), "YYYY-MM-DD HH:mm")', minArgs: 0, maxArgs: 0, returnType: 'date', volatile: true },
+  { name: 'dateBetween', category: 'date', signature: 'dateBetween(日期1, 日期2, 单位)', description: '计算两个日期相差的天/周/月/年/小时等', example: 'dateBetween(prop("截止日期"), today(), "days")', minArgs: 2, maxArgs: 3, returnType: 'number' },
+  { name: 'dateAdd', category: 'date', signature: 'dateAdd(日期, 数量, 单位)', description: '日期加上指定天数/月数/年数等', example: 'dateAdd(today(), 7, "days")', minArgs: 2, maxArgs: 3, returnType: 'date' },
+  { name: 'dateSubtract', category: 'date', signature: 'dateSubtract(日期, 数量, 单位)', description: '日期减去指定数量单位', example: 'dateSubtract(today(), 1, "months")', minArgs: 2, maxArgs: 3, returnType: 'date' },
+  { name: 'formatDate', category: 'date', signature: 'formatDate(日期, 格式)', description: '按模板格式化日期', example: 'formatDate(prop("截止日期"), "YYYY年MM月DD日")', minArgs: 1, maxArgs: 2, returnType: 'string' },
+  { name: 'dateStart', category: 'date', signature: 'dateStart(日期范围)', description: '获取日期范围的起始日期', example: 'dateStart(prop("截止日期"))', minArgs: 1, maxArgs: 1, returnType: 'date' },
+  { name: 'dateEnd', category: 'date', signature: 'dateEnd(日期范围)', description: '获取日期范围的结束日期', example: 'dateEnd(prop("截止日期"))', minArgs: 1, maxArgs: 1, returnType: 'date' },
+  { name: 'dateRange', category: 'date', signature: 'dateRange(开始日期, 结束日期)', description: '构造日期范围对象', example: 'dateRange(today(), dateAdd(today(), 7, "days"))', minArgs: 2, maxArgs: 2, returnType: 'date' },
+  { name: 'year', category: 'date', signature: 'year(日期)', description: '提取年份', example: 'year(today())', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'month', category: 'date', signature: 'month(日期)', description: '提取月份 (1-12)', example: 'month(today())', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'date', category: 'date', signature: 'date(日期)', description: '提取月中第几天 (1-31)', example: 'date(today())', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'day', category: 'date', signature: 'day(日期)', description: '提取星期几 (1=周一 … 7=周日)', example: 'day(today())', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'week', category: 'date', signature: 'week(日期)', description: '提取 ISO 周数', example: 'week(today())', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'timestamp', category: 'date', signature: 'timestamp(日期)', description: '返回毫秒时间戳', example: 'timestamp(now())', minArgs: 1, maxArgs: 1, returnType: 'number' },
+  { name: 'parseDate', category: 'date', signature: 'parseDate(文本)', description: '解析日期文本', example: 'parseDate("2026-01-01")', minArgs: 1, maxArgs: 1, returnType: 'date' },
+  { name: 'map', category: 'list', signature: '列表.map(表达式)', description: '对列表每项执行变换，使用 current 表示当前项', example: 'prop("所属项目").map(current.prop("权重"))', minArgs: 2, maxArgs: 2, returnType: 'list' },
+  { name: 'filter', category: 'list', signature: '列表.filter(条件表达式)', description: '按条件筛选列表元素', example: 'prop("所属项目").filter(current.prop("权重") > 50)', minArgs: 2, maxArgs: 2, returnType: 'list' },
+  { name: 'find', category: 'list', signature: '列表.find(条件表达式)', description: '查找首个符合条件的列表元素', example: 'prop("标签").find(current == "核心引擎")', minArgs: 2, maxArgs: 2, returnType: 'any' },
+  { name: 'findIndex', category: 'list', signature: '列表.findIndex(条件表达式)', description: '查找首个符合条件元素的下标', example: '[10, 20, 30].findIndex(current == 20)', minArgs: 2, maxArgs: 2, returnType: 'number' },
+  { name: 'every', category: 'list', signature: '列表.every(条件表达式)', description: '判断列表所有元素是否均满足条件', example: '[2, 4, 6].every(current % 2 == 0)', minArgs: 2, maxArgs: 2, returnType: 'boolean' },
+  { name: 'some', category: 'list', signature: '列表.some(条件表达式)', description: '判断列表是否存在满足条件的元素', example: 'prop("标签").some(current == "核心引擎")', minArgs: 2, maxArgs: 2, returnType: 'boolean' },
+  { name: 'includes', category: 'list', signature: 'includes(列表, 目标值)', description: '判断列表是否包含某元素', example: 'includes(prop("标签"), "数据库")', minArgs: 2, maxArgs: 2, returnType: 'boolean' },
+  { name: 'first', category: 'list', signature: 'first(列表)', description: '返回列表第一项', example: 'first(prop("标签"))', minArgs: 1, maxArgs: 1, returnType: 'any' },
+  { name: 'last', category: 'list', signature: 'last(列表)', description: '返回列表最后一项', example: 'last(prop("标签"))', minArgs: 1, maxArgs: 1, returnType: 'any' },
+  { name: 'at', category: 'list', signature: 'at(列表, 下标)', description: '读取指定下标的元素（支持负数）', example: 'at(prop("标签"), -1)', minArgs: 2, maxArgs: 2, returnType: 'any' },
+  { name: 'unique', category: 'list', signature: 'unique(列表)', description: '列表去重', example: 'unique(prop("标签"))', minArgs: 1, maxArgs: 1, returnType: 'list' },
+  { name: 'sort', category: 'list', signature: 'sort(列表)', description: '对列表升序排序', example: 'sort([3, 1, 2])', minArgs: 1, maxArgs: 1, returnType: 'list' },
+  { name: 'reverse', category: 'list', signature: 'reverse(列表)', description: '反转列表顺序', example: 'reverse([1, 2, 3])', minArgs: 1, maxArgs: 1, returnType: 'list' },
+  { name: 'flat', category: 'list', signature: 'flat(列表)', description: '展平一层嵌套列表', example: 'flat([[1, 2], [3]])', minArgs: 1, maxArgs: 1, returnType: 'list' },
+]
+
+export const functionCatalog: FunctionMeta[] = [...FUNCTION_CATALOG_LIST]
+const functionMetaMap = new Map<string, FunctionMeta>(FUNCTION_CATALOG_LIST.map((m) => [m.name, m]))
+
+const ITERATORS = new Set<string>(['map', 'filter', 'find', 'findIndex', 'every', 'some'])
+
+export function registerFormulaFunction(
+  meta: FunctionMeta,
+  impl: (...args: unknown[]) => unknown,
+): void {
+  if (!meta.name || !/^[\p{L}_][\p{L}_\d]*$/u.test(meta.name)) {
+    throw Error('函数名不合法')
+  }
+  fns[meta.name] = impl
+  functionMetaMap.set(meta.name, meta)
+  const existingIdx = functionCatalog.findIndex((m) => m.name === meta.name)
+  if (existingIdx >= 0) functionCatalog[existingIdx] = meta
+  else functionCatalog.push(meta)
+  if (!functionNames.includes(meta.name)) functionNames.push(meta.name)
+}
+
+export function getFunctionMeta(name: string): FunctionMeta | undefined {
+  return functionMetaMap.get(name)
+}
+
+export const functionNames: string[] = [
+  ...new Set(['if', 'ifs', 'empty', 'prop', 'let', 'lets', 'map', 'filter', 'sum', 'length', 'id', ...ITERATORS, ...Object.keys(fns)]),
+]
+
+const LEVELS: Record<string, number> = {
+  or: 1,
+  '||': 1,
+  and: 2,
+  '&&': 2,
+  '==': 3,
+  '!=': 3,
+  '===': 3,
+  '!==': 3,
+  '=': 3,
+  '>': 4,
+  '<': 4,
+  '>=': 4,
+  '<=': 4,
+  '+': 5,
+  '-': 5,
+  '*': 6,
+  '/': 6,
+  '%': 6,
+  '^': 7,
+  '**': 7,
+}
+
+const KEYWORDS = new Set(['true', 'false', 'and', 'or', 'not'])
+
+function offsetToLineCol(source: string, offset: number): { line: number; column: number } {
+  let line = 1
+  let col = 1
+  const lim = Math.min(offset, source.length)
+  for (let i = 0; i < lim; i++) {
+    if (source[i] === '\n') {
+      line++
+      col = 1
+    } else {
+      col++
+    }
+  }
+  return { line, column: col }
+}
+
+function makeSyntaxError(source: string, start: number, end: number, message: string): FormulaError {
+  const { line, column } = offsetToLineCol(source, start)
+  const err = new Error(message) as FormulaError
+  err.start = start
+  err.end = Math.max(start + 1, end)
+  err.line = line
+  err.column = column
+  return err
+}
+
+export function tokenizeFormula(rawSource: string): Token[] {
+  const source = String(rawSource || '')
+  const trimmed = source.trim().replace(/^=/, '').trim()
+  if (trimmed.length > 2000) throw makeSyntaxError(source, 0, source.length, '公式过长')
+  const re =
+    /\s*(?:(\d*\.?\d+(?:[eE][+-]?\d+)?)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|([\p{L}_][\p{L}_\d]*)|(>=|<=|===|!==|==|!=|&&|\|\||\*\*|[+\-*/%^=<>!?:.,()[\]]))/uy
+  const tokens: Token[] = []
+  let pos = 0
+  // Skip optional leading '='
+  const lead = /^\s*=/.exec(source)
+  if (lead) pos = lead[0].length
+
+  while (pos < source.length) {
+    // Skip trailing whitespace cleanly
+    const ws = /\s*/y
+    ws.lastIndex = pos
+    const wm = ws.exec(source)
+    if (wm) pos += wm[0].length
+    if (pos >= source.length) break
+
+    re.lastIndex = pos
+    const m = re.exec(source)
+    if (!m) {
+      throw makeSyntaxError(source, pos, Math.min(source.length, pos + 10), '无法识别 ' + source.slice(pos, pos + 10))
+    }
+    const start = pos
+    const end = re.lastIndex
+    const raw = source.slice(start, end)
+    if (m[1]) {
+      tokens.push({ kind: 'number', raw, value: +m[1], start, end })
+    } else if (m[2]) {
+      const strVal = m[2].slice(1, -1).replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
+      tokens.push({ kind: 'string', raw, value: strVal, start, end })
+    } else if (m[3]) {
+      tokens.push({ kind: KEYWORDS.has(m[3]) ? 'keyword' : 'ident', raw: m[3], value: m[3], start, end })
+    } else {
+      const sym = m[4]
+      const kind: TokenKind = Object.hasOwn(LEVELS, sym) || sym === '!' || sym === '?' || sym === ':' ? 'op' : 'punct'
+      tokens.push({ kind, raw: sym, value: sym, start, end })
+    }
+    pos = end
+    if (tokens.length > 440) throw makeSyntaxError(source, start, end, '公式过长')
+  }
+  return tokens
+}
+
+export function parseFormulaAst(rawSource: string): { tokens: Token[]; ast: AstNode | null } {
+  const source = String(rawSource || '')
+  const tokens = tokenizeFormula(source)
+  if (!tokens.length) return { tokens, ast: null }
+
+  let i = 0
+  const peek = () => tokens[i]
+  const eat = (raw: string): Token | null => {
+    if (tokens[i]?.raw === raw) return tokens[i++]
+    return null
+  }
+  const need = (raw: string): Token => {
+    const t = eat(raw)
+    if (!t) {
+      const cur = tokens[i]
+      const at = cur ? cur.start : source.length
+      throw makeSyntaxError(source, at, at + 1, '缺少 ' + raw)
+    }
+    return t
+  }
+
+  function parseArgs(endToken: string): { args: AstNode[]; end: number } {
+    const list: AstNode[] = []
+    const closed = eat(endToken)
+    if (closed) return { args: list, end: closed.end }
+    do {
+      list.push(parseExpr())
+    } while (eat(','))
+    const endTok = need(endToken)
+    return { args: list, end: endTok.end }
+  }
+
+  function parseExpr(min = 0): AstNode {
+    const t = tokens[i++]
+    if (!t) throw makeSyntaxError(source, source.length, source.length, '表达式不完整')
+    let left: AstNode
+
+    if (t.kind === 'number' || t.kind === 'string') {
+      left = { type: 'literal', value: t.value, start: t.start, end: t.end }
+    } else if (t.raw === '(') {
+      left = parseExpr()
+      const close = need(')')
+      left = { ...left, start: t.start, end: close.end }
+    } else if (t.raw === '[') {
+      const { args, end } = parseArgs(']')
+      left = { type: 'array', items: args, start: t.start, end }
+    } else if (t.raw === 'true' || t.raw === 'false') {
+      left = { type: 'bool', value: t.raw === 'true', start: t.start, end: t.end }
+    } else if (t.raw === '!' || t.raw === '-' || t.raw === '+' || (t.raw === 'not' && tokens[i]?.raw !== '(')) {
+      const operand = parseExpr(8)
+      left = { type: 'unary', op: t.raw, arg: operand, start: t.start, end: operand.end }
+    } else if (t.kind === 'ident' || t.kind === 'keyword') {
+      if (eat('(')) {
+        const { args, end } = parseArgs(')')
+        left = { type: 'call', name: t.raw, args, start: t.start, end }
+      } else {
+        left = { type: 'ident', name: t.raw, start: t.start, end: t.end }
+      }
+    } else {
+      throw makeSyntaxError(source, t.start, t.end, '无法识别 ' + t.raw)
+    }
+
+    // Method chaining (a.fn(x)) and Formula 2.0 member property access (current.Status)
+    while (eat('.')) {
+      const member = tokens[i++]
+      if (!member || (member.kind !== 'ident' && member.kind !== 'keyword')) {
+        const at = member ? member.start : source.length
+        throw makeSyntaxError(source, at, at + 1, '点号后需要函数名或属性名')
+      }
+      if (eat('(')) {
+        const { args, end } = parseArgs(')')
+        left = { type: 'call', name: member.raw, args: [left, ...args], start: left.start, end }
+      } else {
+        left = { type: 'memberProp', target: left, propName: member.raw, start: left.start, end: member.end }
+      }
+    }
+
+    while (peek() && Object.hasOwn(LEVELS, peek().raw) && LEVELS[peek().raw] >= min) {
+      const opTok = tokens[i++]
+      const op = opTok.raw
+      const right = parseExpr(LEVELS[op] + (op === '^' || op === '**' ? 0 : 1))
+      left = { type: 'binary', op, left, right, start: left.start, end: right.end }
+    }
+
+    if (!min && eat('?')) {
+      const yes = parseExpr()
+      need(':')
+      const no = parseExpr()
+      left = { type: 'ternary', cond: left, yes, no, start: left.start, end: no.end }
+    }
+
+    return left
+  }
+
+  const ast = parseExpr()
+  if (i !== tokens.length) {
+    const extra = tokens[i]
+    throw makeSyntaxError(source, extra.start, extra.end, '公式末尾多余内容')
+  }
+  return { tokens, ast }
+}
+
+interface EvalEnv {
+  get: (name: string, recordId?: string) => unknown
+  id?: string
+  vars: Record<string, unknown>
+  parent: EvalEnv | null
+  budget: { left: number }
+}
+
+function checkResult(result: unknown): unknown {
+  let capacity = 30000
+  function measure(v: unknown): void {
+    if (typeof v === 'number' && !Number.isFinite(v)) throw Error('计算结果无效')
+    capacity -= typeof v === 'string' ? v.length + 1 : 1
+    if (capacity < 0) throw Error('结果过长')
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) measure(v[i])
+    } else if (isPageRef(v)) {
+      measure(v.name)
+    } else if (v && typeof v === 'object') {
+      const obj = v as { start?: unknown; end?: unknown }
+      if (obj.start != null) measure(obj.start)
+      if (obj.end != null) measure(obj.end)
+    }
+  }
+  measure(result)
+  return result
+}
+
+function lookupVar(env: EvalEnv, key: string): unknown {
+  for (let s: EvalEnv | null = env; s; s = s.parent) {
+    if (Object.hasOwn(s.vars, key)) return s.vars[key]
+  }
+  return checkResult(env.get(key))
+}
+
+function createScope(env: EvalEnv, vars: Record<string, unknown>): EvalEnv {
+  return { get: env.get, id: env.id, vars, parent: env, budget: env.budget }
+}
+
+function tickBudget(env: EvalEnv): void {
+  if (--env.budget.left < 0) throw Error('公式计算量过大')
+}
+
+function applyBinary(op: string, a: unknown, b: unknown): unknown {
+  switch (op) {
+    case '+':
+      return Array.isArray(a) && Array.isArray(b)
+        ? [...a, ...b]
+        : typeof a === 'string' || typeof b === 'string'
+          ? scalar(a) + scalar(b)
+          : toNum(a) + toNum(b)
+    case '-': return toNum(a) - toNum(b)
+    case '*': return toNum(a) * toNum(b)
+    case '/': return toNum(a) / toNum(b)
+    case '%': return toNum(a) % toNum(b)
+    case '^':
+    case '**': return toNum(a) ** toNum(b)
+    case '=':
+    case '==':
+    case '===': return equalValues(a, b)
+    case '!=':
+    case '!==': return !equalValues(a, b)
+    case '>': return (compareValue(a) as number) > (compareValue(b) as number)
+    case '<': return (compareValue(a) as number) < (compareValue(b) as number)
+    case '>=': return (compareValue(a) as number) >= (compareValue(b) as number)
+    case '<=': return (compareValue(a) as number) <= (compareValue(b) as number)
+    default:
+      throw Error('运算符无效')
+  }
+}
+
+type CompiledFn = ((env: EvalEnv) => unknown) & { identifier?: string }
+
+function compileNode(node: AstNode, source: string): CompiledFn {
+  switch (node.type) {
+    case 'literal': {
+      const val = node.value
+      return () => checkResult(val)
+    }
+    case 'bool': {
+      const val = node.value
+      return () => val
+    }
+    case 'ident': {
+      const name = node.name!
+      return Object.assign((env: EvalEnv) => lookupVar(env, name), { identifier: name })
+    }
+    case 'array': {
+      const items = (node.items || []).map((n) => compileNode(n, source))
+      return (env) => checkResult(items.map((fn) => fn(env)))
+    }
+    case 'unary': {
+      const fn = compileNode(node.arg!, source)
+      const op = node.op!
+      return (env) => (op === '-' ? -toNum(fn(env)) : op === '+' ? toNum(fn(env)) : !fn(env))
+    }
+    case 'memberProp': {
+      const targetFn = compileNode(node.target!, source)
+      const propName = node.propName!
+      return (env) => {
+        const target = targetFn(env)
+        if (!isPageRef(target)) throw Error('需要关联页面')
+        return checkResult(env.get(propName, target.id))
+      }
+    }
+    case 'binary': {
+      const op = node.op!
+      const a = compileNode(node.left!, source)
+      const b = compileNode(node.right!, source)
+      if (op === '&&' || op === 'and') return (env) => a(env) && b(env)
+      if (op === '||' || op === 'or') return (env) => a(env) || b(env)
+      return (env) => checkResult(applyBinary(op, a(env), b(env)))
+    }
+    case 'ternary': {
+      const cond = compileNode(node.cond!, source)
+      const yes = compileNode(node.yes!, source)
+      const no = compileNode(node.no!, source)
+      return (env) => (cond(env) ? yes(env) : no(env))
+    }
+    case 'call': {
+      const name = node.name!
+      const rawArgs = node.args || []
+      const compiledArgs = rawArgs.map((a) => compileNode(a, source))
+      const arity = (n: number) => {
+        if (compiledArgs.length !== n) {
+          throw makeSyntaxError(source, node.start, node.end, `${name} 需要 ${n} 个参数`)
+        }
+      }
+      if (name === 'id') {
+        if (compiledArgs.length > 1) throw makeSyntaxError(source, node.start, node.end, 'id 最多接受一个页面')
+        return (env) => {
+          if (!compiledArgs.length) return env.id || ''
+          const v = compiledArgs[0](env)
+          return isPageRef(v) ? v.id : ''
+        }
+      }
+      if (name === 'prop') {
+        if (compiledArgs.length === 1) return (env) => checkResult(env.get(scalar(compiledArgs[0](env))))
+        arity(2)
+        return (env) => {
+          const page = compiledArgs[0](env)
+          if (!isPageRef(page)) throw Error('需要关联页面')
+          return checkResult(env.get(scalar(compiledArgs[1](env)), page.id))
+        }
+      }
+      if (name === 'if') {
+        arity(3)
+        return (env) => (compiledArgs[0](env) ? compiledArgs[1](env) : compiledArgs[2](env))
+      }
+      if (name === 'ifs') {
+        return (env) => {
+          for (let j = 0; j < compiledArgs.length; j += 2) {
+            if (j === compiledArgs.length - 1) return compiledArgs[j](env)
+            if (compiledArgs[j](env)) return compiledArgs[j + 1](env)
+          }
+          return ''
+        }
+      }
+      if (name === 'and' || name === 'or') {
+        return (env) => (name === 'and' ? compiledArgs.every((fn) => fn(env)) : compiledArgs.some((fn) => fn(env)))
+      }
+      if (name === 'let' || name === 'lets') {
+        if (name === 'let') arity(3)
+        if (compiledArgs.length < 3 || compiledArgs.length % 2 !== 1) {
+          throw makeSyntaxError(source, node.start, node.end, '按变量名、值、最终表达式的顺序填写')
+        }
+        for (let j = 0; j < compiledArgs.length - 1; j += 2) {
+          if (!compiledArgs[j].identifier) {
+            throw makeSyntaxError(source, rawArgs[j].start, rawArgs[j].end, '需要变量名')
+          }
+        }
+        return (env) => {
+          const local = createScope(env, Object.create(null) as Record<string, unknown>)
+          for (let j = 0; j < compiledArgs.length - 1; j += 2) {
+            local.vars[compiledArgs[j].identifier!] = compiledArgs[j + 1](local)
+          }
+          return compiledArgs[compiledArgs.length - 1](local)
+        }
+      }
+      if (ITERATORS.has(name)) {
+        arity(2)
+        return (env) => {
+          const values = compiledArgs[0](env)
+          if (!Array.isArray(values)) throw Error(name + ' 需要列表')
+          let size = 0
+          const iterFn = (current: unknown, index: number) => {
+            tickBudget(env)
+            const v = compiledArgs[1](createScope(env, { current, index }))
+            if (name === 'map' && (size += typeof v === 'string' || Array.isArray(v) ? v.length + 1 : 1) > 30000) {
+              throw Error('结果过长')
+            }
+            return v
+          }
+          let result: unknown
+          if (name === 'map') result = values.map(iterFn)
+          else if (name === 'filter') result = values.filter(iterFn)
+          else if (name === 'find') result = values.find(iterFn)
+          else if (name === 'findIndex') result = values.findIndex(iterFn)
+          else if (name === 'every') result = values.every(iterFn)
+          else result = values.some(iterFn)
+          return checkResult(result)
+        }
+      }
+      if (!Object.hasOwn(fns, name)) {
+        throw makeSyntaxError(source, node.start, node.end, '未知函数 ' + name)
+      }
+      const impl = fns[name]
+      return (env) => {
+        tickBudget(env)
+        return checkResult(impl(...compiledArgs.map((x) => x(env))))
+      }
+    }
+  }
+}
+
+const compiledCache = new Map<string, { runner: FormulaRunner; analysis: FormulaAnalysis }>()
+
+function mapColumnTypeToFormulaType(colType: string): FormulaValueType {
+  switch (colType) {
+    case 'number': return 'number'
+    case 'check': return 'boolean'
+    case 'date':
+    case 'created':
+    case 'updated': return 'date'
+    case 'multi':
+    case 'relation':
+    case 'file':
+    case 'person': return 'list'
+    case 'title':
+    case 'text':
+    case 'select':
+    case 'status':
+    case 'url':
+    case 'email':
+    case 'phone':
+    case 'id': return 'string'
+    default: return 'any'
+  }
+}
+
+export function analyzeFormula(
+  rawSource: string,
+  columnTypes?: Record<string, string>,
+): FormulaAnalysis {
+  const source = String(rawSource || '')
+  const diagnostics: FormulaDiagnostic[] = []
+  let tokens: Token[] = []
+  let ast: AstNode | null = null
+
+  try {
+    const parsed = parseFormulaAst(source)
+    tokens = parsed.tokens
+    ast = parsed.ast
+    if (ast) {
+      // Validate call arities & unknown functions by running compiler check
+      compileNode(ast, source)
+    }
+  } catch (err) {
+    const fe = err as FormulaError
+    const start = fe.start ?? 0
+    const end = fe.end ?? Math.max(start + 1, source.length)
+    const loc = offsetToLineCol(source, start)
+    diagnostics.push({
+      start,
+      end,
+      line: fe.line ?? loc.line,
+      column: fe.column ?? loc.column,
+      message: fe.message || '公式语法错误',
+      severity: 'error',
+    })
+    return {
+      ok: false,
+      source,
+      tokens,
+      ast: null,
+      dependencies: [],
+      crossTableAccess: false,
+      volatile: false,
+      inferredType: 'unknown',
+      diagnostics,
+    }
+  }
+
+  const deps = new Set<string>()
+  let crossTableAccess = false
+  let volatile = false
+
+  function walk(node: AstNode | null, boundVars: Set<string>): FormulaValueType {
+    if (!node) return 'string'
+    switch (node.type) {
+      case 'literal':
+        return typeof node.value === 'number' ? 'number' : 'string'
+      case 'bool':
+        return 'boolean'
+      case 'array':
+        for (const it of node.items || []) walk(it, boundVars)
+        return 'list'
+      case 'ident': {
+        const name = node.name!
+        if (!boundVars.has(name)) {
+          deps.add(name)
+          if (columnTypes && !Object.hasOwn(columnTypes, name)) {
+            const loc = offsetToLineCol(source, node.start)
+            diagnostics.push({
+              start: node.start,
+              end: node.end,
+              line: loc.line,
+              column: loc.column,
+              message: `找不到属性或变量「${name}」`,
+              severity: 'warning',
+            })
+          }
+          if (columnTypes && columnTypes[name]) return mapColumnTypeToFormulaType(columnTypes[name])
+        }
+        return 'any'
+      }
+      case 'unary': {
+        walk(node.arg!, boundVars)
+        return node.op === '!' || node.op === 'not' ? 'boolean' : 'number'
+      }
+      case 'memberProp': {
+        crossTableAccess = true
+        walk(node.target!, boundVars)
+        return 'any'
+      }
+      case 'binary': {
+        const lt = walk(node.left!, boundVars)
+        const rt = walk(node.right!, boundVars)
+        const op = node.op!
+        if (['==', '!=', '===', '!==', '=', '>', '<', '>=', '<=', 'and', '&&', 'or', '||'].includes(op)) return 'boolean'
+        if (op === '+') {
+          if (lt === 'list' && rt === 'list') return 'list'
+          if (lt === 'string' || rt === 'string') return 'string'
+          return 'number'
+        }
+        return 'number'
+      }
+      case 'ternary': {
+        walk(node.cond!, boundVars)
+        const yt = walk(node.yes!, boundVars)
+        const nt = walk(node.no!, boundVars)
+        return yt === nt ? yt : 'any'
+      }
+      case 'call': {
+        const name = node.name!
+        const args = node.args || []
+        const meta = functionMetaMap.get(name)
+        if (meta?.volatile) volatile = true
+
+        if (name === 'prop') {
+          if (args.length === 1 && args[0].type === 'literal' && typeof args[0].value === 'string') {
+            const propName = args[0].value
+            deps.add(propName)
+            if (columnTypes && !Object.hasOwn(columnTypes, propName)) {
+              const loc = offsetToLineCol(source, args[0].start)
+              diagnostics.push({
+                start: args[0].start,
+                end: args[0].end,
+                line: loc.line,
+                column: loc.column,
+                message: `属性「${propName}」不存在于当前数据库`,
+                severity: 'error',
+              })
+            }
+            return columnTypes && columnTypes[propName] ? mapColumnTypeToFormulaType(columnTypes[propName]) : 'any'
+          }
+          if (args.length === 2) {
+            crossTableAccess = true
+            walk(args[0], boundVars)
+            walk(args[1], boundVars)
+            return 'any'
+          }
+        }
+        if (name === 'let' || name === 'lets') {
+          const nextScope = new Set(boundVars)
+          for (let j = 0; j < args.length - 1; j += 2) {
+            walk(args[j + 1], nextScope)
+            if (args[j].type === 'ident' && args[j].name) nextScope.add(args[j].name!)
+          }
+          return walk(args[args.length - 1], nextScope)
+        }
+        if (ITERATORS.has(name)) {
+          walk(args[0], boundVars)
+          const iterScope = new Set(boundVars)
+          iterScope.add('current')
+          iterScope.add('index')
+          walk(args[1], iterScope)
+          return meta?.returnType || 'any'
+        }
+        for (const a of args) walk(a, boundVars)
+        return meta?.returnType || 'any'
+      }
+    }
+  }
+
+  const inferredType = walk(ast, new Set())
+  return {
+    ok: diagnostics.every((d) => d.severity !== 'error'),
+    source,
+    tokens,
+    ast,
+    dependencies: [...deps],
+    crossTableAccess,
+    volatile,
+    inferredType,
+    diagnostics,
+  }
+}
+
+export function compileFormula(rawSource: string): FormulaRunner {
+  const normalized = String(rawSource || '').trim().replace(/^=/, '').trim()
+  const hit = compiledCache.get(normalized)
+  if (hit) return hit.runner
+  if (!normalized) return () => ''
+  const { ast } = parseFormulaAst(normalized)
+  if (!ast) return () => ''
+  const fn = compileNode(ast, normalized)
+  const runner: FormulaRunner = (get, id, budget = { left: 30000 }) =>
+    checkResult(fn({ get, id, vars: Object.create(null) as Record<string, unknown>, parent: null, budget }))
+  const analysis = analyzeFormula(normalized)
+  if (compiledCache.size > 300) compiledCache.clear()
+  compiledCache.set(normalized, { runner, analysis })
+  return runner
+}
+
+export function getCompiledMeta(rawSource: string): { volatile: boolean; dependencies: string[]; crossTableAccess: boolean } {
+  const normalized = String(rawSource || '').trim().replace(/^=/, '').trim()
+  if (!normalized) return { volatile: false, dependencies: [], crossTableAccess: false }
+  let hit = compiledCache.get(normalized)
+  if (!hit) {
+    try {
+      compileFormula(normalized)
+      hit = compiledCache.get(normalized)
+    } catch {
+      return { volatile: false, dependencies: [], crossTableAccess: false }
+    }
+  }
+  return hit
+    ? {
+        volatile: hit.analysis.volatile,
+        dependencies: hit.analysis.dependencies,
+        crossTableAccess: hit.analysis.crossTableAccess,
+      }
+    : { volatile: false, dependencies: [], crossTableAccess: false }
+}
+
+// --- Formula & Rollup Dependency Graph (DAG) + Memoized Evaluation Cache ---
+
+export interface GraphColumn {
+  id: string
+  name: string
+  type: string
+  formula?: string
+  rel?: string
+  prop?: string
+  target?: string
+}
+
+export interface GraphDatabase {
+  id: string
+  columns: GraphColumn[]
+}
+
+export class FormulaDependencyGraph {
+  private schemaSig = ''
+  // colId -> direct dependency colIds in same DB
+  private deps = new Map<string, Set<string>>()
+  // colId -> direct dependent colIds in same DB
+  private dependents = new Map<string, Set<string>>()
+  // colId -> cycle error message if part of cycle
+  private cycles = new Map<string, string>()
+  // colId -> volatile (uses now()/today() or cross-table prop)
+  private volatileCols = new Set<string>()
+  // targetDbId -> colIds in THIS db that depend on targetDbId via relation/rollup
+  private crossDbDeps = new Map<string, Set<string>>()
+  private byName = new Map<string, GraphColumn>()
+  private byId = new Map<string, GraphColumn>()
+
+  getColumnByName(name: string): GraphColumn | undefined {
+    return this.byName.get(name)
+  }
+
+  getColumnById(id: string): GraphColumn | undefined {
+    return this.byId.get(id)
+  }
+
+  sync(db: GraphDatabase): void {
+    let sig = String(db.columns.length)
+    for (let i = 0; i < db.columns.length; i++) {
+      const c = db.columns[i]
+      sig += '|' + c.id + ':' + c.name + ':' + c.type + ':' + (c.formula || '') + ':' + (c.rel || '') + ':' + (c.prop || '') + ':' + (c.target || '')
+    }
+    if (sig === this.schemaSig) return
+    this.schemaSig = sig
+    this.deps.clear()
+    this.dependents.clear()
+    this.cycles.clear()
+    this.volatileCols.clear()
+    this.crossDbDeps.clear()
+
+    const byName = new Map<string, GraphColumn>()
+    const byId = new Map<string, GraphColumn>()
+    for (const c of db.columns) {
+      byName.set(c.name, c)
+      byId.set(c.id, c)
+      this.deps.set(c.id, new Set())
+      this.dependents.set(c.id, new Set())
+    }
+    this.byName = byName
+    this.byId = byId
+
+    const addEdge = (fromCol: string, depCol: string) => {
+      this.deps.get(fromCol)?.add(depCol)
+      this.dependents.get(depCol)?.add(fromCol)
+    }
+
+    for (const c of db.columns) {
+      if (c.type === 'formula' && c.formula) {
+        const meta = getCompiledMeta(c.formula)
+        if (meta.volatile) this.volatileCols.add(c.id)
+        for (const depName of meta.dependencies) {
+          const target = byName.get(depName)
+          if (target) {
+            addEdge(c.id, target.id)
+            if (target.type === 'relation' && target.target && meta.crossTableAccess) {
+              let set = this.crossDbDeps.get(target.target)
+              if (!set) {
+                set = new Set()
+                this.crossDbDeps.set(target.target, set)
+              }
+              set.add(c.id)
+            }
+          }
+        }
+      } else if (c.type === 'rollup' && c.rel) {
+        const relCol = byId.get(c.rel)
+        if (relCol) {
+          addEdge(c.id, relCol.id)
+          if (relCol.target) {
+            let set = this.crossDbDeps.get(relCol.target)
+            if (!set) {
+              set = new Set()
+              this.crossDbDeps.set(relCol.target, set)
+            }
+            set.add(c.id)
+          }
+        }
+      }
+    }
+
+    // 3-color DFS cycle detection with readable Chinese cycle path
+    const state = new Map<string, 0 | 1 | 2>()
+    const path: string[] = []
+    const visit = (id: string) => {
+      state.set(id, 1)
+      path.push(id)
+      for (const dep of this.deps.get(id) || []) {
+        const st = state.get(dep) || 0
+        if (st === 1) {
+          const startIdx = path.indexOf(dep)
+          const cycleIds = [...path.slice(startIdx), dep]
+          const cycleNames = cycleIds.map((cid) => byId.get(cid)?.name || cid).join(' → ')
+          const msg = `检测到循环引用：${cycleNames}`
+          for (const cid of cycleIds) this.cycles.set(cid, msg)
+        } else if (st === 0) {
+          visit(dep)
+        }
+      }
+      path.pop()
+      state.set(id, 2)
+    }
+    for (const c of db.columns) {
+      if ((state.get(c.id) || 0) === 0) visit(c.id)
+    }
+  }
+
+  getCycleError(colId: string): string | undefined {
+    return this.cycles.get(colId)
+  }
+
+  isVolatile(colId: string): boolean {
+    return this.volatileCols.has(colId)
+  }
+
+  getDirectDependencies(colId: string): string[] {
+    return [...(this.deps.get(colId) || [])]
+  }
+
+  /**
+   * Returns all transitively dependent computed column IDs affected when `colId` changes.
+   */
+  getAffectedColumns(colId: string): string[] {
+    const visited = new Set<string>()
+    const queue = [...(this.dependents.get(colId) || [])]
+    while (queue.length) {
+      const cur = queue.shift()!
+      if (visited.has(cur)) continue
+      visited.add(cur)
+      for (const next of this.dependents.get(cur) || []) {
+        if (!visited.has(next)) queue.push(next)
+      }
+    }
+    return [...visited]
+  }
+
+  getColumnsDependingOnDatabase(targetDbId: string): string[] {
+    return [...(this.crossDbDeps.get(targetDbId) || [])]
+  }
+}
+
+interface CacheSlot {
+  ok: boolean
+  value?: unknown
+  error?: string
+  updated?: number
+}
+
+const graphRegistry = new WeakMap<GraphDatabase, FormulaDependencyGraph>()
+// db -> recordId -> colId -> CacheSlot
+const valueCacheRegistry = new WeakMap<GraphDatabase, Map<string, Map<string, CacheSlot>>>()
+
+export function getFormulaGraph(db: GraphDatabase): FormulaDependencyGraph {
+  let g = graphRegistry.get(db)
+  if (!g) {
+    g = new FormulaDependencyGraph()
+    graphRegistry.set(db, g)
+  }
+  g.sync(db)
+  return g
+}
+
+export function getCachedComputed(
+  db: GraphDatabase,
+  recordId: string,
+  colId: string,
+  recordUpdated: number,
+  graph?: FormulaDependencyGraph,
+): CacheSlot | undefined {
+  const g = graph || getFormulaGraph(db)
+  if (g.isVolatile(colId)) return undefined
+  const dbCache = valueCacheRegistry.get(db)
+  const slot = dbCache?.get(recordId)?.get(colId)
+  if (!slot) return undefined
+  // Also guard against external direct mutation that bumped p.updated
+  if (slot.updated !== recordUpdated) return undefined
+  return slot
+}
+
+export function setCachedComputed(
+  db: GraphDatabase,
+  recordId: string,
+  colId: string,
+  recordUpdated: number,
+  slot: { ok: boolean; value?: unknown; error?: string },
+  graph?: FormulaDependencyGraph,
+): void {
+  const g = graph || getFormulaGraph(db)
+  if (g.isVolatile(colId)) return
+  let dbCache = valueCacheRegistry.get(db)
+  if (!dbCache) {
+    dbCache = new Map()
+    valueCacheRegistry.set(db, dbCache)
+  }
+  let rowCache = dbCache.get(recordId)
+  if (!rowCache) {
+    rowCache = new Map()
+    dbCache.set(recordId, rowCache)
+  }
+  rowCache.set(colId, { ...slot, updated: recordUpdated })
+}
+
+/**
+ * Incrementally invalidates ONLY computed columns affected by changing `(recordId, colId)`.
+ */
+export function invalidateFormulaRecord(
+  db: GraphDatabase | undefined,
+  recordId: string,
+  changedColId?: string,
+): string[] {
+  if (!db) return []
+  const dbCache = valueCacheRegistry.get(db)
+  if (!dbCache) return []
+  const rowCache = dbCache.get(recordId)
+  if (!rowCache) return []
+  if (!changedColId) {
+    rowCache.clear()
+    return []
+  }
+  const g = getFormulaGraph(db)
+  const affected = g.getAffectedColumns(changedColId)
+  rowCache.delete(changedColId)
+  for (let i = 0; i < affected.length; i++) {
+    rowCache.delete(affected[i])
+  }
+  return affected
+}
+
+export function invalidateFormulaDatabase(db: GraphDatabase | undefined): void {
+  if (!db) return
+  valueCacheRegistry.delete(db)
+  graphRegistry.delete(db)
+}
+
+export function invalidateCrossDatabaseDependents(
+  allDbs: Record<string, GraphDatabase>,
+  changedDbId: string,
+): void {
+  for (const db of Object.values(allDbs)) {
+    if (!db || db.id === changedDbId) continue
+    const g = getFormulaGraph(db)
+    const affectedCols = g.getColumnsDependingOnDatabase(changedDbId)
+    if (!affectedCols.length) continue
+    const dbCache = valueCacheRegistry.get(db)
+    if (!dbCache) continue
+    for (const rowCache of dbCache.values()) {
+      for (let i = 0; i < affectedCols.length; i++) {
+        rowCache.delete(affectedCols[i])
+      }
+    }
+  }
+}
+
+/**
+ * Helper for formula editor: find active function call context & matching bracket pair at caret.
+ */
+export interface EditorCaretContext {
+  activeCall: { name: string; argIndex: number; meta: FunctionMeta | undefined } | null
+  matchingBrackets: [number, number] | null
+  unmatchedBrackets: number[]
+  wordAtCaret: { text: string; start: number; end: number; inPropString: boolean }
+}
+
+export function inspectFormulaCaret(source: string, caretPos: number): EditorCaretContext {
+  const stack: Array<{ ch: string; pos: number; fnName?: string; commas: number }> = []
+  const pairs: Array<[number, number]> = []
+  const unmatched: number[] = []
+  let activeCall: EditorCaretContext['activeCall'] = null
+  let inString: string | null = null
+  let escaped = false
+  let inPropString = false
+
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === inString) {
+        inString = null
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      inString = ch
+      // Check if inside prop("...|")
+      const before = source.slice(Math.max(0, i - 20), i)
+      if (/prop\s*\(\s*$/.test(before) && caretPos > i) {
+        const closeQuote = source.indexOf(ch, i + 1)
+        if (closeQuote < 0 || caretPos <= closeQuote) inPropString = true
+      }
+      continue
+    }
+    if (ch === '(' || ch === '[') {
+      let fnName: string | undefined
+      if (ch === '(') {
+        const m = /([\p{L}_][\p{L}_\d]*)\s*$/u.exec(source.slice(0, i))
+        if (m) fnName = m[1]
+      }
+      stack.push({ ch, pos: i, fnName, commas: 0 })
+    } else if (ch === ',' && stack.length) {
+      if (i < caretPos) stack[stack.length - 1].commas++
+    } else if (ch === ')' || ch === ']') {
+      const want = ch === ')' ? '(' : '['
+      const top = stack[stack.length - 1]
+      if (top && top.ch === want) {
+        stack.pop()
+        pairs.push([top.pos, i])
+        if (top.fnName && caretPos > top.pos && caretPos <= i && !activeCall) {
+          activeCall = { name: top.fnName, argIndex: top.commas, meta: functionMetaMap.get(top.fnName) }
+        }
+      } else {
+        unmatched.push(i)
+      }
+    }
+  }
+
+  for (let i = stack.length - 1; i >= 0; i--) {
+    unmatched.push(stack[i].pos)
+    if (!activeCall && stack[i].fnName && caretPos > stack[i].pos) {
+      activeCall = { name: stack[i].fnName!, argIndex: stack[i].commas, meta: functionMetaMap.get(stack[i].fnName!) }
+    }
+  }
+
+  let matchingBrackets: [number, number] | null = null
+  for (const [a, b] of pairs) {
+    if (caretPos === a || caretPos === a + 1 || caretPos === b || caretPos === b + 1) {
+      matchingBrackets = [a, b]
+      break
+    }
+  }
+
+  // Extract token fragment immediately before caret for autocomplete
+  let start = caretPos
+  while (start > 0 && /[\p{L}\d_]/u.test(source[start - 1])) start--
+  const wordText = source.slice(start, caretPos)
+
+  return {
+    activeCall,
+    matchingBrackets,
+    unmatchedBrackets: unmatched,
+    wordAtCaret: { text: wordText, start, end: caretPos, inPropString },
+  }
+}

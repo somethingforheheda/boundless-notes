@@ -157,6 +157,9 @@ function render(mode=true,target){
   if(typeof mode==='string'&&mode.startsWith('db:')){
     refreshDatabase(mode.slice(3));return
   }
+  if(mode&&typeof mode==='object'&&mode.type==='db'){
+    refreshDatabase(mode.db,mode);return
+  }
   if(trashed(S.doc,page()))S.pageId=currentHome()?.id||null
   const p=page()
   const scroll=$('#scroll')

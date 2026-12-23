@@ -2,7 +2,7 @@ import * as Y from 'yjs'
 import { softUndo } from './changes'
 import { S, editing } from '../public/state.js'
 import { NotebookStore, workspaceDelta, mergeChanges } from '../public/storage.js'
-import { validateDoc, clone, same, uid, types } from '../public/model.js'
+import { validateDoc, clone, same, uid, types, invalidateDB } from '../public/model.js'
 import { applyUploads } from '../public/uploads.js'
 import { plain, offsetOf, caret, fillRich } from '../public/rich.js'
 import { $, toast, fail, dismiss, modal, modalHead, closeModal, div, btn, download } from '../public/ui.js'
@@ -651,8 +651,35 @@ export class Sync {
       old[key] = clone((data.doc as Data)[key])
     }
     if (fullSync || (!doc.pages[S.pageId] && Object.keys(doc.pages).length)) render = true
-    if (render) S.render()
-    else if (nav) {
+    if (fullSync) {
+      for (const db of Object.values(doc.dbs || {})) if (db) invalidateDB(db)
+    } else if (affected.size || render) {
+      const touchedDbs = new Set<string>()
+      for (const id of affected) {
+        const dbId = doc.pages[id]?.db
+        if (dbId) touchedDbs.add(dbId)
+      }
+      for (const dbId of Object.keys(doc.dbs || {})) {
+        if (touchedDbs.has(dbId) || !same(old.dbs?.[dbId], doc.dbs[dbId])) {
+          invalidateDB(doc.dbs[dbId])
+        }
+      }
+    }
+    if (render) {
+      const editingPop = !fullSync && document.querySelector('#pop .cell-input')
+      const onlyDbPages =
+        editingPop &&
+        affected.size > 0 &&
+        [...affected].every((id) => doc.pages[id]?.db) &&
+        !affected.has(S.pageId || '') &&
+        !affected.has(S.peekId || '')
+      if (onlyDbPages) {
+        const dbIds = new Set([...affected].map((id) => doc.pages[id]?.db).filter(Boolean))
+        for (const dbId of dbIds) S.render('db:' + dbId)
+      } else {
+        S.render()
+      }
+    } else if (nav) {
       renderSidebar()
       renderBar()
     }

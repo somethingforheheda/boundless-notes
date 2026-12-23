@@ -24,9 +24,14 @@
   .card-section.drop-over{border-radius:10px}
   /* Animate the insertion line only. Moving a hit target makes a stationary
      pointer alternate between that row and the seam directly above it. */
-  :is(.block,.db-row):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
+  :is(.block,.db-row,.record-card):is(.drop-before,.drop-after,.drop-left,.drop-right)::after{
     animation:drop-line-in .11s var(--settle)
   }
+  .board .record-card.drop-before::after,.board .record-card.drop-after::after{content:"";position:absolute;left:6px;right:6px;height:2.5px;border-radius:2px;background:var(--line-blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--line-blue) 22%,transparent);pointer-events:none;z-index:6}
+  .board .record-card.drop-before::after{top:-5px}
+  .board .record-card.drop-after::after{bottom:-5px}
+  .group-label>.ic:first-child{transition:transform 170ms var(--settle)}
+  .group-label[aria-expanded=false]>.ic:first-child{transform:rotate(-2deg)}
   .upload-progress{animation:motion-rise .22s var(--settle)}
   #tooltip:not([hidden]){animation:motion-rise .13s var(--settle)}
   .lightbox-stage img{transition:transform .22s var(--settle)}
@@ -154,7 +159,10 @@
   .db-row .db-cell{padding-block:0;min-height:44px}
   .doc .db-row .db-cell.wrap{padding-block:8px}
   .db-grid.compact-rows .db-cell{min-height:36px}
-  .database.selecting-rows .bulk-bar{width:100%;max-width:100%;justify-content:space-between;overflow:auto;height:40px;top:-42px}
+  .database.selecting-rows .bulk-bar{position:fixed;top:auto;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));width:auto;max-width:none;justify-content:space-between;overflow:auto;height:46px;padding:4px 10px;border-radius:14px;box-shadow:var(--big-shadow);z-index:65;backdrop-filter:blur(12px)}
+  .database.selecting-rows .bulk-bar .icon-btn{width:38px;height:38px}
+  .database.selecting-rows .bulk-bar .btn.small{min-height:36px;padding-inline:10px;font-size:14px}
+  html.kb-open .database.selecting-rows .bulk-bar{display:none}
 }
 @media screen and (max-width:375px){
   .toolbar .db-actions>.icon-btn{width:30px}
