@@ -1,4 +1,4 @@
-/* A database toolbar follows the text measure. Its grid may extend into the right margin. */
+/* Database views follow the text measure; desktop inline tables may extend to the right edge. */
 .b-database{margin-top:7px;margin-inline:0;padding:0;font:14px/1.45 var(--sans);--overshoot:max(0px,calc((100cqw - var(--measure))/2 - 38px))}
 .full .b-database,.column .b-database{--overshoot:0px}
 .database{position:relative;min-width:0;color:var(--text);font:14px/1.42 var(--sans);--cell-height:37px;--cell-pad:8px;--bleed:42px;--overshoot:inherit}
@@ -542,4 +542,18 @@
   .db-vscroll,.db-vbody{height:auto!important;max-height:none!important;overflow:visible!important}
   .db-vitem{position:static!important;transform:none!important}
   .db-vcell{position:static!important}
+}
+
+/* Extend top-level inline tables without changing the surrounding text measure. */
+@media screen and (min-width:681px){
+  /* Balance the imported database block's asymmetric horizontal padding. */
+  .doc.notion-layout{--inline-db-pad-balance:4px}
+  .doc.notion-layout .b-database.bg-mark{--inline-db-pad-balance:.5px}
+  :where(.doc:not(.full-db,.expanded-doc,.peek-doc)>.page-content>.blocks)>.b-database>.database.layout-table{
+    --overshoot:0px;
+    margin-inline-end:min(0px,calc(12px + 50% - 50cqw + var(--inline-db-pad-balance,0px)));
+  }
+  :where(.doc:not(.full-db,.expanded-doc,.peek-doc)>.page-content>.blocks)>.b-database>.database.layout-table>.db-canvas:has(>.db-vscroll:not(.full-vscroll) .row-tools){
+    --table-bleed:min(70px,max(0px,calc(100cqw - 100% - 12px - var(--inline-db-pad-balance,0px))));
+  }
 }
