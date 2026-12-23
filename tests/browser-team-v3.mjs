@@ -111,6 +111,77 @@ try {
   assert.equal(final.props.source, newUrl)
   assert.deepEqual(errors, [])
   console.log('PASS team: independent sessions, same-row edits, undo/redo, peer refresh, persisted data')
+
+  // Full database + AI pane. A mounted last row can still be outside the screen.
+  const page = a.page
+  await page.setViewportSize({ width: 1480, height: 880 })
+  const rows = Array.from({ length: 120 }, (_, i) => ['Row ' + (i + 1), i + 1, 10, '进行中'].join(','))
+  rows.splice(119, 0, 'Untitled,,,未开始')
+  const csv = ['任务,数量,单价,状态', ...rows].join('\n')
+  await page.locator('#bar [aria-label="更多操作"]').click()
+  await page
+    .locator('#pop .item')
+    .filter({ hasText: /^导入$/ })
+    .click()
+  const choosing = page.waitForEvent('filechooser')
+  await page.getByText('CSV / TSV', { exact: true }).click()
+  await (await choosing).setFiles({ name: 'Viewport.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+  await page.locator('.csv-fields [role=combobox]').nth(3).click()
+  await page.getByRole('option', { name: '状态', exact: true }).click()
+  await page.locator('#dialog .modal-foot .primary').click()
+  await waitText(page, '.page-title', 'Viewport')
+  await page.locator('.bl-floating-ai').click()
+  await page.waitForSelector('.bl-pane')
+  await page.waitForTimeout(600)
+  await page.locator('.db-vhead .head-name').filter({ hasText: '数量' }).click()
+  await page.locator('#pop .submenu-trigger').filter({ hasText: '计算' }).hover()
+  await page
+    .locator('#pop .submenu-pop .item')
+    .filter({ hasText: /^求和$/ })
+    .click()
+  const total = '.db-vfooter .calc-cell.set .agg-value'
+  await waitText(page, total, '7260')
+  async function checkBounds(bottom = false) {
+    const bounds = await page.evaluate(() => {
+      const rect = (s) => document.querySelector(s)?.getBoundingClientRect()
+      const grid = rect('.full-vscroll'),
+        foot = rect('.db-vfooter')
+      const last = [...document.querySelectorAll('.db-vrow')].find((el) => el.textContent.includes('Row 120'))
+      return {
+        gap: rect('#scroll').right - grid.right,
+        hidden: foot.bottom - innerHeight,
+        left: rect('.calc-cell.set').left - rect('.head-cell[data-col-idx="1"]').left,
+        last: last?.getBoundingClientRect().bottom,
+        top: foot.top,
+        outer: document.querySelector('#scroll').scrollTop,
+      }
+    })
+    assert.ok(
+      Math.abs(bounds.gap) < 2 && bounds.hidden <= 1 && Math.abs(bounds.left) < 1 && !bounds.outer,
+      JSON.stringify(bounds),
+    )
+    if (bottom) assert.ok(bounds.last > 0 && bounds.last <= bounds.top, JSON.stringify(bounds))
+  }
+  await checkBounds()
+  await edit(page, '.db-vrow:first-child [data-col-idx="1"]', '101')
+  await page.keyboard.press('Enter')
+  await waitText(page, total, '7360')
+  await page.mouse.move(560, 500)
+  await page.mouse.wheel(0, 12000)
+  await page.waitForTimeout(600)
+  await checkBounds(true)
+  await page.setViewportSize({ width: 1340, height: 740 })
+  await page.waitForTimeout(350)
+  await page.mouse.wheel(0, 12000)
+  await page.waitForTimeout(500)
+  await checkBounds(true)
+  await page.reload()
+  await waitText(page, total, '7360')
+  // Wait for the page entry transform before checking settled geometry.
+  await page.waitForFunction(() => document.querySelector('.db-vfooter')?.getBoundingClientRect().bottom <= innerHeight)
+  await checkBounds()
+  assert.deepEqual(errors, [])
+  console.log('PASS split view: sticky sum, updates, blank value, final row, resized viewport, reload')
 } finally {
   try {
     await browser?.close()

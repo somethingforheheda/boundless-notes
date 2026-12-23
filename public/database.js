@@ -682,6 +682,8 @@ class VirtualTableController{
     window.addEventListener('orientationchange',this.onWindowResizeBound,{passive:true})
     window.visualViewport?.addEventListener('resize',this.onWindowResizeBound,{passive:true})
 
+    this.viewportObs=typeof ResizeObserver==='function'?new ResizeObserver(this.onWindowResizeBound):null
+    this.viewportObs?.observe(this.vscroll)
     this.updateData(ctx,true)
   }
 
@@ -697,6 +699,7 @@ class VirtualTableController{
     window.removeEventListener('orientationchange',this.onWindowResizeBound)
     window.visualViewport?.removeEventListener('resize',this.onWindowResizeBound)
     this.resizeObs?.disconnect()
+    this.viewportObs?.disconnect()
     this.mounted.clear()
     this.rowPool.length=0
     this.headCells.clear()
@@ -705,7 +708,19 @@ class VirtualTableController{
   computeMetrics(){
     const ctx=this.ctx
     const widths=ctx.cols.map(c=>width(ctx,c))
-    this.metrics=computeColumnMetrics(widths,frozenCountFor(ctx),gutterWidthFor(ctx),64)
+    const gutter=gutterWidthFor(ctx)
+    const available=this.vscroll.clientWidth
+    // In split view recover modest overflow from default widths only. Never
+    // persist the adaptation or override explicit column sizing.
+    if((ctx.p.database||ctx.expanded)&&available>=560&&!Object.keys(ctx.v.widths).length){
+      const total=widths.reduce((sum,w)=>sum+w,0)
+      const remaining=available-gutter-64
+      if(total>remaining&&remaining>=total*.76){
+        const factor=remaining/total
+        widths.forEach((w,i)=>{widths[i]=Math.max(Math.min(86,w),Math.floor(w*factor))})
+      }
+    }
+    this.metrics=computeColumnMetrics(widths,frozenCountFor(ctx),gutter,64)
   }
 
   buildFlatItems(){
@@ -714,6 +729,8 @@ class VirtualTableController{
     const groups=groupBy(S.doc,ctx.rows,prop,v.hideEmpty===false)
     if(!groups.length)groups.push(['',[]])
 
+    this.footer?.el.remove()
+    this.footer=null
     const items=[]
     const drawn=[]
     const drawnIndex=new Map()
@@ -742,7 +759,22 @@ class VirtualTableController{
         items.push({kind:'add',key:'a:'+key,groupKey:key,prop})
       }
       if(!ctx.configLocked||Object.keys(v.calc||{}).length){
-        items.push({kind:'summary',key:'s:'+key,groupKey:key,rows})
+        const item={kind:'summary',key:'s:'+key,groupKey:key,rows}
+        if(prop)items.push(item)
+        else{
+          // Keep the overall footer outside the recycled rows and in the
+          // same horizontal scroll container as the header and cells.
+          const el=div('db-summary db-vsummary db-vfooter')
+          el.classList.toggle('has-calc',ctx.cols.some(c=>v.calc?.[c.id]))
+          el.setAttribute('role','row')
+          this.footer={el,item,colMap:new Map()}
+          if(this.metrics.gutterWidth){
+            const gutter=div('db-v-gutter frozen')
+            gutter.style.width=this.metrics.gutterWidth+'px'
+            el.append(gutter)
+          }
+          this.grid.append(el)
+        }
       }
     }
 
@@ -867,7 +899,8 @@ class VirtualTableController{
 
   getViewportSize(){
     const fullPage=!!(this.ctx.p.database||this.ctx.expanded)
-    const vh=this.vscroll.clientHeight||(fullPage?Math.max(480,(window.innerHeight||900)-160):Math.min(680,Math.max(320,this.virtualizer.tree.total+36)))
+    const height=this.vscroll.clientHeight||(fullPage?Math.max(480,(window.innerHeight||900)-160):Math.min(680,Math.max(320,this.virtualizer.tree.total+36)))
+    const vh=Math.max(1,height-36-(this.footer?.el.classList.contains('has-calc')?34:0))
     const vw=this.vscroll.clientWidth||this.ctx.root?.clientWidth||window.innerWidth||1200
     return {vh,vw}
   }
@@ -934,7 +967,7 @@ class VirtualTableController{
       if(!ctx.configLocked){
         const size=div('col-resize')
         size.onpointerdown=e=>{
-          const start=metrics.widths[x]
+          const start=this.metrics.widths[x]
           let next=start
           dragResize(e,dx=>{
             next=clamp(Math.round(start+dx),64,1080)
@@ -1183,7 +1216,7 @@ class VirtualTableController{
     const lbl=mode?aggLabel(mode):L('计算','Calculate')
     let val=null,deferred=false
     if(mode){
-      if(rows.length>4000&&(c.type==='formula'||c.type==='rollup')){
+      if(rows.length>4000){
         const cached=getCachedColumnAggregate(ctx.db,rows,c,mode)
         if(cached.hit)val=cached.value
         else deferred=true
@@ -1196,6 +1229,9 @@ class VirtualTableController{
     el.dataset.col=c.id
     el.dataset.colIdx=String(x)
     positionColumnElement(el,metrics,x)
+    el.disabled=ctx.configLocked
+    el.setAttribute('aria-label',c.name+' · '+lbl+(mode?' '+valEl.textContent:''))
+    if(mode)valEl.setAttribute('aria-live','polite')
     if(deferred)this.scheduleSummaryCalc(valEl,c,mode,rows)
     return el
   }
@@ -1220,6 +1256,7 @@ class VirtualTableController{
       setCachedColumnAggregate(db,rows,c,mode,res)
       if(!this.destroyed&&this.summaryToken===token&&valEl.isConnected){
         valEl.textContent=typeof res==='number'?formatNumber(res,['sum','avg','median','min','max','range'].includes(mode)?c:null):String(res)
+        valEl.parentElement.setAttribute('aria-label',c.name+' · '+aggLabel(mode)+' '+valEl.textContent)
       }
     }
     const fid=requestAnimationFrame(()=>{this.summaryFrames.delete(fid);step()})
@@ -1238,6 +1275,11 @@ class VirtualTableController{
     this.lastAnchorIndex=win.anchorIndex
     this.body.style.height=Math.max(0,win.mapping.virtualHeight)+'px'
     this.renderHeader(visCols)
+    if(this.footer){
+      const {el,colMap,item}=this.footer
+      el.style.width=this.metrics.totalWidth+'px'
+      this.syncSummaryCells(el,colMap,item,visCols)
+    }
 
     const wanted=new Set(win.mountedIndices)
     for(const [idx,entry] of this.mounted){
@@ -1346,11 +1388,10 @@ class VirtualTableController{
     const rowTop=this.virtualizer.tree.offsetOf(flatIdx)
     const rowH=this.virtualizer.tree.get(flatIdx)
     const logicalCur=mapping.compressed?this.vscroll.scrollTop*mapping.scale:this.vscroll.scrollTop
-    const headH=36
     if(rowTop<logicalCur){
-      this.vscroll.scrollTop=toScrollTopForLogical(Math.max(0,rowTop-headH),vh,mapping)
-    }else if(rowTop+rowH>logicalCur+vh-headH){
-      this.vscroll.scrollTop=toScrollTopForLogical(rowTop+rowH-vh+headH+8,vh,mapping)
+      this.vscroll.scrollTop=toScrollTopForLogical(rowTop,vh,mapping)
+    }else if(rowTop+rowH>logicalCur+vh){
+      this.vscroll.scrollTop=toScrollTopForLogical(rowTop+rowH-vh+8,vh,mapping)
     }
     const cIdx=this.ctx.cols.findIndex(c=>c.id===colId)
     if(cIdx>=this.metrics.frozenCount){
@@ -1375,6 +1416,10 @@ class VirtualTableController{
     this.head.style.width=this.metrics.totalWidth+'px'
     this.body.style.width=this.metrics.totalWidth+'px'
     for(const [ci,el] of this.headCells)positionColumnElement(el,this.metrics,ci)
+    if(this.footer){
+      this.footer.el.style.width=this.metrics.totalWidth+'px'
+      for(const [ci,node] of this.footer.colMap)positionColumnElement(node,this.metrics,ci)
+    }
     const headTail=$('.db-tail',this.head)
     if(headTail)headTail.style.left=(this.metrics.totalWidth-this.metrics.tailWidth)+'px'
     for(const entry of this.mounted.values()){
@@ -1407,8 +1452,9 @@ class VirtualTableController{
         if(node)fillCellNode(node,ctx,p,ctx.cols[x],x,entry.item.tree,this.metrics,entry.item.drawnIdx)
       }
     }
-    // Patch any mounted summary rows for affected columns
-    for(const entry of this.mounted.values()){
+    // Include the sticky footer, even when the edited row scrolls out of view.
+    const summaries=this.footer?[this.footer]:this.mounted.values()
+    for(const entry of summaries){
       if(entry.item.kind!=='summary'||!entry.colMap)continue
       for(const x of changedColIndices){
         const c=ctx.cols[x]

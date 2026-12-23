@@ -199,6 +199,8 @@ async function runTests() {
     await record('2. Chinese IME composition input on cell (中文输入法兼容)', async () => {
       await loadScenario(page, baseUrl, 'daily')
       const noteSel = '.db-row[data-row="r_1"] .db-cell[data-col="c_note"]'
+      // The note column starts outside the visible window after the sidebar settles.
+      await page.locator('.db-vscroll').evaluate(el => { el.scrollLeft = 900 })
       await page.waitForSelector(noteSel)
       await page.dblclick(noteSel)
       await page.waitForSelector('.text-cell-pop .cell-input')

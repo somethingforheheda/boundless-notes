@@ -398,7 +398,31 @@
 /* V3 Bidirectional Virtualized Table Engine */
 .db-canvas:has(>.db-vscroll){overflow:visible;margin-left:0;padding-left:0;width:calc(100% + var(--overshoot,0px))}
 .db-vscroll{position:relative;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;border-radius:4px}
-.db-vscroll.full-vscroll{height:calc(var(--vvh,100dvh) - 154px - env(safe-area-inset-bottom));min-height:300px}
+/* Give a full-page table exactly the space below its actual title and toolbar.
+   Only a standalone table owns the remaining height. Inline views keep flowing. */
+@media screen{
+  .doc:is(.full-db,.expanded-doc):has(.full-vscroll){
+    height:100%;display:flex;flex-direction:column;min-width:0;
+  }
+  .doc:is(.full-db,.expanded-doc):has(.full-vscroll)>.cover{flex:none}
+  .doc.full-db:has(.full-vscroll)>.page-end{display:none}
+  .doc:is(.full-db,.expanded-doc):has(.full-vscroll) :is(.page-content,.blocks,.b-database,.database,.db-canvas):has(.full-vscroll){
+    display:flex;flex-direction:column;flex:1 0 auto;min-height:0;min-width:0;
+  }
+  .doc:is(.full-db,.expanded-doc) .db-canvas:has(>.full-vscroll){
+    --table-bleed:min(42px,max(0px,50cqw - 50%));
+    margin-left:calc(-1 * var(--table-bleed));
+    width:calc(50cqw + 50% + var(--table-bleed));
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .db-vscroll.full-vscroll{
+    flex:1 0 0px;min-height:min(168px,38dvh);overscroll-behavior-y:auto;
+    border-radius:0;overflow-anchor:none;
+  }
+  @media(max-width:680px){
+    .doc:is(.full-db,.expanded-doc) .db-canvas:has(>.full-vscroll){--table-bleed:0px}
+  }
+}
 .db-vscroll.inline-vscroll{max-height:min(68dvh,660px)}
 .db-vscroll.natural-vscroll{overflow-x:auto;overflow-y:visible}
 .db-vgrid{width:max-content;min-width:100%;position:relative}
@@ -407,7 +431,16 @@
 .db-vitem{position:absolute;top:0;left:0;right:0;will-change:transform}
 .db-vrow{display:flex;align-items:stretch;border-bottom:1px solid var(--border);background:var(--row-color,var(--bg));box-sizing:border-box}
 .db-vsummary{display:flex;align-items:stretch;height:34px;border-top:1px solid var(--border);background:var(--bg);opacity:0;user-select:none}
-.db-vgrid:hover .db-vsummary,.db-vsummary:has(.set),.db-vsummary:focus-within{opacity:1}
+.db-vgrid .db-vsummary{opacity:1}
+.db-vgrid .db-vsummary .calc-cell:not(.set):not(:disabled){opacity:1;color:var(--hint)}
+.db-vgrid .db-vsummary .calc-cell:hover{color:var(--fg)}
+.db-vsummary .calc-cell:disabled{cursor:default}
+.db-vsummary .agg-value{white-space:nowrap;font-variant-numeric:tabular-nums}
+.db-vsummary .agg-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.db-vfooter{position:relative}
+.db-vfooter.has-calc{position:sticky;bottom:0;z-index:7;border-top-color:var(--border2);box-shadow:0 -3px 8px #00000005}
+.db-vfooter.has-calc .calc-cell.set{color:var(--label)}
+.db-vfooter.has-calc .agg-value{font-weight:600}
 .db-vgroup{height:44px;display:flex;align-items:center}
 .db-vadd{height:35px;display:flex;align-items:center}
 .db-v-gutter{display:flex;align-items:center;flex:none;position:sticky;left:0;z-index:6;background:var(--row-color,var(--bg));box-sizing:border-box}
@@ -459,7 +492,6 @@
   .calendar-layout{overflow-x:auto;-webkit-overflow-scrolling:touch}
 }
 @media screen and (max-width:680px){
-  .db-vscroll.full-vscroll{height:calc(var(--vvh,100dvh) - 138px - env(safe-area-inset-bottom));min-height:240px}
   .db-vscroll.inline-vscroll{max-height:min(62dvh,calc(var(--vvh,100dvh) - 180px))}
   .db-v-gutter .row-tools{width:28px;padding-right:0}
   .db-v-gutter .row-no{width:32px}
