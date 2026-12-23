@@ -113,7 +113,7 @@ function keepDraft(){
   if(!changed())return
   S.store.draft({base:S.rev,doc:S.doc,label:reason}).catch(()=>{})
 }
-export function change(label,fn,refresh=true,p=editing(),group=''){
+export function change(label,fn,refresh=true,p=editing(),group='',scope='workspace'){
   if(p?.db&&refresh?.kind!=='cell'){
     const apply=fn,priorTitle=p.title
     fn=()=>{
@@ -121,7 +121,7 @@ export function change(label,fn,refresh=true,p=editing(),group=''){
       if(p.title!==priorTitle)invalidateDB(S.doc.dbs[p.db],S.doc)
     }
   }
-  if(S.team)return S.team.change(label,fn,refresh,p,group)
+  if(S.team)return S.team.change(label,fn,refresh,p,group,scope)
   if(!S.doc||paused)return
   const deltaHint=refresh&&typeof refresh==='object'&&refresh.delta&&refresh.rows?.length===1?{p:refresh.rows[0],db:null}:
     refresh&&typeof refresh==='object'&&refresh.type==='db'&&refresh.kind==='col-width'?{p:p,db:refresh.db}:null
@@ -138,8 +138,8 @@ export function change(label,fn,refresh=true,p=editing(),group=''){
   schedule(label)
   if(refresh)S.render(refresh)
 }
-export function typing(p,key,fn){
-  change(title(p),fn,false,p,key)
+export function typing(p,key,fn,scope='page'){
+  change(title(p),fn,false,p,key,scope)
 }
 // Upload completion belongs to the original insertion. Keep the current typing
 // group and resolve any snapshots restored by undo/redo while the file was in flight.

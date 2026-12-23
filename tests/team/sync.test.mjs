@@ -7,11 +7,15 @@ import { generateWorkspace, SCENARIOS } from '../../bench/dataset.mjs'
 globalThis.window = globalThis
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null } })
 globalThis.location = { pathname: '/' }
-globalThis.document = { dispatchEvent() {}, querySelector: () => null }
+const surfaces = { '#pop': { firstElementChild: null }, '#tooltip': { hidden: true } }
+globalThis.document = {
+  dispatchEvent() {},
+  querySelector: (selector) => surfaces[selector] || null,
+}
 const built = await build({
   stdin: {
     contents: `export {Sync} from './client/sync.ts'
-      export {S, change} from './public/state.js'
+      export {S, change, typing} from './public/state.js'
       export {setCell, query, cell} from './public/model.js'`,
     resolveDir: process.cwd(),
   },
@@ -19,7 +23,7 @@ const built = await build({
   write: false,
   format: 'esm',
 })
-const { Sync, S, change, setCell, query, cell } = await import(
+const { Sync, S, change, typing, setCell, query, cell } = await import(
   'data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64')
 )
 
@@ -50,6 +54,100 @@ function sample(size = 'daily') {
     )
   return { doc, team, db, record, col, edit }
 }
+
+for (const linked of [false, true]) {
+  test(`team ${linked ? 'linked' : 'inline'} database title typing saves and undoes the whole rename`, async (t) => {
+    const { doc, team, db } = sample()
+    const host = doc.pages[doc.home]
+    host.database = false
+    host.title = 'Bug page'
+    if (linked) {
+      const source = { ...structuredClone(host), id: 'database_source', database: true, title: db.title }
+      doc.pages[source.id] = source
+      db.page = source.id
+    }
+    S.base = structuredClone(doc)
+    const original = db.title
+    let now = Date.now(), rev = 1
+    t.mock.method(Date, 'now', () => (now += 10))
+    const requests = []
+    t.mock.method(globalThis, 'fetch', async (_, init) => {
+      const body = JSON.parse(init.body)
+      requests.push(body)
+      const delta = body.delta
+      return Response.json({
+        rev: ++rev,
+        full: false,
+        versions: {
+          pages: Object.fromEntries(Object.keys(delta.pages || {}).map((id) => [id, rev])),
+          dbs: Object.fromEntries(Object.keys(delta.dbs || {}).map((id) => [id, rev])),
+        },
+        doc: { ...doc, ...delta, pages: delta.pages || {}, dbs: delta.dbs || {} },
+      })
+    })
+    const rename = (value) =>
+      typing(S.doc.pages[host.id], 'inline-db-name', () => {
+        const current = S.doc.dbs[db.id]
+        current.title = value
+        if (S.doc.pages[current.page]?.database) S.doc.pages[current.page].title = value
+      }, 'workspace')
+    try {
+      rename('Bug')
+      rename('Bug 管理')
+      assert.equal(team.undoStack.length, 1, 'continuous title input must remain one undo step')
+      assert.equal(team.undoStack[0].a.dbs[db.id].title, original)
+      assert.equal(team.undoStack[0].b.dbs[db.id].title, 'Bug 管理')
+      await team.flush()
+      assert.equal(S.status, 'saved')
+      assert.equal(requests.at(-1).delta.dbs[db.id].title, 'Bug 管理')
+      if (linked) assert.equal(requests.at(-1).delta.pages[db.page].title, 'Bug 管理')
+
+      team.undo()
+      assert.equal(S.doc.dbs[db.id].title, original)
+      assert.equal(S.doc.pages[host.id].title, 'Bug page')
+      if (linked) assert.equal(S.doc.pages[db.page].title, original)
+      await team.flush()
+      assert.equal(S.status, 'saved')
+      assert.equal(requests.at(-1).delta.dbs[db.id].title, original)
+      if (linked) assert.equal(requests.at(-1).delta.pages[db.page].title, original)
+
+      team.undo(true)
+      assert.equal(S.doc.dbs[db.id].title, 'Bug 管理')
+      assert.equal(S.doc.pages[host.id].title, 'Bug page')
+      if (linked) assert.equal(S.doc.pages[db.page].title, 'Bug 管理')
+      await team.flush()
+      assert.equal(S.status, 'saved')
+      assert.equal(requests.at(-1).delta.dbs[db.id].title, 'Bug 管理')
+      if (linked) assert.equal(requests.at(-1).delta.pages[db.page].title, 'Bug 管理')
+      assert.equal(requests.length, 3)
+    } finally {
+      team.ended = true
+      clearTimeout(team.timer)
+    }
+  })
+}
+
+test('ordinary team typing still snapshots only its own page', () => {
+  const { doc, team, record } = sample('medium')
+  let unrelatedReads = 0
+  const other = doc.pages.r_9000
+  Object.defineProperty(doc.pages, 'r_9000', {
+    enumerable: true,
+    get() {
+      unrelatedReads++
+      return other
+    },
+  })
+  try {
+    typing(record, record.id + '-title', () => (record.title = 'Renamed record'))
+    assert.equal(unrelatedReads, 0, 'typing must not traverse unrelated pages')
+    assert.equal(team.fullCheck, false)
+    assert.deepEqual(Object.keys(team.undoStack[0].b.pages), [record.id])
+  } finally {
+    team.ended = true
+    clearTimeout(team.timer)
+  }
+})
 
 test('10k team cell changes keep separate undo steps and send only modified records', async () => {
   const { doc, team, record, col, edit } = sample('medium')

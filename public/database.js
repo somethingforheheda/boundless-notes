@@ -1494,7 +1494,7 @@ function databaseTitle(ctx){
     oninput:()=>typing(p,b.id+'-db-name',()=>{
       db.title=name.textContent.replace(/\n/g,'')
       if(S.doc.pages[db.page]?.database)S.doc.pages[db.page].title=db.title
-    }),
+    },'workspace'),
     onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){stop(e);name.blur();if(!ctx.locked&&!db.order.length)ctx.add({inline:true})}},
     onblur:()=>{if(!name.textContent)name.replaceChildren()}},db.title)
   const tools=ib('more',L('数据库操作','Database options'),(e,t)=>settings(ctx,t),'db-name-more tiny')

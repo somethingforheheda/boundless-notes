@@ -246,7 +246,14 @@ export class Sync {
         Object.assign(this.info[k], data[k] || {})
     }
   }
-  change(label: string, fn: () => void, refresh: any, p?: Page, group = '') {
+  change(
+    label: string,
+    fn: () => void,
+    refresh: any,
+    p?: Page,
+    group = '',
+    scope: 'page' | 'workspace' = 'workspace',
+  ) {
     if (!S.doc || this.ended || this.paused) return
     if (
       p &&
@@ -257,8 +264,8 @@ export class Sync {
       toast('当前页面没有编辑权限')
       return
     }
-    // A plain cell edit has the same one-record write set as typing, but
-    // remains a separate undo step. A mirror or new option also mutates other data.
+    // Only page-scoped typing and plain cell edits have a one-record write set.
+    // A grouped database rename also changes the database and possibly its source page.
     const cellOnly =
       !!p &&
       refresh?.type === 'db' &&
@@ -268,7 +275,7 @@ export class Sync {
       refresh.rows[0] === p &&
       p.db === refresh.db &&
       S.doc.dbs[p.db]?.columns.some((c: Data) => c.id === refresh.colId && c.type !== 'relation')
-    const single = !!((group || cellOnly) && p && !p.database && p === S.doc.pages[p.id])
+    const single = !!((scope === 'page' || cellOnly) && p && !p.database && p === S.doc.pages[p.id])
     const snap = () => (single ? { pages: { [p!.id]: clone(p!) }, dbs: {} } : clone(S.doc))
     const before = snap()
     try {
