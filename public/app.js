@@ -1,6 +1,6 @@
 import {S,initialize,change,title,page,editing,undo,flush,pageURL,locationFor,showHistory,exportAll} from './state.js'
 import {pages,trashed,ancestors,clamp} from './model.js'
-import {$,$$,h,div,span,btn,ib,icon,grow,pref,preferences,initUI,toast,fail,copyText,modal,closeModal,isModal,hasPop,dismiss,stop,dragResize,tip,L} from './ui.js'
+import {$,$$,h,div,span,btn,ib,icon,grow,pref,preferences,initUI,onBackdrop,toast,fail,copyText,modal,closeModal,isModal,hasPop,dismiss,stop,dragResize,tip,L} from './ui.js'
 import {setupNav,renderSidebar,renderBar,topActions,sidebarClosed,search,recordVisit} from './navigation.js'
 import {setupDB,renderDatabase,refreshDatabase} from './database.js'
 import {setupEditor,documentView,jumpTo} from './editor.js'
@@ -134,7 +134,8 @@ function renderPeek(){
     dragResize(e,dx=>{pref.resizedPeek=true;pref.width=clamp(start-dx,380,Math.min(innerWidth*.95,1300));document.documentElement.style.setProperty('--peek',pref.width+'px')},preferences)
   }
   const panel=div('peek-panel',center?null:resize,bar,div('scroller peek-scroll',documentView(p,true)))
-  const overlay=h('div',{class:'peek-overlay'+(center?' center':''),onpointerdown:e=>{if(e.target===overlay){e.preventDefault();closePeek()}}},panel)
+  const overlay=div('peek-overlay'+(center?' center':''),panel)
+  onBackdrop(overlay,closePeek)
   root.replaceChildren(overlay)
   if(prevTop)$('#peek .peek-scroll').scrollTop=prevTop
   peekIn(overlay,center,p.id,closePeek,prior)

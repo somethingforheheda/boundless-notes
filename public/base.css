@@ -117,6 +117,9 @@ textarea.input{resize:vertical}
 .scroller{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative;scroll-padding:26px 0 120px}
 .page-end{min-height:32vh;cursor:text}
 .popover,.modal,.format-bar{border-radius:10px;background:var(--pop);color:var(--text);box-shadow:var(--shadow);font:14px/1.4 var(--sans);user-select:none;min-width:0}
+/* Keep a hit target behind every menu through pointerup and click, even if
+   saving the editor rebuilds the controls underneath. Mobile sheets tint it. */
+#pop:not(:empty)::before{content:"";position:fixed;inset:0;z-index:69}
 .popover{position:fixed;z-index:70;width:260px;max-width:calc(100vw - 16px);max-height:var(--menu-height,calc(100dvh - 16px));overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:5px}
 .popover .pad,.pad{padding:6px}.popover .input{min-height:30px}.menu-scroll{overflow:auto;max-height:calc(100dvh - 112px);overscroll-behavior:contain;scrollbar-width:thin}
 [data-panel-lock]{overflow:hidden!important}

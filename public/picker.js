@@ -492,20 +492,7 @@ export function makePicker(h, L, options, value, change, cls, config) {
     listen(layer, 'click', (e) => {
       e.stopPropagation()
       if (e.target !== layer) return
-      // Allow direct switching between adjacent fields in the same surface.
-      // Never forward a dismissal to a submit button or through a dialog.
-      const surface = '.modal,.popover,.bl-pane,.bl-chat-page,form'
-      const next =
-        !mobile &&
-        e.detail &&
-        document
-          .elementsFromPoint(e.clientX, e.clientY)
-          .find((node) => !layer.contains(node))
-          ?.closest('button.picker:not(:disabled)')
-      if (next && next !== button && next.closest(surface) === button.closest(surface)) {
-        close(false, false)
-        next.click()
-      } else close()
+      close()
     })
     listen(list, 'scroll', grow)
     listen(list, 'pointermove', (e) => {

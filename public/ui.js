@@ -363,6 +363,19 @@ export function closeModal(){
   initialFocus=null
   cb?.()
 }
+// A drag starting inside the panel may also end in a click on its parent.
+export function onBackdrop(layer,close){
+  let pressed=false
+  layer.addEventListener('pointerdown',e=>{
+    pressed=e.target===layer
+    if(pressed)stop(e)
+  },true)
+  layer.addEventListener('pointercancel',()=>{pressed=false})
+  layer.addEventListener('click',e=>{
+    if(pressed&&e.target===layer){stop(e);close()}
+    pressed=false
+  })
+}
 export function modal(children,opts={}){
   const prior=isModal()?surfaceState($('#dialog .modal')):null
   if(isModal())closeModal()
@@ -371,7 +384,8 @@ export function modal(children,opts={}){
   initialFocus=document.activeElement
   const box=h('div',{class:'modal '+(opts.cls||''),role:'dialog','aria-modal':'true','aria-label':opts.title||L('工作区','Workspace'),tabindex:-1},children)
   if(opts.width)box.style.width=opts.width+'px'
-  const dim=h('div',{class:'dim',onpointerdown:e=>{if(e.target===dim&&!opts.strict)closeModal()}},box)
+  const dim=div('dim',box)
+  if(!opts.strict)onBackdrop(dim,closeModal)
   cancelRetired('modal')
   if(!opts.strict&&!opts.focus&&!opts.cls&&!box.querySelector('input,textarea'))bindSheet(box,closeModal)
   $('#dialog').replaceChildren(dim)
@@ -484,17 +498,22 @@ export function initUI(){
   preferences()
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change',preferences)
   window.addEventListener('resize',()=>{if(hasPop())$('#pop').firstChild.reposition?.()})
-  document.addEventListener('pointerdown',e=>{
+  // Close on click, after the whole gesture has landed on the backdrop.
+  // Catch higher floating controls too, before document selection/drag handlers.
+  const outsideMenu=e=>hasPop()&&!e.target.closest('#pop .popover,.pick-layer')
+  window.addEventListener('pointerdown',e=>{
     hideTip()
-    if(e.target.closest('.pick-layer')||isOpener(e))return
+    if(e.target.closest('.pick-layer'))return
+    if(outsideMenu(e)){stop(e);return}
     if(flyout&&!flyout.button.contains(e.target)&&!flyout.layer.contains(e.target))closeFlyout()
-    if(hasPop()&&e.target===$('#pop')){stop(e);dismiss('outside');return}
-    if(!e.target.closest('#pop,#format')&&hasPop())dismiss('outside')
   },true)
-  document.addEventListener('click',e=>{
-    if(!isOpener(e))return
+  window.addEventListener('click',e=>{
+    if(!outsideMenu(e))return
+    const toggle=isOpener(e)
+    // Keep keyboard and programmatic activations (e.g. file inputs) intact.
+    if(!toggle&&e.target!==$('#pop')&&!e.detail)return
     stop(e)
-    dismiss('toggle')
+    dismiss(toggle?'toggle':'outside')
   },true)
   document.addEventListener('scroll',e=>{
     hideTip()

@@ -27,8 +27,8 @@ try {
     executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   })
   const errors = []
-  async function open(username) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  async function open(username, options = {}) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options })
     await context.route('**/*', (route) =>
       new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
     )
@@ -113,6 +113,52 @@ try {
   assert.deepEqual(errors, [])
   console.log('PASS team: independent sessions, same-row edits, undo/redo, peer refresh, persisted data')
 
+  // Use physical coordinates so the test hits the real backdrop, even if
+  // the target behind it is clickable or Playwright would wait for it.
+  async function hit(page, locator, touch = false) {
+    const box = await locator.boundingBox()
+    assert.ok(box)
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    if (touch) await page.touchscreen.tap(x, y)
+    else await page.mouse.click(x, y)
+  }
+  for (const touch of [false, true]) {
+    const { page: desk } = await open('sample', touch
+      ? { hasTouch: true, isMobile: true, viewport: { width: 430, height: 900 } } : {})
+    try {
+      await desk.goto(origin + '/#/desk')
+      const date = desk.locator('.record-list [data-tip="计划日期"]').first()
+      const row = desk.locator('.record-list .card-name').nth(1)
+      const menu = desk.locator('#bar [aria-label="更多操作"]')
+      const act = (el) => touch ? el.tap() : el.click()
+      await date.waitFor()
+      await act(date)
+      await desk.locator('#pop .date-pop').waitFor()
+      await act(desk.locator('#pop [aria-label="下个月"]'))
+      await desk.locator('#pop .date-pop').waitFor()
+      const target = touch ? menu : row
+      await hit(desk, target, touch)
+      await desk.locator('#pop:empty').waitFor({ state: 'attached' })
+      assert.equal(await desk.locator('#peek>*').count(), 0)
+      await act(target)
+      if (!touch) {
+        await desk.locator('#peek .peek-panel').waitFor()
+        await hit(desk, desk.locator('#sidebar [aria-label="收起侧边栏"]'))
+        assert.equal(await desk.locator('#workspace.closed').count(), 0)
+        await desk.locator('#peek:empty').waitFor({ state: 'attached' })
+        assert.equal(await desk.locator('#pop>*').count(), 0)
+        await act(menu)
+      }
+      await desk.locator('#pop .popover').waitFor()
+      await hit(desk, menu, touch)
+      await desk.locator('#pop:empty').waitFor({ state: 'attached' })
+      assert.equal(await desk.locator('[data-panel-lock]').count(), 0)
+      console.log('PASS calendar, menu and outside click isolation', touch ? 'touch' : 'mouse')
+    } finally {
+      await desk.context().close()
+    }
+  }
+
   // Full database + AI pane. A mounted last row can still be outside the screen.
   const page = a.page
   await page.setViewportSize({ width: 1480, height: 880 })
@@ -127,6 +173,14 @@ try {
   const choosing = page.waitForEvent('filechooser')
   await page.getByText('CSV / TSV', { exact: true }).click()
   await (await choosing).setFiles({ name: 'Viewport.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+  const fields = page.locator('.csv-fields [role=combobox]')
+  await fields.nth(2).click()
+  await page.locator('.pick-layer:not([inert])').waitFor()
+  await hit(page, fields.nth(3))
+  assert.equal(await fields.nth(2).getAttribute('aria-expanded'), 'false')
+  assert.equal(await fields.nth(3).getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('#dialog .modal').count(), 1)
+  console.log('PASS nested dropdown closes without forwarding the click')
   await page.locator('.csv-fields [role=combobox]').nth(3).click()
   await page.getByRole('option', { name: '状态', exact: true }).click()
   await page.locator('#dialog .modal-foot .primary').click()
