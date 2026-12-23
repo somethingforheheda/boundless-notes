@@ -307,6 +307,8 @@ function explainAction(op: Data, operations: Data[]) {
   const body = div('bl-plan-table')
   const add = (a: string, b: any, c: any = '') =>
     body.append(row(span('bl-sub', a), flex(String(b ?? '')), c ? badge(String(c)) : null))
+  if (op.tool === 'rewrite_page')
+    add('原内容', op.preserved + ' 个区块将折叠保留在页尾，展开仍可查看。')
   if (layoutOperation(op)) {
     add('版式', layoutDescription(op).join(' · '))
     add('原文', '保留文字、链接和附件')
@@ -1777,7 +1779,8 @@ export async function chat(sel?: Selection, options: Data = {}) {
         choose()
         return
       }
-      const selected = [ctx?.text, ...files.text()].filter(Boolean).join('\n')
+      const batch = files.snapshot()
+      const selected = [ctx?.text, ...batch.text].filter(Boolean).join('\n')
       if (selected.length > 180000) throw Error('所选材料超过 18 万字，请减少文件后再试')
       const turn = agentTurn(policy(), forced, wantsSearch)
       if (collaborating() && approval !== 'readonly') turn.transientReadOnly = true
@@ -1811,6 +1814,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
       )
         throw Error('页面、选区或权限已变化，请核对后重新发送')
       const sent = () => {
+        batch.detach()
         stage.close()
         feed.querySelector('.bl-hello')?.remove()
         if (ask.value.trim() === task) {
@@ -1860,11 +1864,11 @@ export async function chat(sel?: Selection, options: Data = {}) {
               (expanded.omitted ? ' · 部分来源超出上限' : ''),
           ),
         )
-      if (files.names().length)
+      if (batch.names.length)
         bubble.prepend(
           div(
             'bl-attached-names',
-            ...files.names().map((name) => row(icon('clip', 14), span('truncate', name))),
+            ...batch.names.map((name) => row(icon('clip', 14), span('truncate', name))),
           ),
         )
       feed.append(bubble, progress)
@@ -1874,7 +1878,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         prompt: message,
         skill,
         selected,
-        images: files.images(),
+        images: batch.images,
         agentStream: pref.aiAgentStream !== false,
         runId: uid(),
         pages: sentPages,
@@ -1987,7 +1991,6 @@ export async function chat(sel?: Selection, options: Data = {}) {
         skill = ''
         quickTask = ''
         layoutOnly = false
-        files.clear()
       } catch (e: any) {
         if (!paneLive(view.pane)) return
         stage.cancel(draft)
@@ -1998,6 +2001,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
         status.textContent = e.name === 'AbortError' ? '已停止生成' : e.message
         if (!ask.value) {
           ask.restore(parts)
+          batch.restore()
           ask.atEnd()
         }
       }

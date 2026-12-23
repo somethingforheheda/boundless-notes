@@ -155,6 +155,47 @@ MIXED = re.compile(
 )
 
 
+# A full-body replacement needs an explicit target in this turn. Attachments,
+# page content and previous replies never grant the operation.
+PAGE_BODY = r"(?:整(?:个|张)?|这(?:个|一|整)?|当前|本|此|全|左[侧边]的?)页(?:面)?|(?:整篇|整个|这篇|当前)(?:文档|笔记)|本页正文"
+
+
+def rewrite_request(query, title):
+    task = re.sub(
+        r'“[^”]{1,2000}”|「[^」]{1,2000}」|"[^"\n]{1,2000}"|\x60[^\x60]{1,2000}\x60', "“文本”", query.strip()
+    )
+    if (
+        DISCUSS.search(task)
+        or STYLE.search(task)
+        or re.search(
+            r"风格|样式|字体|颜色|图标|标题|改名|数据库|子页面?|保持原文|保留原文|只读|不动|不要|别改|无需|仅看|暂不|先不|"
+            r"之前|刚才|刚刚|上次|一直让|示例指令|解释|举例|不想|禁止|只(?:需|要)?(?:看|聊|说)|"
+            r"\b(?:style|layout|rename|database|title|preview only|do not|don't)\b",
+            task,
+            re.IGNORECASE,
+        )
+    ):
+        return ""
+    target = PAGE_BODY
+    if title and 2 <= len(title) <= 120:
+        target += r"|[《「]?" + re.escape(title) + r"[》」]?"
+    page = rf"(?:{target})(?:的?(?:全部内容|所有内容|内容|正文))?"
+    partial = r"(?:的|中|里|上|下|内)?(?:第|首|末|某|最后|这|那|前|后|选中|开头|结尾|一段|一行|一个|部分)"
+    if not re.search(
+        rf"{page}\s*(?:整个|全部|全|都|重新|彻底)?\s*(?:改成|改为|改写成|重写为|改造成|换成|替换成|替换为|变成|重写|改写|重做)"
+        rf"|(?:重写|改写|重做|重新写)\s*{page}(?!面|{partial})"
+        r"|\b(?:rewrite|replace|turn|convert|transform)\s+(?:(?:the|this|current|whole|entire)\s+)+(?:page|note|document)\b",
+        task,
+        re.IGNORECASE,
+    ):
+        return ""
+    if re.search(
+        r"清单|待办|勾选|(?:bug|缺陷|问题)\s*列表|\b(?:checklist|to-do list|bug list)\b", task, re.IGNORECASE
+    ):
+        return "checklist"
+    return "body"
+
+
 def edit_kind(query):
     # Quoted copy can contain questions. A question outside it still isn't a grant.
     task = re.sub(r'“[^”]{1,2000}”|「[^」]{1,2000}」|"[^"\n]{1,2000}"', "“文本”", query.strip())

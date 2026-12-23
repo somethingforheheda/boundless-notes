@@ -1,4 +1,4 @@
-"""A single-page, permission-filtered projection and layout-only mutations for AI previews."""
+"""A single-page, permission-filtered projection and scoped mutations for AI previews."""
 
 from __future__ import annotations
 
@@ -111,6 +111,29 @@ def page_content(doc, pid, labels):
     if page.get("db") in doc["dbs"]:
         result["properties"] = api.record_props(doc["dbs"][page["db"]], page)
     return result
+
+
+def rewrite_page(doc, args, kind):
+    """Install new editable blocks, keeping every original id and reference on the same page."""
+    api.check_schema(
+        args, obj({**api.PAGE, "markdown": {**api.S, "maxLength": 120000}}, ["page_id", "markdown"])
+    )
+    page = api.get_page(doc, args["page_id"], write=True)
+    need(not page.get("database") and args["markdown"].strip(), "需要普通页面和非空正文", 422)
+    body = api.markdown_blocks(args["markdown"].strip())
+    if kind == "checklist":
+        need(
+            any(b["type"] == "todo" and api.text_of(b["html"]).strip() for b in body),
+            "需要可勾选的清单项",
+            422,
+        )
+    original = page["blocks"]
+    need(all((b.get("depth") or 0) < 8 for b in original), "原文已达到最大嵌套层数，无法安全折叠", 422)
+    for b in original:
+        b["depth"] = (b.get("depth") or 0) + 1
+    page["blocks"] = [*body, api.make_block("toggle", "改写前的内容", closed=True), *original]
+    page["updated"] = api.timestamp()
+    return {"page_id": page["id"], "added": len(body), "preserved": len(original)}
 
 
 def format_page(doc, args):

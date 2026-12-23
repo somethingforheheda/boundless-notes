@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import net from 'node:net'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 
@@ -10,7 +11,7 @@ await once(probe, 'listening')
 const port = probe.address().port
 await new Promise((resolve) => probe.close(resolve))
 const origin = 'http://127.0.0.1:' + port
-const service = spawn('python3', ['lab/qa_team.py', '--port', String(port)], {
+const service = spawn('python3', ['lab/qa_team.py', '--guided', '--port', String(port)], {
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 const exited = once(service, 'exit')
@@ -178,10 +179,107 @@ try {
   await page.reload()
   await waitText(page, total, '7360')
   // Wait for the page entry transform before checking settled geometry.
-  await page.waitForFunction(() => document.querySelector('.db-vfooter')?.getBoundingClientRect().bottom <= innerHeight)
+  await page.waitForFunction(
+    () => document.querySelector('.db-vfooter')?.getBoundingClientRect().bottom <= innerHeight,
+  )
   await checkBounds()
   assert.deepEqual(errors, [])
   console.log('PASS split view: sticky sum, updates, blank value, final row, resized viewport, reload')
+
+  await page.goto(origin + '/#/desk')
+  await page.reload()
+  await page.locator('.bl-floating-ai').click()
+  const prompt = page.locator('.bl-prompt')
+  const png = readFileSync('public/apple-touch-icon.png').toString('base64')
+  const files = page.locator('.bl-files .bl-file')
+  const paste = async () => {
+    await prompt.evaluate((el, png) => {
+      const dt = new DataTransfer()
+      dt.items.add(
+        new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], 'image.png', { type: 'image/png' }),
+      )
+      dt.items.add(new File(['attachment text'], 'doc.txt', { type: 'text/plain' }))
+      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
+    }, png)
+    await page.waitForSelector('.bl-file:nth-child(2):not(.reading):not(.failed)')
+  }
+  const pending = []
+  await page.route('**/api/ai', (route) => {
+    if (route.request().postDataJSON()?.action !== 'generate') return route.fallback()
+    pending.push(route)
+  })
+  async function send() {
+    const sending = page.waitForRequest(
+      (r) => r.url() === origin + '/api/ai' && r.postDataJSON()?.action === 'generate',
+    )
+    await prompt.press('Enter')
+    await sending
+    for (let i = 0; !pending.length && i < 100; i++) await page.waitForTimeout(10)
+    const route = pending.shift()
+    assert.ok(route)
+    assert.equal(await files.count(), 0)
+    assert.equal(await prompt.textContent(), '')
+    return route
+  }
+  async function finish(route, packet) {
+    await route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify(packet) + '\n' })
+    await page.waitForSelector('.bl-submit')
+  }
+  await prompt.fill('read this')
+  await paste()
+  const first = await send()
+  await waitText(page, '.bl-attached-names', 'image.png')
+  assert.deepEqual(first.request().postDataJSON().images, ['data:image/png;base64,' + png])
+  assert.match(first.request().postDataJSON().selected, /attachment text/)
+  await finish(first, { error: 'Test interruption' })
+  assert.equal(await files.count(), 2)
+  assert.equal(await prompt.textContent(), 'read this')
+  const retry = await send()
+  assert.deepEqual(retry.request().postDataJSON().images, first.request().postDataJSON().images)
+  const ok = { finished: { answer: 'OK', chat: '1'.repeat(24) } }
+  await finish(retry, ok)
+  await prompt.fill('text only')
+  const second = await send()
+  assert.deepEqual(second.request().postDataJSON().images, [])
+  assert.equal(second.request().postDataJSON().selected, '')
+  await finish(second, ok)
+  await prompt.fill('cancel this')
+  await paste()
+  const stopped = await send()
+  await page.locator('.bl-stop').click()
+  await page.waitForSelector('.bl-submit')
+  await stopped.abort().catch(() => {})
+  assert.equal(await files.count(), 2)
+  const late = await send()
+  await prompt.fill('new draft')
+  await finish(late, { error: 'late failure' })
+  assert.equal(await files.count(), 0)
+  assert.equal(await prompt.textContent(), 'new draft')
+  await page.unroute('**/api/ai')
+  assert.deepEqual(errors, [])
+  console.log('PASS chat files: cleared in flight, retry, no resend, stop, newer draft')
+
+  await page.reload()
+  await page.locator('.bl-floating-ai').click()
+  const current = page.locator('#scroll .blocks').first()
+  const original = await current.textContent()
+  await prompt.fill('把整个页面改成一个bug清单列表吧')
+  await prompt.press('Enter')
+  const card = page.locator('.bl-plan').last()
+  await card.waitFor({ timeout: 15000 })
+  assert.match(await card.innerText(), /重写整页正文/)
+  assert.match(await card.innerText(), /展开仍可查看/)
+  assert.equal(await current.textContent(), original)
+  await card.getByText('确认执行', { exact: true }).click()
+  await waitText(page, '#scroll .blocks', '示例缺陷 A')
+  assert.equal(await current.locator('.toggle-marker').count(), 1)
+  assert.doesNotMatch(await current.innerText(), /常用页面/)
+  await card.getByText('撤销修改', { exact: true }).click()
+  await page.locator('#dialog .modal-foot .primary').click()
+  await waitText(page, '#scroll .blocks', '常用页面')
+  assert.equal(await current.textContent(), original)
+  assert.deepEqual(errors, [])
+  console.log('PASS chat rewrite: preview, confirm, editable blocks, folded originals, undo')
 } finally {
   try {
     await browser?.close()

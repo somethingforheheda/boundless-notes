@@ -14,6 +14,7 @@ import type { Data } from './net'
 export const tools: Record<string, string> = {
   create_page: '新建页面',
   update_page: '更新页面',
+  rewrite_page: '重写整页正文',
   append_markdown: '追加内容',
   edit_block: '编辑段落',
   update_table: '编辑简单表格',
@@ -354,6 +355,8 @@ function pagePreview(op: Data) {
     if (near?.html) el.append(div('bl-nearby', plain(near.html).slice(-220)))
     el.append(sub(args.after_block_id ? '插入下方' : '追加到页尾'))
   }
+  if (op.tool === 'rewrite_page')
+    el.append(sub('新正文共 ' + op.added + ' 个区块，原有 ' + op.preserved + ' 个区块折叠保存在页尾「改写前的内容」中。'))
   if (args.markdown) el.append(div('bl-proposed', richAnswer(args.markdown)))
   if (op.tool === 'update_table') {
     const table = p?.blocks.find((b: Data) => b.id === args.block_id)

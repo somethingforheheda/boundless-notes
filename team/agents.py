@@ -26,6 +26,7 @@ from .page_design import (
     format_page,
     link_labels,
     page_content,
+    rewrite_page,
     selected_doc,
 )
 from .tools import diff
@@ -35,6 +36,7 @@ ALLOWED = {
     "create_page",
     "update_page",
     "append_markdown",
+    "rewrite_page",
     "edit_block",
     "update_table",
     "format_page",
@@ -78,7 +80,14 @@ The directory provides titles, not page bodies. Fetch only what is needed. A req
 target that child. Otherwise keep edits on current_page. Never copy unrelated data into the answer.
 """
 
-DESIGN_GUIDE = """For a request to redesign the page, create a concrete proposal with propose, preserving text and links.
+REWRITE_GUIDE = """The user explicitly requested new page content. Read current_page, then call propose exactly once.
+Only rewrite_page is available. arguments_json must encode {page_id: current_page.page_id, markdown: the complete NEW body}.
+Write substantive, editable Markdown. Do not restyle or rearrange the old text. Do not duplicate the old body.
+The page title stays. The app folds the original blocks under 改写前的内容 and requires manual approval.
+Do not invent real issues, owners or status. If details are missing provide a useful template with labeled examples.
+Summarize the proposed content briefly. Never claim it has been applied."""
+
+DESIGN_GUIDE = """For visual-only requests to redesign the page, create a concrete proposal with propose, preserving text and links.
 format_page: page_id, optional full (boolean), small (boolean), font (default/serif/mono), optional
 blocks (array of {block_id, type?, color?, background?, emoji?}). Use existing block IDs. Convert only among
 text, h1, h2, h3, bullet, number, quote and callout. Emoji is for callout only. Use color default, gray,
@@ -219,6 +228,7 @@ class Proposal:
         self.access = s.access
         self.can_write = can_write
         self.intent = ""
+        self.rewrite = ""
         self.images = ()
         self.excerpts_only = False
         self.operations = []
@@ -342,6 +352,19 @@ class Proposal:
 
     def prepare(self, operation, args):
         need(self.can_write and operation in ALLOWED)
+        if self.rewrite or operation == "rewrite_page":
+            need(
+                self.rewrite
+                and operation == "rewrite_page"
+                and self.whole
+                and not self.block_ids
+                and not self.layout_only
+                and not self.operations
+                and isinstance(args, dict)
+                and args.get("page_id") == self.whole,
+                "整页改写只允许针对当前整页提交一份新正文",
+                422,
+            )
         if self.intent == "append":
             need(
                 operation == "append_markdown"
@@ -364,7 +387,7 @@ class Proposal:
                 and set(args) <= {"page_id", "block_id", "cells", "append_rows"},
                 "只能编辑当前页表格的单元格和新增行",
             )
-        if operation != "format_page":
+        if operation not in ("format_page", "rewrite_page"):
             _, fields, required = api.SPEC[operation]
             api.check_schema(
                 args, dict(type="object", properties=fields, required=required, additionalProperties=False)
@@ -397,6 +420,7 @@ class Proposal:
                 "update_table",
                 "format_page",
                 "reorder_blocks",
+                "rewrite_page",
                 "append_markdown",
             )
         ):
@@ -408,6 +432,8 @@ class Proposal:
             }
         if self.block_ids:
             result = change_selection(view, self.whole, self.block_ids, operation, args)
+        elif operation == "rewrite_page":
+            result = rewrite_page(view, args, self.rewrite)
         elif operation == "format_page":
             result = format_page(view, args)
         else:
@@ -541,7 +567,11 @@ def approve(
         linked = db.execute("SELECT chat FROM plan_chat WHERE id=? AND user=?", (id, s.u.id)).fetchone()
         need(linked, "只能在当前会话记住授权", 409)
     if automatic:
-        need(data["audience"] == "private" and len(data["ops"]) == 1)
+        need(
+            data["audience"] == "private"
+            and len(data["ops"]) == 1
+            and data["ops"][0]["tool"] != "rewrite_page"
+        )
         msg["label"] = "AI · 已审核并新增"
     need(confirmed or data.get("audience", "private") == "private", "请确认目标页面的共享范围", 409)
     omitted = choose_records(data, selected) if selected is not None else set()
@@ -778,8 +808,10 @@ async def run_agent(
         try:
             result = plan.prepare(operation, json.loads(arguments_json))
         except (api.APIError, Problem, ValueError, KeyError, TypeError, AttributeError):
-            pending_corrections.add(operation)
+            pending_corrections.add("rewrite_page" if plan.rewrite else operation)
             await progress("correction", "核对修改范围与参数")
+            if plan.rewrite:
+                return "Rejected. Use only rewrite_page on current_page with page_id and complete markdown. Use '- [ ] item' for checklists. Retry with valid content."
             return "Rejected. Check the allowed scope, identifiers, field names and JSON schema. Correct this operation before finishing. Do not report success."
         pending_corrections.discard(operation)
         await progress("draft", NAMES[operation], index=len(plan.operations) - 1, op=plan.operations[-1])
@@ -801,6 +833,10 @@ async def run_agent(
         tools.append(propose)
         if plan.layout_only:
             extra += "Use propose(operation, arguments_json) with a JSON-encoded object. Only format_page and reorder_blocks are allowed. Submit a concrete visual improvement, preserve wording and do not print a substitute document. The app handles approvals."
+        elif plan.rewrite:
+            extra += REWRITE_GUIDE
+            if plan.rewrite == "checklist":
+                extra += "\nUse Markdown '- [ ] task' checklist lines with actionable items. A heading alone is invalid."
         else:
             extra += GUIDE
     else:
@@ -812,7 +848,7 @@ async def run_agent(
         extra += "\nUser preferences: " + instructions
     task_data = {"task": prompt, "selected_sources": plan.outline(), "can_propose": plan.can_write}
     if plan.whole:
-        extra += "\n" + PAGE_GUIDE + (DESIGN_GUIDE if plan.can_write else "")
+        extra += "\n" + PAGE_GUIDE + (DESIGN_GUIDE if plan.can_write and not plan.rewrite else "")
         task_data["current_page"] = {
             "page_id": plan.whole,
             "scope": "selected_blocks" if plan.block_ids else "whole_page",
@@ -857,6 +893,12 @@ async def run_agent(
         missing_edit=lambda: bool(plan.intent and not plan.operations and not pending_corrections),
         images=plan.images,
     )
+    if plan.rewrite:
+        need(
+            not pending_corrections and plan.operations,
+            "模型未提交有效的新正文，原页面保持不变。请重试整页改写。",
+            422,
+        )
     need(not pending_corrections, "有修改超出所选范围或参数不正确，未写入笔记。请重新核对目标。", 422)
     return result
 

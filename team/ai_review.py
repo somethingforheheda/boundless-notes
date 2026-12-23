@@ -11,6 +11,7 @@ NAMES = {
     "update_page": "更新页面",
     "append_markdown": "追加段落",
     "edit_block": "编辑段落",
+    "rewrite_page": "重写整页正文",
     "format_page": "调整页面排版",
     "reorder_blocks": "调整区块顺序",
     "update_table": "编辑简单表格",
@@ -80,6 +81,8 @@ def operation_info(operation, args, result, doc):
     }
     if operation in ("create_page", "append_markdown"):
         values["block"] = (result.get("block_ids") or [doc["pages"][page]["blocks"][0]["id"]])[0]
+    if operation == "rewrite_page":
+        values.update(added=result["added"], preserved=result["preserved"])
     if operation == "append_markdown":
         values["blocks"] = result["block_ids"]
     if operation == "create_database":

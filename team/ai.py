@@ -21,7 +21,7 @@ from .agents import (
     sources,
     undo,
 )
-from .ai_edits import allow_reuse, permissions, request_kind
+from .ai_edits import allow_reuse, permissions, request_kind, rewrite_request
 from .ai_review import BUSY, busy_page, mode_for, review_reason
 from .automation import available, fire, list_agents, manage, queue
 from .chat_trace import HEADER, Attempt
@@ -331,8 +331,13 @@ def content_messages(db, u, site, m, s):
                 plan.layout_only = True
                 plan.intent = "layout"
             elif not ids:
+                page = plan.doc["pages"][whole]
                 plan.intent = intent
-                if plan.intent == "append" and plan.doc["pages"][whole].get("database"):
+                if not page.get("database") and not skill:
+                    plan.rewrite = rewrite_request(query, page["title"])
+                    if plan.rewrite:
+                        plan.intent = "rewrite"
+                if plan.intent == "append" and page.get("database"):
                     plan.intent = ""
 
     else:

@@ -214,11 +214,27 @@ export function attachFiles(pane: HTMLElement, ask: HTMLElement, busy: () => boo
   )
   return {
     tray,
-    clear,
+    snapshot() {
+      // A request owns this batch even after its composer has been cleared.
+      const batch = entries.slice()
+      return {
+        names: batch.map((x) => x.file.name),
+        text: batch.filter((x) => x.text).map((x) => '文件 ' + x.file.name + '\n' + x.text),
+        images: batch.flatMap((x) => (x.image ? [x.image] : [])),
+        detach() {
+          if (!batch.length) return
+          entries = entries.filter((x) => !batch.includes(x))
+          draw()
+        },
+        restore() {
+          if (closed || entries.length || !batch.length) return
+          entries = batch.slice()
+          draw()
+        },
+      }
+    },
     problem,
     pick: async () => add(await pickFiles(supported, true)),
-    text: () => entries.filter((x) => x.text).map((x) => '文件 ' + x.file.name + '\n' + x.text),
-    images: () => entries.flatMap((x) => (x.image ? [x.image] : [])),
     names: () => entries.map((x) => x.file.name),
   }
 }

@@ -701,3 +701,117 @@ def test_review_depends_on_pages_actually_read(models):
     child["title"] = "来源已更新"
     commit(c, snap, {child["id"]: child})
     request(c, "approve", 409, id=out["plan"]["id"], shared=True)
+
+
+def rewrite(pid, md="## Bug 清单\n- [ ] 登录页按钮无响应\n- [x] 修复导出"):
+    return call("propose", {"operation": "rewrite_page", "arguments_json": {"page_id": pid, "markdown": md}})
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_rewrite_rejects_cosmetic_changes_and_preserves_dashboard(models, shared):
+    from test_ai import sample_dashboard
+
+    app, c, site, _ = models
+    pid, _, links, records = sample_dashboard(c)
+    if shared:
+        public(app, c, pid)
+    before = post(c, "sync")["doc"]
+    old = before["pages"][pid]
+    styling = call(
+        "propose", {"operation": "format_page", "arguments_json": {"page_id": pid, "font": "mono"}}
+    )
+    site.mock = Script(styling, rewrite(pid), "已提交新正文供核对。")
+    packets = request(
+        c,
+        "generate",
+        **append_req(pid, prompt="把整个页面改成一个bug清单列表吧", approval="review", runId="whole001"),
+    )
+    assert "finished" in packets[-1], packets[-1]
+    card = packets[-1]["finished"]["plan"]
+    assert "rewrite_page" in json.dumps(site.mock.calls[0]["messages"])
+    assert any(p.get("activity", {}).get("kind") == "correction" for p in packets)
+    assert not card.get("rememberPage") and not card.get("automatic")
+    (op,) = card["operations"]
+    assert op["tool"] == "rewrite_page" and op["preserved"] == len(old["blocks"])
+    assert post(c, "sync")["doc"] == before
+    if shared:
+        request(c, "approve", 409, id=card["id"])
+    request(c, "approve", id=card["id"], shared=shared)
+    after = post(c, "sync")["doc"]
+    page = after["pages"][pid]
+    assert page["title"] == old["title"]
+    assert after["dbs"] == before["dbs"]
+    assert all(after["pages"][key] == before["pages"][key] for key in (*links, *records))
+    blocks = page["blocks"]
+    assert [x["type"] for x in blocks[:4]] == ["h2", "todo", "todo", "toggle"]
+    assert blocks[3]["closed"] and blocks[2]["checked"] and not blocks[1]["checked"]
+    assert blocks[4:] == [dict(b, depth=b.get("depth", 0) + 1) for b in old["blocks"]]
+    request(c, "undo", id=card["id"])
+    assert post(c, "sync")["doc"] == before
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "把整个页面改成一个bug清单列表吧",
+        "把左侧的个人工作台全改成bug列表",
+        "重写当前页为待办清单",
+        "turn this page into a bug list",
+    ],
+)
+def test_rewrite_intent(query):
+    from team.ai_edits import rewrite_request
+
+    assert rewrite_request(query, "个人工作台") == "checklist"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "把整页改成红色风格",
+        "重写当前页面的第一行",
+        "我刚才让你把整个页面改成清单",
+        "追加一句“把整个页面改成清单”",
+        "把整个页面的标题改为Bug清单",
+        "为什么不能重写整页",
+        "不要重写整个页面",
+        "把第一个区块改成清单",
+        "给这页再加一行",
+        "只读这页",
+        "把整个页面改成数据库",
+        "帮我美化整页",
+    ],
+)
+def test_not_rewrite_intent(query):
+    from team.ai_edits import rewrite_request
+
+    assert not rewrite_request(query, "个人工作台")
+
+
+@pytest.mark.parametrize(
+    "case", ["wrong_page", "not_checklist", "selection", "no_intent", "layout", "styling"]
+)
+def test_rewrite_is_exclusive_and_fails_closed(models, case):
+    _, c, site, _ = models
+    pid = example(c)
+    before = post(c, "sync")["doc"]
+    req = append_req(pid, prompt="把整个页面改成一个bug清单列表吧")
+    action = rewrite(pid)
+    if case == "wrong_page":
+        action = rewrite("another")
+    if case == "not_checklist":
+        action = rewrite(pid, "## Bug 清单")
+    if case == "selection":
+        req.update(blockIds=[before["pages"][pid]["blocks"][0]["id"]])
+    if case == "no_intent":
+        req.update(prompt="概括一下这页")
+    if case == "layout":
+        req.update(layoutOnly=True)
+    if case == "styling":
+        action = call(
+            "propose", {"operation": "format_page", "arguments_json": {"page_id": pid, "font": "mono"}}
+        )
+    site.mock = Script(action, "已完成。")
+    packets = request(c, "generate", **req)
+    assert "error" in packets[-1], packets[-1]
+    assert post(c, "sync")["doc"] == before
