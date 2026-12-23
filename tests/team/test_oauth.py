@@ -290,8 +290,10 @@ def test_mcp_needs_access_token_and_limits_granted_tools(server):
     os.environ.get("BOUNDLESS_TEST_CODEX") != "1" or os.name != "posix",
     reason="Set BOUNDLESS_TEST_CODEX=1 with a local Codex CLI to run loopback OAuth smoke",
 )
-def test_codex_mcp_login(tmp_path):
+@pytest.mark.parametrize("desktop", [False, True], ids=["cli", "desktop"])
+def test_codex_mcp_login(tmp_path, desktop):
     """Drive a real CLI with no browser and no persistence outside pytest's scratch directory."""
+    import json
     import re
     import select
     import shutil
@@ -330,7 +332,7 @@ def test_codex_mcp_login(tmp_path):
             config.mkdir()
             (config / "config.toml").write_text(
                 'mcp_oauth_credentials_store = "file"\ncli_auth_credentials_store = "file"\n'
-                f'[analytics]\nenabled = false\n[mcp_servers.test_notes]\nurl = "{origin}/mcp"\n'
+                f'[analytics]\nenabled = false\n[mcp_servers.boundless]\nurl = "{origin}/mcp"\n'
             )
             env = {
                 "HOME": scratch,
@@ -341,8 +343,17 @@ def test_codex_mcp_login(tmp_path):
                 "HTTPS_PROXY": "http://127.0.0.1:1",
                 "HTTP_PROXY": "http://127.0.0.1:1",
             }
+            cli = [codex] + (["--enable", "secret_auth_storage"] if desktop else [])
+
+            def auth_status():
+                listing = subprocess.check_output(
+                    [*cli, "mcp", "list", "--json"], cwd=scratch, env=env, timeout=15
+                )
+                return next(x["auth_status"] for x in json.loads(listing) if x["name"] == "boundless")
+
+            assert auth_status() == "not_logged_in"
             proc = subprocess.Popen(
-                [codex, "mcp", "login", "test_notes", "--no-browser"],
+                [*cli, "mcp", "login", "boundless", "--no-browser"],
                 cwd=scratch,
                 env=env,
                 stdin=subprocess.PIPE,
@@ -381,6 +392,8 @@ def test_codex_mcp_login(tmp_path):
                     proc.communicate((redirect + "\n").encode(), timeout=15)
                     assert proc.returncode == 0
                 assert (config / ".credentials.json").is_file()
+                # Fresh clients must find the original login without another authorization.
+                assert auth_status() == auth_status() == "o_auth"
                 with site.db() as db:
                     assert db.execute("SELECT count(*) FROM oauth_tokens WHERE used=0").fetchone()[0] == 1
             finally:

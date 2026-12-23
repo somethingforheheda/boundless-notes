@@ -46,6 +46,51 @@ try {
     await post('login', { username, password: 'boundless-sample' })
     return { page, post }
   }
+  // Test the clipboard payload in isolation without touching the user's clipboard.
+  {
+    const { page } = await open('sample')
+    try {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            writeText: async (value) => {
+              window.copiedPrompt = value
+            },
+          },
+        })
+      })
+      await page.goto(origin + '/#/desk')
+      await page.getByText('设置与成员', { exact: true }).first().click()
+      await page.locator('.bl-tabs').getByText('MCP', { exact: true }).click()
+      const panel = page.locator('.bl-tab-content')
+      const setup = panel.locator('.mc-setup')
+      await setup.waitFor()
+      assert.equal(await setup.locator('[aria-pressed=true]').innerText(), '桌面端')
+      assert.ok(!(await panel.innerText()).includes('/mcp'))
+      assert.equal(await panel.locator('input[readonly]').count(), 0)
+      for (const [width, mode] of [[1440, 'desktop'], [375, 'cli'], [375, 'desktop']]) {
+        await page.setViewportSize({ width, height: 800 })
+        await setup.locator('[data-mode=' + mode + ']').click()
+        await page.evaluate(() => {
+          window.copiedPrompt = ''
+        })
+        await setup.getByRole('button', { name: /复制配置提示词/ }).click()
+        const text = await page.evaluate(() => window.copiedPrompt)
+        assert.ok(text.includes(origin) && text.includes('workspace_info'))
+        assert.ok(!text.includes(origin + '/mcp') && !text.includes('codex mcp add'))
+        assert.equal(text.includes('--enable secret_auth_storage'), mode === 'desktop')
+        assert.equal(await setup.locator('[aria-pressed=true]').getAttribute('data-mode'), mode)
+        assert.ok(await setup.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      }
+      const tokenButton = panel.getByText('创建个人令牌', { exact: true })
+      assert.equal(await tokenButton.isVisible(), false)
+      await panel.locator('.mc-advanced summary').click()
+      assert.equal(await tokenButton.isVisible(), true)
+      console.log('PASS desktop and CLI prompts on desktop and mobile, hidden endpoint and advanced tokens')
+    } finally {
+      await page.context().close()
+    }
+  }
   const a = await open('sample'),
     b = await open('chen')
   const target = (await b.post('sync')).user.id

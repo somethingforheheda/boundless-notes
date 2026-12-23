@@ -44,7 +44,7 @@ http.py inline_refs.py maintenance.py page_design.py permissions.py portraits.py
 tools.py usage.py workspace.py
 """.split()
 TEAM_UI = """
-connections.css connections.ts ai-config.ts agent-ui.ts answer.ts assistant.ts attachments.ts changes.ts chat.ts composer.ts entry.ts equations.ts inline.ts legacy.d.ts login.ts math.ts
+codex-prompt.ts connections.css connections.ts ai-config.ts agent-ui.ts answer.ts assistant.ts attachments.ts changes.ts chat.ts composer.ts entry.ts equations.ts inline.ts legacy.d.ts login.ts math.ts
 draft.ts draft-model.ts trace.ts mentions.ts agent.css append-preview.ts members.ts net.ts panels.ts page-context.ts portraits.ts portrait-variants.ts portrait-editor.ts portrait.css social.ts sync.ts tasks.ts team.css team.ts widgets.ts
 """.split()
 TEAM_TESTS = """

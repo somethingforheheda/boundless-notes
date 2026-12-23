@@ -117,7 +117,7 @@ AI and MCP can edit separate blocks while other people work on the same page. A 
 
 ### MCP and the command line
 
-For the team edition, open Settings → MCP, copy the HTTPS endpoint and sign in to grant access to selected pages and databases. Review writes and revoke each connection independently. [Remote MCP and personal tokens](docs/remote-mcp.md). The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
+For the team edition, open Settings → MCP, choose Codex desktop or CLI, then copy the setup prompt into the corresponding chat. On first use, sign in to grant access to selected pages and databases. Review writes and revoke each connection independently. [Remote MCP and personal tokens](docs/remote-mcp.md). The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
 
 ```sh
 python3 -B boundless.py info

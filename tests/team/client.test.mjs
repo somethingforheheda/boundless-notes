@@ -794,3 +794,26 @@ test('only full page roots expand; manual pages, mentions, blocks and layout nev
   assert.throws(() => requestScope(doc, {}, 'current', true, [], Object.keys(dbs)), /20/)
   assert.throws(() => requestScope(doc, { mentioned: true }, 'current', false, ['mentioned'], []), /不可用/)
 })
+
+test('Codex setup prompts use only the chosen store, include no credentials and reuse existing grants', async () => {
+  const promptModule = await build({entryPoints:['client/codex-prompt.ts'],bundle:true,format:'esm',write:false})
+  const {codexPrompt} = await import('data:text/javascript;base64,'+Buffer.from(promptModule.outputFiles[0].contents).toString('base64'))
+  const url='https://notes.example.org:8443/mcp'
+  const desktop=codexPrompt('desktop',url)
+  const cli=codexPrompt('cli',url)
+  assert.match(desktop,/桌面端/)
+  assert.match(desktop,/--enable secret_auth_storage/)
+  assert.match(cli,/命令行/)
+  assert.doesNotMatch(cli,/secret_auth_storage/)
+  for(const s of [desktop,cli]){
+    assert.ok(s.includes('https://notes.example.org:8443 ') && s.includes('拼接 /mcp'))
+    assert.ok(!s.includes(url))
+    assert.match(s,/mcp_servers\.boundless/)
+    assert.match(s,/workspace_info/)
+    assert.match(s,/复用/)
+    assert.match(s,/发起一次 OAuth/)
+    assert.doesNotMatch(s,/codex mcp (add|login)|&&/)
+  }
+  for (const bad of ['https://user:pass@host/mcp', url+'?token=123',url+'#token','https://host/s/key/mcp'])
+    assert.throws(()=>codexPrompt('cli',bad))
+})

@@ -202,3 +202,74 @@ div.mc-preview {
 .mc-form [hidden] {
   display: none !important;
 }
+
+.mc-setup {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.mc-setup .mc-segment .btn {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  min-height: 34px;
+  gap: 7px;
+  border-radius: 7px;
+}
+.mc-instructions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.mc-instructions .bl-sub:first-child {
+  color: var(--text);
+  font-size: 14px;
+  margin-bottom: 3px;
+}
+.mc-instructions .btn {
+  min-height: 34px;
+  padding: 0 12px;
+}
+.mc-advanced > summary {
+  display: flex;
+  width: fit-content;
+  cursor: pointer;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  padding: 5px 0;
+}
+.mc-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.mc-advanced > summary:hover {
+  color: var(--text);
+}
+.mc-advanced[open] > summary {
+  margin-bottom: 6px;
+}
+.mc-advanced[open] > summary svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mc-advanced > summary svg {
+    transition: transform 0.16s ease-out;
+  }
+}
+@media (max-width: 480px) {
+  .mc-instructions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mc-instructions .bl-grow {
+    flex: none;
+  }
+  .mc-instructions .btn,
+  .mc-setup .mc-segment .btn {
+    min-height: 40px;
+    justify-content: center;
+  }
+}

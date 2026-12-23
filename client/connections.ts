@@ -14,6 +14,7 @@ import {
 } from '../public/ui.js'
 import { send, type Data } from './net'
 import { action, badge, box, button, check, clip, flex, quiet, row, stack, sub, write } from './widgets'
+import { codexPrompt, type CodexTarget } from './codex-prompt'
 import './connections.css'
 
 const rights: Record<string, string> = {
@@ -193,6 +194,34 @@ export async function consent(actor: Data, id: string) {
   }
 }
 
+function codexSetup(endpoint: string) {
+  const selector = h('div', { class: 'mc-segment', role: 'group', 'aria-label': '选择 Codex 使用方式' })
+  const hint = h('div', { class: 'bl-sub', 'aria-live': 'polite' })
+  let selected: CodexTarget = 'desktop'
+  const copy = action('复制配置提示词', () => copyText(codexPrompt(selected, endpoint)), 'duplicate')
+  const labels = { desktop: '桌面端', cli: '命令行' }
+  const choose = (mode: CodexTarget) => {
+    for (const b of selector.querySelectorAll('button'))
+      b.setAttribute('aria-pressed', String(b.dataset.mode === mode))
+    selected = mode
+    hint.textContent =
+      mode === 'desktop' ? '把提示词粘贴到电脑上的 Codex 聊天窗口。' : '把提示词粘贴到终端里的 Codex 对话中。'
+    copy.setAttribute('aria-label', '复制配置提示词 · ' + labels[mode])
+  }
+  for (const mode of ['desktop', 'cli'] as const) {
+    const option = btn(mode === 'desktop' ? 'monitor' : 'code', labels[mode], () => choose(mode))
+    option.dataset.mode = mode
+    selector.append(option)
+  }
+  choose('desktop')
+  return div(
+    'mc-setup',
+    h('strong', '', '连接 Codex'),
+    selector,
+    div('mc-instructions', flex(hint, sub('首次连接时，在浏览器确认权限。')), copy),
+  )
+}
+
 export function connections(
   root: HTMLElement,
   data: Data,
@@ -288,33 +317,19 @@ export function connections(
   const pending = data.activity.filter((a: Data) => a.status === 'pending')
   if (pending.length)
     root.append(h('strong', '', '待确认 · ' + pending.length), ...pending.map(describe), line())
-  if (data.endpoint)
-    root.append(
-      h('strong', '', '远程连接'),
-      clip(data.endpoint, '复制地址'),
-      sub('在 Codex、Claude 或 Cursor 添加此地址，再在浏览器登录授权。'),
-      quiet(
-        '复制 Codex 配置命令',
-        async () => {
-          await copyText(
-            'codex mcp add boundless-remote --url ' + data.endpoint + ' && codex mcp login boundless-remote',
-          )
-          toast('已复制')
-        },
-        'copy',
-      ),
-    )
-  root.append(
-    row(
-      flex(h('strong', '', '我的连接')),
-      quiet('刷新', refresh),
-      quiet('创建个人令牌', () => open(), 'plus'),
-    ),
+  if (data.endpoint) root.append(codexSetup(data.endpoint))
+  const tokens = stack(
+    sub('连接 Codex 无需创建令牌。个人令牌供本机脚本和 SSH 桥接使用。'),
+    row(quiet('创建个人令牌', () => open(), 'plus')),
   )
+  const tokenCount = data.legacy.length + data.connections.filter((a: Data) => a.kind === 'pat').length
+  if (data.endpoint) root.append(row(flex(h('strong', '', '我的连接')), quiet('刷新', refresh)))
+  else root.append(row(flex(h('strong', '', '个人令牌')), quiet('刷新', refresh)))
   for (const a of data.connections) {
     const g = a.grant
     const where = g.all ? '全部可访问内容' : g.pages.length + ' 页 · ' + g.dbs.length + ' 个数据库'
-    root.append(
+    const destination = a.kind === 'pat' ? tokens : root
+    destination.append(
       div(
         'mc-link',
         row(flex(h('strong', 'truncate', a.name)), badge(a.kind === 'pat' ? '个人令牌' : 'OAuth')),
@@ -331,13 +346,29 @@ export function connections(
     )
   }
   for (const a of data.legacy)
-    root.append(
+    tokens.append(
       row(
         flex(a.name, sub('旧版令牌 · ' + (a.write ? '读写' : '只读') + ' · 到期 ' + pretty(a.expires))),
         quiet('撤销', () => disconnect(a, true)),
       ),
     )
-  if (!data.connections.length && !data.legacy.length) root.append(sub('还没有授权的连接。'))
+  if (data.endpoint && !data.connections.some((a: Data) => a.kind !== 'pat'))
+    root.append(sub('还没有连接应用。'))
+  root.append(
+    data.endpoint
+      ? h(
+          'details',
+          'mc-disclosure mc-advanced',
+          h(
+            'summary',
+            '',
+            icon('right', 14),
+            '高级选项 · 个人令牌' + (tokenCount ? '（' + tokenCount + '）' : ''),
+          ),
+          tokens,
+        )
+      : tokens,
+  )
   for (const a of data.activity) if (a.status !== 'pending') queue.append(describe(a))
   if (queue.childElementCount) root.append(line(), h('strong', '', '最近操作'), queue)
 }
