@@ -230,16 +230,23 @@ test('delete trees include every hidden descendant once and stop at the next sib
   const doc={pages:{hub:p,child,other:{id:'other',blocks:[]}},dbs:{db:{id:'db',page:'hub',columns:[]}}}
   const plan=()=>blockRemoval(doc,p,[blocks[1]])
   assert.deepEqual(plan().children,[child])
+  assert.deepEqual(plan().detached,[])
   assert.deepEqual(plan().sources,[blocks[5]])
   doc.pages.other.blocks=[{type:'text',html:'<a href="#/child?x=1">child</a>'},{type:'database',linked:true,db:'db'}]
   assert.deepEqual(plan().children,[])
+  assert.deepEqual(plan().detached,[child])
   assert.deepEqual(plan().sources,[])
+  blocks.push({type:'page',page:'child'})
+  assert.deepEqual(plan().detached,[])
+  blocks.pop()
   doc.pages.other.trash=10
   assert.deepEqual(plan().children,[child])
+  assert.deepEqual(plan().detached,[])
   assert.deepEqual(plan().sources,[blocks[5]])
   doc.pages.other.trash=0
   doc.pages.other.blocks=[{type:'link',page:'child'}]
   child.blocks=[{type:'database',db:'db',linked:true}]
+  assert.deepEqual(plan().detached,[child])
   assert.deepEqual(plan().sources,[])
   doc.pages.other.blocks=[]
   assert.deepEqual(plan().sources,[blocks[5]])

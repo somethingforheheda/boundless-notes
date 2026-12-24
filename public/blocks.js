@@ -34,8 +34,13 @@ function markdown(p,items){
 export function removeBlocks(p,roots,focus=false){
   if(!roots.length||p.locked||p.database)return
   const plan=blockRemoval(S.doc,p,roots)
-  const {items,children:pages,sources:dbs}=plan
+  const {items,children:pages,detached,sources:dbs}=plan
   if(!items.length)return
+  if(S.team&&(pages.some(page=>S.team.role(page)<5)||
+    detached.some(page=>!S.team.info.canCreate||S.team.role(page)<5))){
+    release()
+    return toast(L('需要子页面的完全访问权限才能移除此页面块','Full access to the subpage is required to remove this page block'))
+  }
   const chosen=new Set(items)
   const run=()=>{
     const live=blockRemoval(S.doc,p,roots)
@@ -51,13 +56,16 @@ export function removeBlocks(p,roots,focus=false){
         page.removedAt=index
         trashPage(S.doc,page)
       }
+      for(const page of detached)page.parent=null
       for(const b of dbs)trashDatabase(S.doc,p,b)
       p.blocks=p.blocks.filter(b=>!chosen.has(b))
       if(!p.blocks.length)p.blocks.push(block())
     },true,p)
     const prev=p.blocks[Math.max(0,index-1)]
     if(focus&&prev&&!prev.html)S.focusBlock(p,prev)
-    toast(L('内容块已删除','Blocks removed'),L('撤销','Undo'),()=>undo())
+    toast(detached.length&&!pages.length&&!dbs.length
+      ?L('已移除页面块，仍被引用的子页面已移到顶层保留','Page block removed; referenced subpages moved to top level')
+      :L('内容块已删除','Blocks removed'),L('撤销','Undo'),()=>undo())
   }
   if(!pages.length&&!dbs.length)return run()
   const detail=[
@@ -65,7 +73,8 @@ export function removeBlocks(p,roots,focus=false){
     dbs.length&&L(dbs.length+' 个数据库及其记录',dbs.length+' databases and their records')
   ].filter(Boolean).join(L('、',' and '))
   confirmAction(L('删除所选内容？','Remove selected blocks?'),
-    L(detail+'将移到回收站。仍被引用的页面和数据库会保留。',detail+' will move to Trash. Referenced pages and databases will be kept.'),
+    L(detail+'将移到回收站。仍被引用的页面和数据库会保留'+(detached.length?'，子页面将移出当前父页。':'。'),
+      detail+' will move to Trash. Referenced pages and databases will be kept'+(detached.length?' (subpages will be moved to top level).':'.')),
     run,L('移到回收站','Move to trash'),true)
 }
 function run(p,items,command){

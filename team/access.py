@@ -282,11 +282,15 @@ def manage(db, u, cmd, m):
         need(user and user[0] not in ("anonymous", "owner"))
         if cmd == "disable":
             need(user[0] != "admin" or u.kind == "owner")
-            db.execute("UPDATE users SET disabled=? WHERE id=?", (int(bool(m.get("disabled"))), target))
+            disabled = int(bool(m.get("disabled")))
+            db.execute("UPDATE users SET disabled=? WHERE id=?", (disabled, target))
             db.execute("DELETE FROM sessions WHERE user=?", (target,))
             db.execute("DELETE FROM invites WHERE creator=?", (target,))
             db.execute("DELETE FROM apikeys WHERE user=?", (target,))
             db.execute("DELETE FROM links WHERE creator=?", (target,))
+            if disabled:
+                db.execute("DELETE FROM acl WHERE subject=?", (target,))
+                db.execute("DELETE FROM requests WHERE user=?", (target,))
         else:
             kind = m.get("kind")
             need(u.kind == "owner" and kind in ("admin", "member", "guest"))
@@ -566,7 +570,11 @@ class Scope:
             return set()
         return {row[0] for row in self.db.execute(
             """SELECT DISTINCT a.pid FROM acl a JOIN pages p ON a.pid=p.id
-               WHERE p.owner=? AND a.subject!=p.owner AND a.role>0""", (self.u.id,)
+               WHERE p.owner=? AND a.subject!=p.owner AND a.role>0 AND (
+                   a.subject='members'
+                   OR EXISTS (SELECT 1 FROM users u WHERE u.id=a.subject AND u.disabled=0 AND u.kind!='anonymous')
+                   OR EXISTS (SELECT 1 FROM spaces s WHERE s.id=a.subject)
+               )""", (self.u.id,)
         )}
 
     @cached_property
@@ -625,8 +633,19 @@ def sharing(site, scope, cmd, m):
                 code=site.open(link["url"]),
                 **{k: link[k] for k in ("role", "uploads", "children", "records", "expires")},
             )
-        grants = dict(db.execute("SELECT subject,role FROM acl WHERE pid=?", (pid,)))
-        requests = [r[0] for r in db.execute("SELECT user FROM requests WHERE pid=?", (pid,))]
+        grants = dict(db.execute(
+            """SELECT a.subject,a.role FROM acl a
+               WHERE a.pid=? AND (
+                   a.subject='members'
+                   OR EXISTS (SELECT 1 FROM users u WHERE u.id=a.subject AND u.disabled=0 AND u.kind!='anonymous')
+                   OR EXISTS (SELECT 1 FROM spaces s WHERE s.id=a.subject)
+               )""", (pid,)
+        ))
+        requests = [r[0] for r in db.execute(
+            """SELECT r.user FROM requests r JOIN users u ON u.id=r.user
+               WHERE r.pid=? AND u.disabled=0 AND u.kind!='anonymous'""", (pid,)
+        )]
+        has_invites = bool(db.execute("SELECT 1 FROM invites WHERE pid=? AND expires>?", (pid, now())).fetchone())
         people = [
             dict(r)
             for r in db.execute(
@@ -636,6 +655,7 @@ def sharing(site, scope, cmd, m):
         ]
         return dict(
             grants=grants,
+            hasInvites=has_invites,
             access=scope.access,
             aiPrivate=pid in scope.ai_restricted,
             owner=row["owner"],
@@ -656,6 +676,7 @@ def sharing(site, scope, cmd, m):
         need(m.get("access") == scope.access, "权限已变化，请重新核对", 409)
         db.execute("DELETE FROM acl WHERE pid=?", (pid,))
         db.execute("DELETE FROM invites WHERE pid=?", (pid,))
+        db.execute("DELETE FROM requests WHERE pid=?", (pid,))
         db.execute("DELETE FROM sessions WHERE share IN (SELECT id FROM links WHERE pid=?)", (pid,))
         db.execute("DELETE FROM links WHERE pid=?", (pid,))
         if row["parent"]:

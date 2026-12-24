@@ -575,3 +575,43 @@ def test_shared_area_tracks_direct_grants_links_and_return_to_private(server):
     assert pid not in received["doc"]["pages"]
     assert received["doc"]["pages"][child["id"]]["parent"] is None
     assert received["roles"][child["id"]] == 2
+
+
+def test_make_private_clears_requests_and_sharing_reports_pending_invites(server):
+    app, owner, _ = server
+    peer = add(app, owner, "pending-peer")
+    peer_id = post(peer, "sync")["user"]["id"]
+    pid = post(owner, "sync")["doc"]["home"]
+    post(owner, "grant", page=pid, target=peer_id, role=1)
+    post(peer, "request", page=pid, edit=True)
+    post(owner, "invite", page=pid, kind="guest", role=1, minutes=60)
+    meta = post(owner, "sharing", page=pid)
+    assert meta["requests"] == [peer_id] and meta["editRequests"] == [peer_id]
+    assert meta["hasInvites"] is True
+    post(owner, "make-private", page=pid, access=meta["access"])
+    after = post(owner, "sharing", page=pid)
+    assert after["grants"] == {} and after["requests"] == [] and after["editRequests"] == []
+    assert after["hasInvites"] is False
+
+
+def test_disabled_user_is_removed_from_shared_area_and_sharing_list(server):
+    app, owner, site = server
+    peer = add(app, owner, "disabled-peer")
+    peer_id = post(peer, "sync")["user"]["id"]
+    pid = post(owner, "sync")["doc"]["home"]
+    post(owner, "grant", page=pid, target=peer_id, role=1)
+    post(peer, "request", page=pid, edit=True)
+    assert post(owner, "sync")["areas"][pid] == "shared"
+    post(owner, "disable", user=peer_id, disabled=True)
+    synced = post(owner, "sync")
+    assert synced["areas"][pid] == "mine" and pid not in synced["outgoing"]
+    meta = post(owner, "sharing", page=pid)
+    assert meta["grants"] == {} and meta["requests"] == []
+    # Even if a legacy disabled-user ACL row exists, outgoing and sharing ignore it.
+    with site.db(True) as db:
+        db.execute("INSERT INTO acl VALUES(?,?,?)", (pid, peer_id, 1))
+        db.execute("INSERT INTO requests VALUES(?,?,?)", (pid, peer_id, 1))
+    synced = post(owner, "sync")
+    assert synced["areas"][pid] == "mine" and pid not in synced["outgoing"]
+    meta = post(owner, "sharing", page=pid)
+    assert meta["grants"] == {} and meta["requests"] == []

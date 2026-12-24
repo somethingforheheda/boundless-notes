@@ -244,6 +244,7 @@ def test_block_deletion_rechecks_inbound_references_outside_user_scope(server):
     commit(c, state, {root["id"]: root, **{b["id"]: {**b, "trash": 123} for b in children}})
     result = post(c, "sync")["doc"]["pages"]
     assert [bool(result[b["id"]].get("trash")) for b in children] == [False, False, True]
+    assert [result[b["id"]].get("parent") for b in children] == [None, None, root["id"]]
 
 
 def test_remove_tree_keeps_referenced_pages_and_database_records():
@@ -277,11 +278,13 @@ def test_remove_tree_keeps_referenced_pages_and_database_records():
     assert len(root["blocks"]) == 1 and root["blocks"][0]["html"] == "end"
     assert (
         not child.get("trash")
+        and child["parent"] is None
         and not doc["dbs"][did].get("trash")
         and not doc["pages"][row["id"]].get("trash")
     )
     api.write_note(no_refs, "remove_block", args, None)
     assert no_refs["pages"][child["id"]]["trash"]
+    assert no_refs["pages"][child["id"]]["parent"] == root["id"]
     assert no_refs["dbs"][did]["trash"] == no_refs["pages"][row["id"]]["trash"]
 
 

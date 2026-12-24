@@ -108,7 +108,7 @@ export function invite(page?: Page, team?: Space) {
     quiet('返回', () => (page ? share(page) : members()), 'back'),
   )
 }
-export function makePrivate(p: Page, access = S.team.access) {
+export function makePrivate(p: Page, access = S.team.access, cancel?: () => void) {
   confirmAction(
     '将「' + title(p) + '」设为私人页面？',
     '将移除本页的成员和群组授权，撤销待使用的邀请，并关闭公开链接。' +
@@ -120,6 +120,7 @@ export function makePrivate(p: Page, access = S.team.access) {
     },
     '停止共享',
     true,
+    cancel,
   )
 }
 
@@ -177,6 +178,9 @@ async function openShare(p: Page, selected: string, initial: string) {
       ),
   ]
   let active = initial
+  const back = () => {
+    if (S.doc.pages[page]) void share(S.doc.pages[page], '', active)
+  }
   const set = async (cmd: string, args: Data) => {
     const dialog = document.querySelector<HTMLElement>('#dialog .bl-share-dialog')
     const controls = dialog?.querySelectorAll<HTMLElement>('.modal-body, .modal-foot')
@@ -249,7 +253,7 @@ async function openShare(p: Page, selected: string, initial: string) {
       if (!role) return set('grant', { target: 'members', role })
       confirmAction('授权给工作区全体成员？',
         '所有当前和以后加入的成员都将获得「' + title(p) + '」的' + labels[role] + '权限。访客需单独邀请。',
-        () => set('grant', { target: 'members', role }), '确认授权')
+        () => set('grant', { target: 'members', role }), '确认授权', false, back)
     },
     '工作区全体成员的权限',
   )
@@ -281,7 +285,7 @@ async function openShare(p: Page, selected: string, initial: string) {
                 check.changes.length ? null : sub('其他成员的访问权限保持不变。'),
               ],
               [
-                quiet('返回', () => share(p)),
+                quiet('返回', back),
                 action('移动页面', () => set('move-space', { space, access: check.access })),
               ],
             )
@@ -380,10 +384,12 @@ async function openShare(p: Page, selected: string, initial: string) {
           (rotate ? '旧链接将立即失效。' : ''),
         () => set('link', { ...policy, scopeHash: summary.scopeHash }),
         '确认',
+        false,
+        back,
       )
     }
     function stopSharing() {
-      confirmAction('停止公开此页？', '持有原链接的访客将无法再用它访问此页。', () => set('link', { role: 0 }), '停止公开', true)
+      confirmAction('停止公开此页？', '持有原链接的访客将无法再用它访问此页。', () => set('link', { role: 0 }), '停止公开', true, back)
     }
     function draw() {
       settings.replaceChildren()
@@ -439,6 +445,8 @@ async function openShare(p: Page, selected: string, initial: string) {
               '对方将获得页面所有权，当前公开链接会关闭。',
               () => set('transfer', { target: select.value }),
               '确认移交',
+              false,
+              back,
             )
         }),
       ),
@@ -469,7 +477,7 @@ async function openShare(p: Page, selected: string, initial: string) {
           result.role ? sub('可见子页面 ' + result.childCount + ' 个') : sub('此人当前不能访问该页面'),
           ...schema,
         ],
-        quiet('返回分享', () => share(p)),
+        quiet('返回分享', back),
       )
     },
     '预览成员的访问权限',
@@ -496,8 +504,13 @@ async function openShare(p: Page, selected: string, initial: string) {
       link?.expires > Date.now() ? row(icon('globe', 17), flex('已公开 · ' + labels[link.role]),
         quiet('管理链接', () => share(p, '', '发布'))) : null,
     ], footer: [
-      own && !meta.space && !p.db && (Object.keys(meta.grants).length || link?.expires > Date.now()) ?
-        button('停止共享', () => makePrivate(p, meta.access), 'btn danger') : null,
+      own && !meta.space && !p.db && (
+        Object.keys(meta.grants).length ||
+        link?.expires > Date.now() ||
+        meta.hasInvites ||
+        (p.parent && meta.inherit && S.team.info.areas[page] && S.team.info.areas[page] !== 'mine')
+      ) ?
+        button('停止共享', () => makePrivate(p, meta.access, back), 'btn danger') : null,
       grow(), copy,
     ] }
   }, 'bl-share-dialog')

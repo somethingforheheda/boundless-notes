@@ -565,6 +565,7 @@ try {
     )
     assert.ok(latest.pages.sole.trash)
     assert.ok(!latest.pages.kept.trash && !latest.dbs[legacy.at(-1).db].trash)
+    assert.equal(latest.pages.kept.parent, null)
     await waitText(page, '#scroll .blocks', 'next sibling')
     assert.doesNotMatch(await current.innerText(), /hidden grandchild/)
   }
@@ -573,6 +574,7 @@ try {
   const undone = await saved(() => page.keyboard.press('Control+z'))
   assert.deepEqual(undone.pages.desk.blocks, hub.blocks)
   assert.ok(!undone.pages.sole.trash)
+  assert.equal(undone.pages.kept.parent, 'desk')
   await pick(/^选择内容块$/)
   await page.keyboard.press('Delete')
   await remove()

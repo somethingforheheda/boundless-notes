@@ -434,9 +434,10 @@ export function modal(children,opts={}){
   return box
 }
 export const modalHead=(title)=>div('modal-head',h('h2','',title),grow(),ib('x',L('关闭','Close'),closeModal))
-export function confirmAction(title,body,run,ok=L('确认','Confirm'),danger=false){
-  const submit=btn(null,ok,()=>{closeModal();const task=run();if(task?.catch)task.catch(fail)},danger?'btn danger-fill':'btn primary')
-  modal([modalHead(title),div('modal-body',body),div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),submit)],{width:410,title,focus:false})
+export function confirmAction(title,body,run,ok=L('确认','Confirm'),danger=false,cancel=null){
+  let confirmed=false
+  const submit=btn(null,ok,()=>{confirmed=true;closeModal();const task=run();if(task?.catch)task.catch(fail)},danger?'btn danger-fill':'btn primary')
+  modal([modalHead(title),div('modal-body',body),div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),submit)],{width:410,title,focus:false,close:()=>{if(!confirmed&&cancel)queueMicrotask(()=>{if(!isModal())cancel()})}})
 }
 export function promptText(title,initial,save,placeholder='',multiline=false){
   const field=multiline?h('textarea',{class:'input',value:initial,rows:5,placeholder}):input(initial,placeholder)

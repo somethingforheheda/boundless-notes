@@ -184,7 +184,7 @@ export function blockRemoval(doc,p,roots){
     if(b.type==='page'&&doc.pages[b.page]?.parent===p.id&&!doc.pages[b.page].trash)children.add(b.page)
     if(b.type==='database'&&doc.dbs[b.db]?.page===p.id&&!doc.dbs[b.db].trash)sources.set(b.db,b)
   }
-  const result={items,children:[],sources:[]}
+  const result={items,children:[],detached:[],sources:[]}
   if(!children.size&&!sources.size)return result
   const edges=new Map()
   function owner(id){
@@ -233,6 +233,8 @@ export function blockRemoval(doc,p,roots){
   const live=new Set([null])
   for(const src of live)for(const dst of edges.get(src)||[])live.add(dst)
   result.children=[...children].filter(id=>!live.has('p:'+id)).map(id=>doc.pages[id])
+  const remaining=new Set(p.blocks.filter(b=>!chosen.has(b)&&b.type==='page').map(b=>b.page))
+  result.detached=[...children].filter(id=>live.has('p:'+id)&&!remaining.has(id)).map(id=>doc.pages[id])
   result.sources=[...sources.values()].filter(b=>!live.has('d:'+b.db))
   return result
 }

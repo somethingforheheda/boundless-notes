@@ -893,8 +893,12 @@ def remove_tree(doc,p,index,stamp):
     children={b['page'] for b in run if b['type']=='page' and not b.get('linked') and pages.get(b['page'],{}).get('parent')==p['id']}
     sources={b['db']:b for b in run if b['type']=='database' and not b.get('linked') and dbs.get(b['db'],{}).get('page')==p['id']}
     kept=referenced_nodes(pages,dbs,children,sources,[doc.get('home'),*doc.get('favorites',[])])
+    remaining={b['page'] for b in entries if b['type']=='page' and b.get('page')}
     for key in children:
-        if ('page',key) not in kept and not pages[key].get('trash'):
+        if ('page',key) in kept:
+            if key not in remaining and not pages[key].get('trash'):
+                get_page(doc,key,write=True)['parent']=None
+        elif not pages[key].get('trash'):
             get_page(doc,key,write=True).update(trash=stamp,removedAt=index)
     for key,source in sources.items():
         if ('database',key) in kept:continue

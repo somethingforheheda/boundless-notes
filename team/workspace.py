@@ -435,32 +435,42 @@ def pinned_pages(db):
         yield prefs.get("home")
         yield from prefs.get("favorites", [])
     for r in db.execute(
-        "SELECT pid FROM links WHERE expires>? UNION SELECT pid FROM acl WHERE role>0 UNION SELECT pid FROM invites WHERE expires>?",
+        """SELECT pid FROM links WHERE expires>?
+           UNION SELECT a.pid FROM acl a WHERE a.role>0 AND (
+               a.subject='members'
+               OR EXISTS (SELECT 1 FROM users u WHERE u.id=a.subject AND u.disabled=0 AND u.kind!='anonymous')
+               OR EXISTS (SELECT 1 FROM spaces s WHERE s.id=a.subject)
+           )
+           UNION SELECT pid FROM invites WHERE expires>?""",
         (now(), now()),
     ):
         yield r[0]
 
 
-def keep_referenced(db, before, pending):
+def keep_referenced(s, before, pending):
     """Recheck block cascades against the whole workspace, including hidden inbound links."""
+    db = s.db
     pages, dbs = pending["pages"], pending["dbs"]
     if not any(v and v.get("trash") for group in (pages, dbs) for v in group.values()):
-        return
-    pp, dd = set(), set()
+        return False
+    pp, dd, removed_from = set(), set(), {}
     for pid, old in before.items():
         new = pages.get(pid)
         if not new or new.get("trash"):
             continue
         remaining = {b["id"] for b in new["blocks"]}
+        remaining_pages = {b["page"] for b in new["blocks"] if b["type"] == "page" and b.get("page")}
         for b in old["blocks"]:
             if b["id"] in remaining or b.get("linked"):
                 continue
             if b["type"] == "page" and (pages.get(b["page"]) or {}).get("trash"):
                 pp.add(b["page"])
+                if b["page"] not in remaining_pages:
+                    removed_from[b["page"]] = pid
             if b["type"] == "database" and (dbs.get(b["db"]) or {}).get("trash"):
                 dd.add(b["db"])
     if not pp and not dd:
-        return
+        return False
     all_pages = {k: load(v) for k, v in db.execute("SELECT id,data FROM pages")}
     all_dbs = {k: load(v) for k, v in db.execute("SELECT id,data FROM dbs")}
     for key, v in pages.items():
@@ -474,10 +484,20 @@ def keep_referenced(db, before, pending):
         if v is None:
             all_dbs.pop(key, None)
     protected = referenced_nodes(all_pages, all_dbs, pp, dd, pinned_pages(db))
+    detached = False
     for kind, key in protected:
         if kind == "page":
             pages[key].pop("trash", None)
             pages[key].pop("removedAt", None)
+            if (
+                removed_from.get(key)
+                and pages[key].get("parent") == removed_from[key]
+                and not pages[key].get("db")
+                and s.u.member
+                and s.role(key) == FULL
+            ):
+                pages[key]["parent"] = None
+                detached = True
         else:
             d = dbs[key]
             stamp = d.pop("trash")
@@ -485,6 +505,7 @@ def keep_referenced(db, before, pending):
             for p in pages.values():
                 if p and p.get("db") == key and p.get("trash") == stamp:
                     p.pop("trash")
+    return detached
 
 
 def save(s, m, *, strict=False):
@@ -585,7 +606,8 @@ def save(s, m, *, strict=False):
             else:
                 validate_db(d)
             pending[kind][key] = d
-    keep_referenced(db,before,pending)
+    if keep_referenced(s, before, pending):
+        policy = True
     parents = {i: r["parent"] for i, r in s.pages.items()}
     for key, d in pending["pages"].items():
         if d is None:
