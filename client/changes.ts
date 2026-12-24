@@ -145,3 +145,55 @@ export function textDifference(before: string, after: string): Token[] {
   put('same', a.slice(endA).join(''))
   return runs
 }
+
+
+export function describePageScope(
+  info: {
+    areas?: Record<string, string>
+    published?: Record<string, number>
+    spaces?: { id: string; name: string; kind: string }[]
+  } | null | undefined,
+  pageId: string,
+  now = Date.now(),
+) {
+  const published = (info?.published?.[pageId] || 0) > now
+  const area = info?.areas?.[pageId]
+  const space =
+    area && area !== 'mine' && area !== 'shared'
+      ? info?.spaces?.find((s) => s.id === area && s.kind === 'space')
+      : undefined
+  if (published) {
+    return {
+      pillIcon: 'globe',
+      shareIcon: 'globe',
+      text: '已公开',
+      tip: space ? '已发布到网络（所属团队空间：' + space.name + '）· 点击管理分享' : '已发布到网络 · 点击管理分享',
+      published: true,
+    }
+  }
+  if (space) {
+    return {
+      pillIcon: 'home',
+      shareIcon: 'people',
+      text: space.name,
+      tip: '所属团队空间：' + space.name + ' · 点击查看权限',
+      published: false,
+    }
+  }
+  if (area === 'shared') {
+    return {
+      pillIcon: 'people',
+      shareIcon: 'people',
+      text: '共享',
+      tip: '已与他人共享 · 点击管理分享',
+      published: false,
+    }
+  }
+  return {
+    pillIcon: 'lock',
+    shareIcon: 'lock',
+    text: '私人',
+    tip: '仅自己可见 · 点击共享',
+    published: false,
+  }
+}

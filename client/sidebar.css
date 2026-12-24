@@ -114,22 +114,23 @@
   padding-inline: 6px;
   gap: 4px;
 }
-.bl-space .side-page {
-  padding-inline-start: 20px !important;
+.bl-space {
+  --side-indent: 20px;
 }
-.bl-side-trash {
+.bl-side-utility {
   margin-top: 14px;
+}
+.bl-side-utility .bl-customize {
+  color: var(--muted);
 }
 .bl-nav-tools {
   gap: 4px;
   padding: 0 6px;
 }
-.bl-nav-settings .bl-customize {
-  margin-inline: 6px;
-  color: var(--muted);
-}
 .bl-nav-tools .nav-btn {
   flex: 1;
+  width: auto;
+  min-width: 0;
   gap: 6px;
   padding-inline: 8px;
   font-size: 13px;

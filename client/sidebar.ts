@@ -41,6 +41,7 @@ type Section = {
   pages?: Page[]
   entries?: (() => HTMLElement)[]
   empty?: string
+  emptyAction?: () => void
   open?: () => void
   add?: () => void
   tree?: boolean
@@ -479,11 +480,26 @@ function sectionData(key: string, nav: Navigation, options: Options): Section | 
       section.pages = nav.favorites
       section.empty = '点击页面右上角的星标即可收藏'
       break
-    case 'shared':
+    case 'shared': {
       section.pages = sharedPages(nav, options)
       section.tree = true
-      section.empty = '暂无共享页面'
+      const current = editing()
+      const canShare =
+        options.source !== 'others' &&
+        !S.team.public &&
+        !!current &&
+        !current.trash &&
+        !ai.inChatPage() &&
+        S.team.role(current) === 5 &&
+        state.canCreate
+      if (canShare) {
+        section.empty = '共享当前页面'
+        section.emptyAction = () => void share(current).catch(fail)
+      } else {
+        section.empty = '暂无共享页面'
+      }
       break
+    }
     case 'private':
       section.pages = nav.tree.filter(p => !state.areas[p.id] || state.areas[p.id] === 'mine')
       section.tree = true
@@ -584,7 +600,7 @@ function showSection(tab: Tab, key: string, nav: Navigation) {
   if (closed) return node
   const count = data.pages?.length ?? data.entries?.length ?? 0
   if (!count) {
-    const action = add || (key === 'spaces' ? open : undefined)
+    const action = data.emptyAction || add || (key === 'spaces' ? open : undefined)
     if (data.empty && action) node.append(btn('plus', data.empty, action, 'nav-btn dim-text', '', 15))
     else node.append(div('side-empty', data.empty || '暂无' + name))
     return node
@@ -641,14 +657,15 @@ export function sidebar(nav: Navigation) {
       if (section) list.append(section)
     }
     if (!list.children.length) list.append(btn('plus', '添加快捷方式或版块', customize, 'nav-btn dim-text'))
-    if (S.team.info.canCreate) list.append(btn('trash', '回收站', nav.trashView, 'nav-btn bl-side-trash'))
+    list.append(div('bl-side-utility',
+      S.team.info.canCreate ? btn('trash', '回收站', nav.trashView, 'nav-btn bl-side-trash') : null,
+      btn('settings', '自定义侧边栏', customize, 'nav-btn bl-customize', '', 18)))
     list.oncontextmenu = e => {
       if (e.defaultPrevented || (e.target as Element).closest('button,.side-page')) return
       stop(e)
       pop(e, [item('settings', '自定义侧边栏', customize)], { width: 200 })
     }
-    footer = div('bl-nav-settings', btn('settings', '自定义侧边栏', customize, 'nav-btn bl-customize', '', 18),
-      div('bl-nav-tools', S.team.settingsLinks()))
+    footer = div('bl-nav-settings', div('bl-nav-tools', S.team.settingsLinks()))
   }
   return {
     tabs: tabStrip(tab), list, footer,

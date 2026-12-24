@@ -1,6 +1,6 @@
 import { Sync } from './sync'
 import { paintMath } from './equations'
-import { privateCopy } from './changes'
+import { privateCopy, describePageScope } from './changes'
 import { S, title, editing, pageURL, locationFor, change } from '../public/state.js'
 import {
   h,
@@ -247,6 +247,21 @@ class Team extends Sync {
       btn('bulb', 'AI 与模型', () => this.ai.settings(), 'nav-btn', '', 19),
     ]
   }
+  pageScope(p: Page) {
+    return describePageScope(this.info, p.id)
+  }
+  barScope(p?: Page) {
+    if (!p || this.public || !this.info || this.ai.inChatPage()) return null
+    const scope = this.pageScope(p)
+    return btn(
+      scope.pillIcon,
+      span('truncate', scope.text),
+      () => share(p),
+      'btn bl-scope' + (scope.published ? ' bl-scope-public' : ''),
+      scope.tip,
+      14,
+    )
+  }
   bar(p: Page, menu: Function, fav: Function) {
     this.signal()
     const r = this.role(p)
@@ -267,8 +282,19 @@ class Team extends Sync {
         ),
       )
     if (r < 4) elements.push(span('bl-permission', labels[r]))
-    if (!this.public)
-      elements.push(btn(null, '分享', () => share(p), 'btn bl-share'))
+    if (!this.public) {
+      const scope = this.pageScope(p)
+      elements.push(
+        btn(
+          scope.shareIcon,
+          '分享',
+          () => share(p),
+          'btn bl-share' + (scope.published ? ' bl-share-public' : ''),
+          scope.tip,
+          15,
+        ),
+      )
+    }
     elements.push(ib('comment', '评论', () => comments(p)))
     elements.push(ib('link', '复制链接', () => copyText(pageURL(p)), 'desktop'))
     if (!this.public)

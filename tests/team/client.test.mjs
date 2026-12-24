@@ -6,7 +6,7 @@ import { validateDoc, types, layouts } from '../../public/model.js'
 import { icon, iconNames } from '../../public/icons.js'
 
 const bundled = await build({ entryPoints: ['client/changes.ts'], bundle: true, format: 'esm', write: false })
-const { softUndo, privateCopy, textDifference } = await import(
+const { softUndo, privateCopy, textDifference, describePageScope } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64')
 )
 
@@ -816,4 +816,234 @@ test('Codex setup prompts use only the chosen store, include no credentials and 
   }
   for (const bad of ['https://user:pass@host/mcp', url+'?token=123',url+'#token','https://host/s/key/mcp'])
     assert.throws(()=>codexPrompt('cli',bad))
+})
+
+
+test('describePageScope reflects private, shared, team space, and published states accurately', () => {
+  const now = 100000
+  const info = {
+    areas: { p1: 'mine', p2: 'shared', p3: 'sp1', p4: 'mine', p5: 'sp1', p6: 'mine' },
+    published: { p4: now + 60000, p5: now + 60000, p6: now - 1000 },
+    spaces: [
+      { id: 'sp1', name: '研发空间', kind: 'space' },
+      { id: 'g1', name: '前端组', kind: 'group' },
+    ],
+  }
+  assert.deepEqual(
+    { ...describePageScope(info, 'p1', now) },
+    { pillIcon: 'lock', shareIcon: 'lock', text: '私人', tip: '仅自己可见 · 点击共享', published: false },
+  )
+  assert.deepEqual(
+    { ...describePageScope(info, 'p2', now) },
+    { pillIcon: 'people', shareIcon: 'people', text: '共享', tip: '已与他人共享 · 点击管理分享', published: false },
+  )
+  assert.deepEqual(
+    { ...describePageScope(info, 'p3', now) },
+    { pillIcon: 'home', shareIcon: 'people', text: '研发空间', tip: '所属团队空间：研发空间 · 点击查看权限', published: false },
+  )
+  const pubPersonal = describePageScope(info, 'p4', now)
+  assert.equal(pubPersonal.pillIcon, 'globe')
+  assert.equal(pubPersonal.shareIcon, 'globe')
+  assert.equal(pubPersonal.text, '已公开')
+  assert.equal(pubPersonal.published, true)
+
+  const pubSpace = describePageScope(info, 'p5', now)
+  assert.equal(pubSpace.pillIcon, 'globe')
+  assert.equal(pubSpace.shareIcon, 'globe')
+  assert.equal(pubSpace.text, '已公开')
+  assert.equal(pubSpace.published, true)
+  assert.match(pubSpace.tip, /研发空间/)
+
+  // Expired public link falls back to private
+  const expired = describePageScope(info, 'p6', now)
+  assert.equal(expired.pillIcon, 'lock')
+  assert.equal(expired.published, false)
+})
+
+test('marquee drag does not crash when blurring activeElement inside the document', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { setupSelection } = await import('../../public/blocks.js')
+  const { S } = await import('../../public/state.js')
+
+  const makeTarget = () => {
+    const listeners = []
+    return {
+      listeners,
+      addEventListener(type, fn, opts) {
+        const capture = typeof opts === 'boolean' ? opts : !!opts?.capture
+        const signal = typeof opts === 'object' ? opts?.signal : undefined
+        const entry = { type, fn, capture, once: !!opts?.once }
+        listeners.push(entry)
+        signal?.addEventListener('abort', () => {
+          const i = listeners.indexOf(entry)
+          if (i >= 0) listeners.splice(i, 1)
+        })
+      },
+      removeEventListener(type, fn, opts) {
+        const capture = typeof opts === 'boolean' ? opts : !!opts?.capture
+        const i = listeners.findIndex((x) => x.type === type && x.fn === fn && x.capture === capture)
+        if (i >= 0) listeners.splice(i, 1)
+      },
+      dispatch(type, ev, phase = 'both') {
+        for (const entry of [...listeners]) {
+          if (entry.type !== type) continue
+          if (phase === 'capture' && !entry.capture) continue
+          if (phase === 'target' && entry.capture) continue
+          if (entry.once) this.removeEventListener(entry.type, entry.fn, entry.capture)
+          entry.fn(ev)
+        }
+      },
+    }
+  }
+
+  const origWin = globalThis.window
+  const origDoc = globalThis.document
+  const origSel = globalThis.getSelection
+  const origRaf = globalThis.requestAnimationFrame
+  const origCaf = globalThis.cancelAnimationFrame
+  const origTimeout = globalThis.setTimeout
+  const timers = []
+
+  const win = makeTarget()
+  const docTarget = makeTarget()
+  const removedBands = []
+  let createdBand = null
+
+  const makeEl = (tag, classes = []) => {
+    const set = new Set(classes)
+    const attrs = new Map()
+    const target = makeTarget()
+    return {
+      ...target,
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      style: {},
+      children: [],
+      isConnected: true,
+      scrollTop: 0,
+      classList: {
+        add: (...c) => c.forEach((x) => set.add(x)),
+        remove: (...c) => c.forEach((x) => set.delete(x)),
+        contains: (c) => set.has(c),
+      },
+      setAttribute: (k, v) => attrs.set(k, v),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      replaceChildren() {},
+      append(...nodes) {
+        this.children.push(...nodes)
+      },
+      remove() {
+        removedBands.push(this)
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+      contains: () => false,
+      getBoundingClientRect: () => ({ top: 0, bottom: 300, left: 0, right: 600, width: 600, height: 300 }),
+      hasPointerCapture: () => false,
+      setPointerCapture() {},
+      releasePointerCapture() {},
+    }
+  }
+
+  const scroller = makeEl('div', ['scroller'])
+  const docEl = makeEl('article', ['doc'])
+  docEl.dataset.doc = 'p1'
+  const blocksEl = makeEl('div', ['blocks'])
+  const firstBlock = makeEl('div', ['block'])
+  firstBlock.dataset.bid = 'b1'
+  firstBlock.getBoundingClientRect = () => ({ top: 100, bottom: 128, left: 40, right: 560, width: 520, height: 28 })
+  const richEl = makeEl('div', ['rich'])
+  blocksEl.children = [firstBlock]
+  docEl.querySelector = (sel) => (sel === '.blocks' ? blocksEl : null)
+  docEl.closest = (sel) => (sel === '.scroller' ? scroller : null)
+  richEl.closest = (sel) => {
+    if (sel === 'article[data-doc]') return docEl
+    if (sel === '.block[data-bid]') return firstBlock
+    if (sel === '.rich,.caption,.simple-edit') return richEl
+    return null
+  }
+  const activeTitle = makeEl('div', ['page-title'])
+  activeTitle.blur = () => {
+    // Real browsers fire capture-phase blur listeners on window when a descendant blurs.
+    win.dispatch('blur', { target: activeTitle }, 'capture')
+  }
+  docEl.contains = (node) => node === activeTitle || node === richEl
+
+  const formatEl = makeEl('div')
+  const popEl = makeEl('div')
+  const dialogEl = makeEl('div')
+  const bodyEl = makeEl('body')
+
+  globalThis.window = win
+  globalThis.getSelection = () => ({ removeAllRanges() {} })
+  globalThis.requestAnimationFrame = () => 1
+  globalThis.cancelAnimationFrame = () => {}
+  globalThis.setTimeout = (fn) => { timers.push(fn); return timers.length }
+  globalThis.document = {
+    ...docTarget,
+    activeElement: activeTitle,
+    body: bodyEl,
+    querySelector: (sel) => {
+      if (sel === '#format') return formatEl
+      if (sel === '#pop') return popEl
+      if (sel === '#dialog') return dialogEl
+      return null
+    },
+    querySelectorAll: () => [],
+    elementFromPoint: () => null,
+    createElement: (tag) => {
+      const el = makeEl(tag)
+      createdBand = el
+      return el
+    },
+  }
+
+  const prevDoc = S.doc
+  S.doc = { pages: { p1: { id: 'p1', blocks: [{ id: 'b1', type: 'text', html: '' }] } } }
+  try {
+    setupSelection()
+    docTarget.dispatch('pointerdown', {
+      isPrimary: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      target: richEl,
+      clientX: 120,
+      clientY: 112,
+    })
+    assert.doesNotThrow(() => {
+      docTarget.dispatch('pointermove', {
+        pointerId: 1,
+        buttons: 1,
+        clientX: 120,
+        clientY: 150,
+        cancelable: true,
+        isTrusted: false,
+        preventDefault() {},
+      })
+    })
+    assert.ok(createdBand, 'marquee band created after blur without aborting')
+    assert.ok(docEl.classList.contains('block-sweeping'))
+    // Only real window blur (target phase, non-capture) should cancel drag
+    win.dispatch('blur', { target: win }, 'target')
+    assert.equal(removedBands.length, 1)
+    assert.equal(removedBands[0], createdBand)
+    while (timers.length) timers.shift()()
+  } finally {
+    S.doc = prevDoc
+    globalThis.window = origWin
+    globalThis.document = origDoc
+    globalThis.getSelection = origSel
+    globalThis.requestAnimationFrame = origRaf
+    globalThis.cancelAnimationFrame = origCaf
+    globalThis.setTimeout = origTimeout
+  }
+
+  // Also ensure sidebar indent & inbox immediate render invariants remain intact
+  const sidebarCss = readFileSync('client/sidebar.css', 'utf8')
+  assert.match(sidebarCss, /--side-indent:\s*20px/)
+  assert.doesNotMatch(sidebarCss, /padding-inline-start:\s*20px\s*!important/)
+  const socialTs = readFileSync('client/social.ts', 'utf8')
+  assert.match(socialTs, /view\.content\.append\(filter,\s*list\)\s*\n\s*draw\(\)/)
 })

@@ -150,6 +150,7 @@ export async function inbox() {
     if (!list.childElementCount) list.append(div('bl-empty', icon('inbox', 28), sub('暂无新通知')))
   }
   view.content.append(filter, list)
+  draw()
   liveRefresh = async () => draw()
   view.pane.addEventListener('bl:closing', () => (liveRefresh = undefined))
   await refresh()

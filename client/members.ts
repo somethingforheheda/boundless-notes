@@ -214,7 +214,7 @@ async function openShare(p: Page, selected: string, initial: string) {
     return set('grant', { target: lookup.value, role: +permission.value })
   })
   grant.disabled = !lookup.value
-  const list = stack()
+  const list = div('bl-stack bl-share-list')
   for (const u of owners) list.append(row(avatar(u), flex(u.name), badge('页面所有者')))
   for (const [id, role] of Object.entries(meta.grants)) {
     if (id === 'members') continue
@@ -398,8 +398,31 @@ async function openShare(p: Page, selected: string, initial: string) {
           clip(location.origin + '/s/' + link.code + '/', '复制公开链接'),
           sub('当前链接 · ' + labels[link.role] + (expires ? ' · 截止 ' + prettyTime(link.expires, true) : ' · 长期有效')),
         )
+      } else if (!+level.value) {
+        settings.append(
+          div(
+            'bl-publish-hero',
+            div('bl-publish-art', icon('globe', 24)),
+            h('strong', '', '发布到网络'),
+            sub(
+              link
+                ? '原公开链接已过期。重新发布后，持有新链接的人无需登录即可查看「' + title(p) + '」。'
+                : '生成公开链接，持有链接的人无需登录即可查看「' + title(p) + '」，可随时调整权限或停止公开。',
+            ),
+            div(
+              'bl-publish-points',
+              div('bl-publish-point', icon('eye', 14), h('span', '', '默认仅可查看，也可在上方切换评论或编辑权限')),
+              div('bl-publish-point', icon('clock', 14), h('span', '', '支持设置有效期，以及是否包含子页面和数据库记录')),
+              div('bl-publish-point', icon('shield', 14), h('span', '', '正式公开前会先核对可见范围，随时可停止公开')),
+            ),
+            action('发布到网络', () => {
+              level.value = '1'
+              draw()
+              return submit()
+            }),
+          ),
+        )
       } else if (link) settings.append(sub('链接已过期。重新开启会生成新链接。'))
-      else if (!+level.value) settings.append(sub('选择访问级别并确认公开范围后，即可复制公开链接。'))
       if (+level.value) {
         const advanced = h('details', { class: 'bl-share-options', open: !live },
           h('summary', '', '链接选项'),

@@ -283,13 +283,14 @@ function beginMarquee(e){
         if(at===first||(!at&&y>=firstRect.top-3&&y<=firstRect.bottom+3))return
       }
       if(!doc.isConnected||S.drag)return finish(false)
-      started=true
       if(doc.contains(document.activeElement))document.activeElement.blur()
+      if(signal.aborted||!doc.isConnected||S.drag)return finish(false)
       getSelection()?.removeAllRanges()
       $('#format').replaceChildren()
       band=div('block-marquee')
       band.setAttribute('aria-hidden','true')
       document.body.append(band)
+      started=true
       doc.classList.add('block-sweeping')
       if(ev.isTrusted&&doc.isConnected)try{doc.setPointerCapture(pointer)}catch{}
     }
@@ -304,7 +305,8 @@ function beginMarquee(e){
     if(!started)return
     if(doc.hasPointerCapture(pointer))doc.releasePointerCapture(pointer)
     doc.classList.remove('block-sweeping')
-    band.remove()
+    band?.remove()
+    band=null
     for(const r of selected)r.el.classList.remove('block-picked')
     const guard=ev=>{if(ev.detail>0){ev.preventDefault();ev.stopImmediatePropagation()}}
     document.addEventListener('click',guard,{capture:true,once:true})
@@ -324,7 +326,7 @@ function beginMarquee(e){
   })
   listen(document,'pointercancel',ev=>{if(ev.pointerId===pointer)finish(false)})
   listen(doc,'lostpointercapture',ev=>{if(ev.pointerId===pointer&&ev.target===doc)finish(false)})
-  listen(window,'blur',cancelDrag)
+  window.addEventListener('blur',cancelDrag,{signal})
   listen(window,'resize',cancelDrag)
   listen(scroller,'scroll',refresh)
   listen(doc,'dragstart',ev=>{

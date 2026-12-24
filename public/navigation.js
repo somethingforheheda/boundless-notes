@@ -306,12 +306,13 @@ function sidePage(p,section,depth=0,tree=section==='tree'){
   const viewList=p.database?p.blocks[0]?.views||[]:[]
   const expandable=tree&&depth<=12&&(sub.length>0||viewList.length>0)
   const go=()=>S.navigate(p,{fromRecents:section==='recent'})
-  const arrow=btn(null,expandable?[span('normal-icon',pageIcon(p,18)),span('hover-arrow',icon(isOpen?'down':'right',14))]:pageIcon(p,18),()=>{
-    if(!expandable)return go()
-    pref.open=isOpen?pref.open.filter(id=>id!==p.id):[...pref.open,p.id]
-    preferences();renderSidebar()
-  },'side-ico',expandable?L('展开或收起','Toggle'):title(p))
-  const row=h('div',{class:'side-page'+(S.pageId===p.id&&!S.expanded?' active':'')+(expandable?' tree':''),style:{paddingLeft:(8+depth*18)+'px'},
+  const arrow=expandable
+    ?btn(null,[span('normal-icon',pageIcon(p,18)),span('hover-arrow',icon(isOpen?'down':'right',14))],()=>{
+      pref.open=isOpen?pref.open.filter(id=>id!==p.id):[...pref.open,p.id]
+      preferences();renderSidebar()
+    },'side-ico',L('展开或收起','Toggle'))
+    :h('span',{class:'side-ico','aria-hidden':'true'},pageIcon(p,18))
+  const row=h('div',{class:'side-page'+(S.pageId===p.id&&!S.expanded?' active':'')+(expandable?' tree':''),style:{paddingLeft:'calc(var(--side-indent, 8px) + '+(depth*18)+'px)'},
     draggable:!p.db&&!p.locked,'data-page':p.id,'data-motion-id':section+':'+p.id,oncontextmenu:e=>{stop(e);pageMenu(p,e,true)},onclick:go,
     ondragstart:e=>{S.drag={type:'page',id:p.id};e.dataTransfer.setData('text/plain',pageURL(p));e.dataTransfer.effectAllowed='move'},
     ondragend:()=>{S.drag=null},
@@ -337,7 +338,7 @@ function sidePage(p,section,depth=0,tree=section==='tree'){
       !p.locked&&!p.database?ib('plus',L('添加子页面','Add subpage'),()=>newNote(p),'tiny',16):null))
   if(!expandable||!isOpen)return row
   return [row,sub.map(child=>sidePage(child,section,depth+1,true)),
-    viewList.map(v=>h('button',{class:'nav-btn',style:{paddingLeft:(30+depth*18)+'px'},onclick:()=>{
+    viewList.map(v=>h('button',{class:'nav-btn',style:{paddingLeft:'calc(var(--side-indent, 8px) + '+(22+depth*18)+'px)'},onclick:()=>{
       pref.views[p.blocks[0].id]=v.id;preferences();S.navigate(p)
     }},icon('bullet',15),v.name))]
 }
@@ -413,7 +414,7 @@ export function renderBar(){
   toggle.onpointerleave=()=>clearTimeout(S.hoverTimer)
   const indicator=div('save-indicator')
   const back=history.state?.boundlessBack?ib('left',L('返回','Back'),()=>history.back(),'mobile-back'):null
-  $('#bar').replaceChildren(...[back,$('#workspace').classList.contains('closed')?toggle:null,crumbs,grow(),indicator,...topActions(p)].filter(Boolean))
+  $('#bar').replaceChildren(...[back,$('#workspace').classList.contains('closed')?toggle:null,crumbs,S.team?.barScope?.(p),grow(),indicator,...topActions(p)].filter(Boolean))
   updateStatus()
   S.team?.paint()
   document.title=(S.team?.ai.inChatPage()?'无界 AI':title(p))+' · '+workspaceName(S.doc)
