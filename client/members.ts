@@ -679,12 +679,19 @@ function memberPanel(tab: string, info: Data, extra: Data, pendingName?: string)
         button('保存', () => again('profile', { name: name.value })),
       ),
       line(),
-      field('当前密码', pw),
-      field('新密码', next),
-      button('修改密码并退出其他设备', async () => {
-        await send('password', { old: pw.value, password: next.value })
-        location.reload()
-      }),
+      h(
+        'details',
+        'bl-form-section',
+        h('summary', '', '修改密码'),
+        stack(
+          field('当前密码', pw),
+          field('新密码', next),
+          button('修改密码并退出其他设备', async () => {
+            await send('password', { old: pw.value, password: next.value })
+            location.reload()
+          }),
+        ),
+      ),
       line(),
       button('退出登录', () => t.logout(), 'btn danger', 'external'),
     )

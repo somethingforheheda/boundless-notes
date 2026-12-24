@@ -3,6 +3,7 @@ import { block } from '../public/model.js'
 import {
   h,
   div,
+  span,
   grow,
   field,
   input,
@@ -223,7 +224,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
   const repeatZone = a?.timeZone || zone
   const name = input(a?.name || '', '例如每周项目回顾')
   const description = input(a?.description || '', '一句话介绍擅长的任务')
-  const instr = elText(a?.instruction || '', '任务、输出格式和边界', 5)
+  const instr = elText(a?.instruction || '', '任务、输出格式和边界', 3)
   const customizeLook = () =>
     openAgentPortraitEditor(
       look.value(),
@@ -234,8 +235,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       },
       () => open(),
     )
-  let look = appearance(a?.avatar, customizeLook)
-  const portrait = div('', look.node)
+  const look = appearance(a?.avatar, customizeLook)
   const confirmTemplate = div('bl-tip')
   confirmTemplate.hidden = true
   const applyTemplate = (profile: (typeof profiles)[number]) => {
@@ -245,8 +245,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       name.value = profile.name
       description.value = profile.description
       instr.value = profile.instruction
-      look = appearance(profile.avatar, customizeLook)
-      portrait.replaceChildren(look.node)
+      look.set(profile.avatar)
     }
     if (name.value || description.value || instr.value) {
       confirmTemplate.replaceChildren(
@@ -342,6 +341,12 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
     'aria-label': '自动任务调用上限',
   })
   const enabled = check('启用自动运行，使用我自己的模型额度', !!a?.enabled)
+  const limits = stack(
+    field('24 小时模型请求上限', budget),
+    sub(
+      '自动任务只读你指定且有完全访问权限的来源，结果仅对你可见。只有你本人的操作能触发事件。一次运行可能调用多轮模型。',
+    ),
+  )
   function submitLabel() {
     return routine ? (enabled.querySelector('input').checked ? '保存并启用' : '保存为暂停') : '保存代理'
   }
@@ -411,6 +416,20 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
   const opts = stack(),
     sources = stack(),
     model = stack()
+  const sourceCount = span('bl-sub')
+  const sourceSection = h(
+    'details',
+    'bl-form-section',
+    h('summary', '', '来源与权限', sourceCount),
+    stack(sources, permissions, sharing),
+  )
+  const automation = span('bl-sub')
+  const modelSection = h(
+    'details',
+    'bl-form-section',
+    h('summary', '', routine ? '模型与运行上限' : '模型与自动运行', routine ? null : automation),
+    stack(model, routine ? limits : [row(flex('触发方式'), trigger), opts]),
+  )
   const deleteAgent = () =>
     confirmAction(
       routine ? '删除定时任务？' : '删除代理？',
@@ -429,16 +448,26 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       if (
         when === 'schedule' &&
         (!Number.isFinite(Date.parse(next.value)) || Date.parse(next.value) <= Date.now())
-      )
+      ) {
+        if (!routine) modelSection.open = true
+        next.focus()
         return toast('请选择将来的首次执行时间')
-      if (!pages.size && !dbs.size) return toast('请先选择任务来源')
+      }
+      if (!pages.size && !dbs.size) {
+        if (!routine) sourceSection.open = true
+        sources.querySelector('button')?.focus()
+        return toast('请先选择任务来源')
+      }
       if (
         [...pages].some(
           (pid) => !S.doc.pages[pid] || S.team.role(S.doc.pages[pid]) !== 5 || S.team.info.aiBlocked[pid],
         ) ||
         [...dbs].some((id) => !S.doc.dbs[id] || S.team.info.aiBlocked[S.doc.dbs[id].page])
-      )
+      ) {
+        if (!routine) sourceSection.open = true
+        sources.querySelector('button')?.focus()
         return toast('请移除受限来源，并选择你有完全访问权限的页面')
+      }
     }
     const saved = await ai('agent-save', {
       id: a?.id,
@@ -472,6 +501,9 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
     } else await settings('代理与任务')
   }
   function draw() {
+    const count = pages.size + dbs.size
+    sourceCount.textContent = count ? ' · 已选 ' + count + ' 项' : ''
+    automation.textContent = ' · ' + (opt.find(([key]) => key === trigger.value)?.[1] || '')
     opts.replaceChildren()
     if (trigger.value === 'schedule') {
       const timing = row(field('开始时间 · ' + zone, next), field('重复', interval))
@@ -503,14 +535,10 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
         ),
       )
     }
-    if (trigger.value !== 'manual')
-      opts.append(
-        enabled,
-        field('24 小时模型请求上限', budget),
-        sub(
-          '自动任务只读你指定且有完全访问权限的来源，结果仅对你可见。只有你本人的操作能触发事件。一次运行可能调用多轮模型。',
-        ),
-      )
+    if (trigger.value !== 'manual') {
+      opts.append(enabled)
+      if (!routine) opts.append(limits)
+    }
     sources.replaceChildren(
       row(
         flex(sub('已选 ' + pages.size + ' 页和 ' + dbs.size + ' 个数据库')),
@@ -559,18 +587,14 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       routine ? (a?.id ? '编辑定时任务' : '安排任务') : a?.id ? '编辑代理' : '新建代理',
       [
         ...(!routine
-          ? [portrait, templates, confirmTemplate]
+          ? [look.node, templates, confirmTemplate]
           : [sub('按计划读取所选来源，向你的私人对话和收件箱发送结果。')]),
-        field('名称', name),
-        routine ? null : field('简介', description),
+        routine
+          ? field('名称', name)
+          : div('bl-form-pair bl-agent-identity', field('名称', name), field('简介', description)),
         field(routine ? '每次执行的内容' : '指令', instr),
         a?.partialSource ? sub('临时选区、文件和受限页面不会自动加入定时任务。请核对下方的固定来源。') : null,
-        routine ? null : permissions,
-        sources,
-        routine ? null : sharing,
-        model,
-        routine ? null : row(flex('触发方式'), trigger),
-        opts,
+        ...(routine ? [sources, opts, modelSection] : [sourceSection, modelSection]),
         !routine && a?.subject ? sub('代理标识 · ' + a.subject) : null,
       ],
       [

@@ -364,12 +364,22 @@
   gap: 12px;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.bl-tab-modal .bl-tabs {
+  flex-wrap: wrap;
+  overflow: visible;
 }
 .bl-tab-content > * {
   flex-shrink: 0;
 }
+.bl-tab-content .line {
+  margin-inline: 0;
+}
 .bl-modal .field {
   min-width: 0;
+}
+.bl-modal .bl-row > .field {
   flex: 1;
 }
 .bl-modal .btn,
@@ -569,7 +579,7 @@
   .bl-modal .modal-body {
     padding-inline: 15px;
   }
-  .bl-modal .field {
+  .bl-modal .bl-row > .field {
     flex-basis: 115px;
   }
   .bl-modal .bl-row > .bl-select {
@@ -743,6 +753,11 @@
 .bl-sources .bl-inline {
   padding: 6px 9px;
   border-radius: 5px;
+  flex-shrink: 0;
+}
+.modal-body > .bl-sources {
+  max-height: none;
+  flex-shrink: 1;
 }
 .bl-sources .bl-inline:hover {
   background: var(--hover);
@@ -1825,22 +1840,60 @@
   flex-wrap: nowrap;
   gap: 3px;
 }
-.bl-profile-look,
-.bl-avatar-styles {
-  display: flex;
+.bl-profile-look {
+  display: grid;
+  grid-template:
+    'sample heading' auto
+    'sample choices' auto
+    'sample actions' auto
+    / auto minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 4px;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
+}
+.bl-avatar-sample {
+  grid-area: sample;
+}
+.bl-avatar-heading {
+  grid-area: heading;
 }
 .bl-avatar-styles {
+  grid-area: choices;
+  display: flex;
+  align-items: center;
   gap: 5px;
   flex-wrap: wrap;
 }
+.bl-form-section > summary {
+  cursor: pointer;
+  padding-block: 3px;
+  font-weight: 550;
+}
+.bl-form-section[open] > summary {
+  margin-bottom: 7px;
+}
+.bl-form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.bl-modal:has(.bl-agent-identity, .bl-routine-time) > .modal-body {
+  gap: 8px;
+}
+.bl-modal:has(.bl-routine-time):not(:has(.bl-agent-identity)) > .modal-body {
+  gap: 6px;
+}
+.bl-agent-identity > .field,
+.bl-agent-identity + .field,
+.bl-modal:has(.bl-routine-time):not(:has(.bl-agent-identity)) .field {
+  padding-block: 0;
+  gap: 3px;
+}
 .bl-avatar-actions {
+  grid-area: actions;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
   flex-wrap: wrap;
 }
 .bl-avatar-preview-btn {
@@ -1973,11 +2026,40 @@
     height: 30px;
   }
   .bl-profile-look {
-    gap: 10px;
+    grid-template-areas:
+      'sample heading'
+      'sample choices'
+      'actions actions';
+    column-gap: 7px;
   }
   .bl-profile-look .bl-avatar-sample .bl-agent-face {
     width: 54px;
     height: 54px;
+  }
+}
+@media (max-width: 360px) {
+  .bl-provider-address {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bl-avatar-choice {
+    padding: 2px;
+  }
+  .bl-avatar-choice .bl-agent-face {
+    width: 26px;
+    height: 26px;
+  }
+  .bl-avatar-actions {
+    gap: 4px;
+  }
+  .bl-avatar-actions .btn {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+  .bl-avatar-actions .ic {
+    display: none;
+  }
+  .bl-modal:has(.bl-agent-identity) > .modal-body {
+    padding-bottom: 14px;
   }
 }
 /* Attachments stay separate from the notebook upload queue. */

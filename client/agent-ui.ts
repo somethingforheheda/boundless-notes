@@ -57,67 +57,51 @@ export function face(key = 'dawn', size = 34) {
 export function appearance(initial = 'dawn', onCustomize?: () => void) {
   let value = resolveAgentAvatar(initial)
   const sample = div('bl-avatar-sample')
-  const options = div({ class: 'bl-avatar-styles', role: 'group', 'aria-label': '代理头像' })
-  const actions = div('bl-avatar-actions')
-  function show() {
-    const preview = onCustomize
-      ? btn(null, face(value, 68), onCustomize, 'bl-avatar-preview-btn', '自定义头像')
-      : face(value, 68)
-    sample.replaceChildren(preview)
-    options.replaceChildren(
-      ...quickLooks.map(([key, name]) => {
-        const choice = btn(
-          null,
-          face(key, 35),
-          () => {
-            value = key
-            show()
-            options.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true })
-          },
-          'bl-avatar-choice',
-          name,
-        )
-        choice.setAttribute('aria-pressed', String(key === value))
-        return choice
-      }),
-    )
-    const curStyle = (decodeLook(value) ? value[0] : 'a') as Style
-    const resetBtn = btn(
-      'undo',
-      '恢复默认',
+  const preview = onCustomize
+    ? btn(null, null, onCustomize, 'bl-avatar-preview-btn', '自定义头像')
+    : sample
+  preview.append(face(value, 68))
+  if (onCustomize) sample.append(preview)
+
+  const choices = quickLooks.map(([key, name]) => {
+    const choice = btn(null, face(key, 35), () => set(key), 'bl-avatar-choice', name)
+    choice.setAttribute('aria-pressed', String(key === value))
+    return choice
+  })
+  const options = div({ class: 'bl-avatar-styles', role: 'group', 'aria-label': '代理头像' }, choices)
+  const reset = btn('undo', '恢复默认', () => set('dawn'), 'btn small border', '恢复默认无界 AI 头像', 14)
+  reset.disabled = value === 'dawn'
+  const actions = div(
+    'bl-avatar-actions',
+    onCustomize ? btn('palette', '自定义头像', onCustomize, 'btn small border', '', 14) : null,
+    btn(
+      'shuffle',
+      '随机换一个',
       () => {
-        value = 'dawn'
-        show()
+        const current = decodeLook(value) ? value : presets.a[0]
+        set(encodeLook(randomLook(current), current[0] as Style, Math.random() >= 0.5))
       },
       'btn small border',
-      '恢复默认无界 AI 头像',
+      '',
       14,
-    )
-    resetBtn.disabled = value === 'dawn'
-    actions.replaceChildren(
-      onCustomize ? btn('palette', '自定义头像', onCustomize, 'btn small border', '', 14) : null,
-      btn(
-        'shuffle',
-        '随机换一个',
-        () => {
-          value = encodeLook(randomLook(decodeLook(value) ? value : presets.a[0]), curStyle, Math.random() >= 0.5)
-          show()
-        },
-        'btn small border',
-        '',
-        14,
-      ),
-      resetBtn,
-    )
+    ),
+    reset,
+  )
+  function set(next: string) {
+    const resolved = resolveAgentAvatar(next)
+    if (resolved === value) return
+    const previous = value
+    value = resolved
+    preview.replaceChildren(face(value, 68))
+    reset.disabled = value === 'dawn'
+    quickLooks.forEach(([key], i) => {
+      if (key === previous || key === value) choices[i].setAttribute('aria-pressed', String(key === value))
+    })
   }
-  show()
   return {
-    node: div('bl-profile-look', sample, div('bl-stack', h('strong', '', '头像'), options, actions)),
+    node: div('bl-profile-look', sample, h('strong', 'bl-avatar-heading', '头像'), options, actions),
     value: () => value,
-    set: (next: string) => {
-      value = resolveAgentAvatar(next)
-      show()
-    },
+    set,
   }
 }
 

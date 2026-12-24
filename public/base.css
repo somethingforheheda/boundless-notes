@@ -144,6 +144,10 @@ textarea.input{resize:vertical}
 .popover .head-row{display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;min-height:33px;padding:0 5px}
 .dim{position:fixed;inset:0;display:flex;justify-content:center;align-items:center;background:var(--veil);z-index:50;padding:16px}
 .modal{position:relative;width:620px;max-width:100%;max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;box-shadow:var(--big-shadow);border-radius:13px;outline:0}
+.modal:where(:has(> .modal-head + .modal-body)){display:flex;flex-direction:column;overflow:hidden}
+.modal:where(:has(> .modal-head + .modal-body)) > :is(.modal-head,.modal-foot){flex-shrink:0}
+.modal:where(:has(> .modal-head + .modal-body)) > .modal-body{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.modal-body.bl-stack > *{flex-shrink:0}
 .modal-head,.modal-foot{display:flex;align-items:center;padding:14px 17px;gap:7px}
 .modal-head h2{font-size:16px;font-weight:630;color:var(--fg)}
 .modal-body{padding:2px 20px 20px;line-height:1.6;overflow-wrap:anywhere}

@@ -323,7 +323,9 @@ export function provider(saved?: Data) {
     status = sub(''),
     list = div('bl-options bl-model-list'),
     find = input('', '搜索模型')
-  const panel = stack(find, list)
+  status.hidden = true
+  const modelsHeading = h('summary', '', '可用模型')
+  const panel = h('details', 'bl-form-section', modelsHeading, stack(find, list))
   let items: string[] = saved?.models || [],
     seq = 0,
     controller: AbortController | undefined
@@ -343,6 +345,7 @@ export function provider(saved?: Data) {
   function show() {
     list.replaceChildren()
     panel.hidden = !items.length
+    modelsHeading.textContent = '可用模型 · ' + items.length
     const matches = items.filter((x) => x.toLowerCase().includes(find.value.trim().toLowerCase()))
     for (const id of matches)
       list.append(
@@ -374,6 +377,7 @@ export function provider(saved?: Data) {
     }
   }
   function msg(value: string, err = false) {
+    status.hidden = !value
     status.className = err ? 'bl-error' : 'bl-sub'
     status.textContent = value
   }
@@ -384,6 +388,7 @@ export function provider(saved?: Data) {
     if (address) secret.value = ''
     model.value = ''
     items = []
+    panel.open = false
     find.value = ''
     get.disabled = false
     msg(
@@ -418,6 +423,7 @@ export function provider(saved?: Data) {
         const result = await ai('models', payload(), controller.signal)
         if (seq !== id) return
         items = result.models
+        panel.open = items.length > 0
         find.value = ''
         if (!items.includes(model.value)) model.value = ''
         msg(
@@ -526,8 +532,7 @@ export function provider(saved?: Data) {
   box(
     saved?.id ? '编辑供应商' : '添加模型供应商',
     [
-      field('名称', name),
-      field('Base URL', base),
+      div('bl-form-pair bl-provider-address', field('名称', name), field('Base URL', base)),
       path,
       field('API Key', secret),
       samples,
@@ -536,10 +541,12 @@ export function provider(saved?: Data) {
       model,
       status,
       panel,
-      line(),
-      sub('将所选模型设为默认'),
-      row(...Object.values(switches)),
-      sub('仅在支持语音转写的服务上选择语音用途。'),
+      h(
+        'details',
+        'bl-form-section',
+        h('summary', '', '默认模型用途'),
+        stack(row(...Object.values(switches)), sub('仅在支持语音转写的服务上选择语音用途。')),
+      ),
     ],
     [del, quiet('返回', () => settings()), grow(), test, save],
     514,
