@@ -154,8 +154,9 @@ function blockMenu(p,b,target,options={}){
   const presentation=editable&&richTypes.includes(b.type)?[
     submenu('refresh',L('转换为','Turn into'),()=>typeActions(p,b)),
     submenu('palette',L('区块颜色','Block color'),()=>colorList((c,bg)=>{
-      if(blockEditable(p,b))change(title(p),()=>{b.color=c;b.bg=bg},true,p)
-    })),
+      if(!blockEditable(p,b))return false
+      change(title(p),()=>{b.color=c;b.bg=!!c&&bg},true,p)
+    },{fg:b.bg?'':b.color||'',bg:b.bg?b.color||'':''})),
   ]:[]
   const editingActions=[
     item('link',L('复制区块链接','Copy block link'),()=>copyText(pageURL(p,{block:b.id}))),

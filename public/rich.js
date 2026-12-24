@@ -1,6 +1,6 @@
 import {S,change,typing,title} from './state.js'
 import {block,escapeText,safeURL,colors,pages,uid} from './model.js'
-import {$,$$,h,div,span,btn,ib,icon,item,label,input,grow,line,pos,pop,dismiss,tip,L,pref,stop,toast,pageIcon,append,promptText} from './ui.js'
+import {$,$$,h,div,span,btn,ib,icon,item,input,grow,line,pos,pop,dismiss,tip,L,pref,preferences,stop,toast,pageIcon,append,promptText} from './ui.js'
 
 const allowed=new Set(['B','I','STRONG','EM','S','DEL','STRIKE','U','CODE','MARK','A','SPAN','BR','SUB','SUP','FONT','KBD'])
 const skip=new Set(['SCRIPT','STYLE','META','FORM','BUTTON','OBJECT','SVG','IFRAME','TEMPLATE','LINK','HEAD','IMG','VIDEO','MATH','NOSCRIPT'])
@@ -184,6 +184,18 @@ export function wrapRange(el,range,tag,attrs={},text){
   const wrap=h(tag,attrs)
   if(text!=null){range.deleteContents();wrap.textContent=text}
   else wrap.append(range.extractContents())
+  if(attrs['data-mark']){
+    const background=wrap.classList.contains('bg-mark')
+    const mode=background?'bg-mark':'fg-mark'
+    for(const node of $$('[data-mark],[style],font[color]',wrap)){
+      if(node.hasAttribute('data-mark')&&node.classList.contains(mode)){
+        node.classList.remove(mode,'color-'+node.dataset.mark)
+        node.removeAttribute('data-mark')
+      }
+      node.style?.removeProperty(background?'background-color':'color')
+      if(!background)node.removeAttribute('color')
+    }
+  }
   range.insertNode(wrap)
   range.setStartAfter(wrap);range.collapse(true)
   restoreRange(range)
@@ -211,11 +223,56 @@ export function linkPrompt(el,range,anchor){
     dismiss();old.replaceWith(...old.childNodes);el.dispatchEvent(new Event('input'))
   },'btn small'),grow(),btn('link',L('完成','Done'),save,'btn primary')))],{focus:urlInput,width:310})
 }
-export function colorList(callback,includeBg=true){
-  const names=L(['灰色','棕色','橙色','黄色','绿色','蓝色','紫色','粉色','红色'],['Gray','Brown','Orange','Yellow','Green','Blue','Purple','Pink','Red'])
-  const row=bg=>div('color-list',colors.map((c,i)=>btn(null,span('','A'),()=>{dismiss();callback(c,bg)},'color-swatch color-'+c+(bg?' bg-mark':' fg-mark'),(bg?L('背景','Background'):L('文字','Text'))+' · '+names[i])))
-  return [item('refresh',L('默认颜色','Default color'),()=>callback('',false)),
-    label(L('文字','Text')),row(false),includeBg?[label(L('背景','Background')),row(true)]:null]
+export function colorList(callback,{fg,bg,reset=L('默认颜色','Default color'),format=false}={}){
+  const names=L(['灰色','棕色','橙色','黄色','绿色','蓝色','紫色','粉色','红色'],
+    ['Gray','Brown','Orange','Yellow','Green','Blue','Purple','Pink','Red'])
+  const name=color=>names[colors.indexOf(color)]
+  const caption=(color,background)=>color?(L(name(color)+(background?'背景':'文字'),
+    name(color)+(background?' background':' text'))):reset
+  const sample=(color,background)=>span({class:'palette-sample'+(color?' color-'+color:'')+(background?' palette-bg':''),'aria-hidden':'true'},
+    color?(background?'':'A'):format?icon('clearFormat',17):icon('undo',16))
+  const apply=(color,background)=>{
+    dismiss()
+    if(callback(color,background)!==false&&color){
+      pref.lastColor={color,background}
+      preferences()
+    }
+  }
+  const recent=colors.includes(pref.lastColor?.color)?pref.lastColor:null
+  let background=(!fg&&!!bg)||(!fg&&!bg&&recent?.background===true)
+  const grid=div({class:'palette-grid',role:'group'})
+  const toggle=div({class:'palette-modes',role:'group','aria-label':L('颜色类型','Color type')})
+  const modes=[btn(null,L('文字颜色','Text color'),()=>show(false),'palette-mode'),
+    btn(null,L('背景颜色','Background color'),()=>show(true),'palette-mode')]
+  toggle.append(...modes)
+  const recentButton=recent?btn(null,[
+    sample(recent.color,recent.background),span('palette-recent-name',caption(recent.color,recent.background)),
+    span('palette-recent-label',L('上次使用','Last used')),
+  ],()=>apply(recent.color,recent.background),'palette-recent',L('上次使用 · ','Last used · ')+caption(recent.color,recent.background)):null
+  function show(next){
+    background=next
+    modes.forEach((button,i)=>button.setAttribute('aria-pressed',String(Boolean(i)===background)))
+    grid.setAttribute('aria-label',background?L('背景颜色','Background color'):L('文字颜色','Text color'))
+    grid.replaceChildren(...['',...colors].map(color=>{
+      const swatch=btn(null,[sample(color,background),span('palette-swatch-name',color?name(color):
+        format?L('清除','Clear'):L('默认','Default'))],
+      ()=>apply(color,background),'palette-swatch',caption(color,background))
+      const selected=color?(background?bg:fg)===color:!format&&fg===''&&bg===''
+      swatch.setAttribute('aria-pressed',String(selected))
+      return swatch
+    }))
+  }
+  grid.addEventListener('keydown',e=>{
+    if(e.isComposing)return
+    const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-5,ArrowDown:5}[e.key]
+    if(!step)return
+    const list=[...grid.children],index=list.indexOf(e.target)
+    if(index<0)return
+    stop(e)
+    list[(index+step+list.length)%list.length].focus()
+  })
+  show(background)
+  return div('color-palette',toggle,grid,recentButton)
 }
 function selectionUI(){
   const root=$('#format')
@@ -240,10 +297,15 @@ function selectionUI(){
   bar.append(ib('link',tip(L('链接','Link'),'⌘ K'),(e,t)=>{const r=pos(t);root.replaceChildren();linkPrompt(el,range,r)}),
     ib('palette',L('颜色','Color'),(e,t)=>{
       const r=pos(t);root.replaceChildren()
+      const node=range.startContainer
+      const mark=kind=>node===range.endContainer&&(node.nodeType===1?node:node.parentElement)?.closest('[data-mark].'+kind)?.dataset.mark
       pop(r,colorList((c,bg)=>{
-        if(!c)return command(el,range,'removeFormat')
+        if(!el.isConnected||!el.contains(range.commonAncestorContainer))return false
+        el.focus({preventScroll:true})
+        if(!c){command(el,range,'removeFormat');return}
         wrapRange(el,range,'span',{'data-mark':c,class:'color-'+c+' '+(bg?'bg-mark':'fg-mark')})
-      }),{width:288})
+      },{fg:mark('fg-mark'),bg:mark('bg-mark'),reset:L('清除格式','Clear formatting'),format:true}),
+      {width:266,sheet:true,cls:'palette-pop'})
     }),
     b?ib('comment',L('添加评论','Comment'),()=>{root.replaceChildren();S.comments(p,b,range.toString())}):null)
   if(S.team?.selectionMenu({root,bar,p,b,el,range,rect})||!el.isContentEditable)return

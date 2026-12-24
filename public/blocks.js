@@ -127,7 +127,12 @@ export function selectBlocks(p,first,last=first,ids=null){
     ]:null,
     p.locked?null:ib('duplicate',L('创建副本','Duplicate'),()=>run(p,items,'duplicate')),
     ib('code',L('复制为 Markdown','Copy as Markdown'),()=>run(p,items,'copy')),
-    p.locked?null:[ib('palette',L('颜色','Color'),(e,t)=>pop(t,colorList((color,bg)=>run(p,items,b=>{b.color=color;b.bg=bg})),{width:288,above:true})),
+    p.locked?null:[ib('palette',L('颜色','Color'),(e,t)=>{
+      const first=items[0],same=items.every(b=>b.color===first.color&&!!b.bg===!!first.bg)
+      const active=same?{fg:first.bg?'':first.color||'',bg:first.bg?first.color||'':''}:undefined
+      pop(t,colorList((color,bg)=>run(p,items,b=>{b.color=color;b.bg=!!color&&bg}),active),
+        {width:266,above:true,sheet:true,cls:'palette-pop'})
+    }),
     ib('sortUp',L('上移','Move up'),()=>run(p,items,'up')),
     ib('sortDown',L('下移','Move down'),()=>run(p,items,'down')),
     ib('trash',L('删除','Delete'),()=>run(p,items,'delete'))],

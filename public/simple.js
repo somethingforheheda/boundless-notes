@@ -77,10 +77,12 @@ export function simpleTable(p,b,locked){
       if(!loss)return apply()
       confirmAction(L('合并单元格？','Merge cells?'),L('将保留左上角单元格的内容，清空其余所选单元格。可以撤销。','Keep the top-left cell and clear the other selected values. You can undo this.'),apply,L('合并','Merge'))
     }
-    const tint=()=>pop(anchor,colorList((color,bg)=>{
-      dismiss()
-      change(title(p),()=>colorCells(b,r,color,bg),true,p)
-    }),{width:288})
+    const tint=()=>{
+      const current=b.cellColors?.[cellKey(r.top,r.left)]
+      const active=multipleCells(r)?undefined:{fg:current?.fg||'',bg:current?.bg||''}
+      pop(anchor,colorList((color,bg)=>change(title(p),()=>colorCells(b,r,color,bg),true,p),active),
+        {width:266,sheet:true,cls:'palette-pop'})
+    }
     pop(anchor,[label((r.bottom-r.top+1)+' × '+(r.right-r.left+1)),
       canMerge?item('table',L('合并单元格','Merge cells'),merge):null,
       merged?item('table',L('取消合并','Unmerge cells'),()=>change(title(p),()=>unmergeCells(b,r),true,p)):null,
