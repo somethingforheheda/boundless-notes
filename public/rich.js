@@ -247,6 +247,10 @@ function selectionUI(){
     }),
     b?ib('comment',L('添加评论','Comment'),()=>{root.replaceChildren();S.comments(p,b,range.toString())}):null)
   if(S.team?.selectionMenu({root,bar,p,b,el,range,rect})||!el.isContentEditable)return
+  if(b)bar.append(ib('more',L('区块操作','Block actions'),(e,t)=>S.blockMenu(p,b,t,{
+    selection:{text:range.toString()},
+    close:reason=>{if(reason==='escape'&&el.isConnected){el.focus({preventScroll:true});restoreRange(range)}}
+  })))
   root.append(bar)
   const w=pos(bar).width
   bar.style.left=Math.max(5,Math.min(innerWidth-w-5,rect.left+(rect.width-w)/2))+'px'

@@ -31,6 +31,8 @@ import { comments, inbox, reminder, refresh, unread, counts, paintQuotes } from 
 import { assistant } from './assistant'
 import { cfg } from './ai-config'
 import { label } from '../public/ui.js'
+import { plain } from '../public/rich.js'
+import type { Selection } from './inline'
 
 class Team extends Sync {
   history = historyPage
@@ -57,6 +59,7 @@ class Team extends Sync {
   private followedBlock = ''
   private rosters = new WeakMap<HTMLElement, string>()
   private lastEditCache?: { page: string; revision: number; request: Promise<Data | undefined> }
+  private blockEditCache?: { page: string; block: string; revision: number; request: Promise<Data | undefined> }
   mentionItems(p: Page, q: string, select: (who: Data) => void) {
     if (this.public) return []
     const match = (s: string) => s.toLowerCase().includes(q)
@@ -451,6 +454,21 @@ class Team extends Sync {
     this.lastEditCache = { page: p.id, revision, request }
     return request
   }
+  async blockLastEdit(p: Page, b: Block) {
+    if (this.public || this.role(p) !== 5 || S.status !== 'saved') return
+    const revision = this.versions.pages[p.id]
+    if (!revision) return
+    const cached = this.blockEditCache
+    if (cached?.page === p.id && cached.block === b.id && cached.revision === revision) return cached.request
+    const request: Promise<Data | undefined> = send('history', { page: p.id, block: b.id })
+      .then(({ edit }) => (edit?.pageRev === revision && this.versions.pages[p.id] === revision ? edit : undefined))
+      .catch(() => {
+        if (this.blockEditCache?.request === request) this.blockEditCache = undefined
+        return undefined
+      })
+    this.blockEditCache = { page: p.id, block: b.id, revision, request }
+    return request
+  }
   restrictedMenu(p: Page, t: HTMLElement, footer: HTMLElement) {
     if (!this.public && this.role(p) >= 4) return false
     pop(
@@ -513,8 +531,14 @@ class Team extends Sync {
       { sheet: true, width: 236 },
     )
   }
-  blockItems(p: Page, b: Block) {
-    return this.public ? null : this.ai.blockItems(p, b)
+  blockItems(p: Page, b: Block, selection?: Selection) {
+    const text = selection?.text || ''
+    const quote = text || (typeof b.html === 'string' ? plain(b.html) : '')
+    const collaboration = this.role(p) < 2 ? [] : [
+      item('comment', '评论', () => comments(p, b, text, '', false, selection?.offset)),
+      ...(quote ? [item('pen', '编辑建议', () => comments(p, b, quote, '', true, selection?.offset ?? 0))] : []),
+    ]
+    return { collaboration, ai: this.public ? [] : this.ai.blockItems(p, b, selection) }
   }
   onText(...args: any[]) {
     return !this.public && this.ai.onText(...args)

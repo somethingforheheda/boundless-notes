@@ -11,6 +11,7 @@ import {
   label,
   line,
   pop,
+  submenu,
   stop,
   toast,
   copyText,
@@ -666,6 +667,7 @@ export function selection({ root, bar, p, b, el, range, rect }: Data) {
             },
             'btn small',
           ),
+      ib('more', '区块操作', (_: unknown, target: HTMLElement) => S.blockMenu(p, b, target, { selection: sel })),
     )
     node.onmousedown = (e: MouseEvent) => e.preventDefault()
     root.append(node)
@@ -683,24 +685,28 @@ export function selection({ root, bar, p, b, el, range, rect }: Data) {
   const reset = () => root.replaceChildren()
   const cmd = (name: string) => {
     reset()
-    if (el.isConnected && restoreRange(range)) document.execCommand(name)
+    if (!el.isConnected) return
+    el.focus({ preventScroll: true })
+    if (restoreRange(range)) document.execCommand(name)
   }
   color.replaceChildren(icon('font', 17))
   color.classList.add('bl-font')
-  const more = ib('more', '更多格式', (_: unknown, t: HTMLElement) =>
-    pop(
-      t,
-      [
-        item('duplicate', '复制选区', () => {
-          reset()
-          void copyText(sel.text)
-        }),
+  const more = ib('more', '区块操作', (_: unknown, target: HTMLElement) =>
+    S.blockMenu(p, b, target, {
+      selection: sel,
+      close: (reason: string) => {
+        if (reason === 'escape' && el.isConnected) {
+          el.focus({ preventScroll: true })
+          restoreRange(range)
+        }
+      },
+      format: [
+        item('duplicate', '复制选区', () => copyText(sel.text)),
         item('superscript', '上标', () => cmd('superscript')),
         item('subscript', '下标', () => cmd('subscript')),
         item('unlink', '移除链接', () => cmd('unlink')),
       ],
-      { width: 185 },
-    ),
+    }),
   )
   const format = div(
     'bl-format-row',
@@ -840,18 +846,19 @@ export function selection({ root, bar, p, b, el, range, rect }: Data) {
   })
   return true
 }
-export function blockItems(p: Page, b: Block) {
-  if (!supported.includes(b.type)) return []
+export function blockItems(p: Page, b: Block, selection?: Selection) {
+  if (!supported.includes(b.type) || S.team.info.aiBlocked[p.id]) return []
+  const source = selection ?? selected(p, [b])
+  const availableSkills = skills()
   return [
-    item('bulb', '使用 AI 编辑', () => writer(selected(p, [b]))),
-    item('grid', '技能', (_: unknown, t: HTMLElement) =>
-      pop(
-        t,
-        skills().map((s) => item('bulb', s.name, () => writer(selected(p, [b]), s.id, '', true))),
-        { width: 224, sheet: true },
-      ),
-    ),
-  ]
+    item('boundlessAI', '问无界 AI', () => S.team.ai.chat(source)),
+    item('pen', '使用 AI 编辑', () => writer(source)),
+    availableSkills.length
+      ? submenu('grid', '技能', () =>
+          availableSkills.map((s) => item('bulb', s.name, () => writer(source, s.id, '', true))),
+        )
+      : null,
+  ].filter(Boolean)
 }
 export function multi(p: Page, items: Block[]) {
   if (!items.some((b) => supported.includes(b.type))) return toast('请选择文字内容')

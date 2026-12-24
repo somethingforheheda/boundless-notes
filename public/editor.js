@@ -1,6 +1,6 @@
 import {S,change,typing,title,page,editing,locationFor,pageURL,locked} from './state.js'
 import {workspaceName,newPage,block,pages,children,ancestors,trashed,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
-import {$,$$,h,div,span,grow,append,btn,ib,icon,input,field,select,toggle,label,item,line,note,checkbox,pageIcon,pop,hasPop,dismiss,pos,modal,modalHead,closeModal,confirmAction,promptText,copyText,toast,fail,tip,L,pref,preferences,stop,focusSoon} from './ui.js'
+import {$,$$,h,div,span,grow,append,btn,ib,icon,input,field,select,toggle,label,item,line,note,checkbox,pageIcon,pop,submenu,closeFlyout,hasPop,dismiss,pos,modal,modalHead,closeModal,confirmAction,promptText,copyText,toast,fail,tip,L,pref,preferences,stop,focusSoon,prettyTime} from './ui.js'
 import {cleanHTML,fillRich,plain,textHTML,saveRange,restoreRange,insertRich,wrapRange,splitAt,caret,offsetOf,parseMarkdown,colorList,linkPrompt,setupRich} from './rich.js'
 import {simpleTable,simpleData} from './simple.js'
 import {parseDelimited} from './model.js'
@@ -74,6 +74,7 @@ function addText(p,idx,depth=0){
 function removeBlock(p,b){
   removeBlocks(p,[b],true)
 }
+const blockEditable=(p,b)=>S.doc.pages[p.id]===p&&p.blocks.includes(b)&&!p.locked&&!p.database&&(!S.team||S.team.canEdit(p))
 function cloneBlocks(p,run){
   const groups=new Map()
   return run.map(x=>{
@@ -99,7 +100,7 @@ function cloneBlocks(p,run){
     })
 }
 function duplicateBlock(p,b){
-  if(p.locked)return
+  if(!blockEditable(p,b))return
   let copy
   change(title(p),()=>{
     const run=subtree(p,b),copies=cloneBlocks(p,run)
@@ -108,8 +109,12 @@ function duplicateBlock(p,b){
   focusBlock(p,copy)
 }
 function moveBlock(p,b){
+  if(!blockEditable(p,b))return
+  const canMoveTo=dest=>dest&&S.doc.pages[dest.id]===dest&&!dest.locked&&!dest.database&&dest.id!==p.id&&
+    (!S.team||S.team.canEdit(dest))&&!ancestors(S.doc,dest.id).some(x=>
+      subtree(p,b).some(y=>y.type==='page'&&y.page===x.id||y.type==='database'&&!y.linked&&y.db===x.db))
   S.pickPage(L('移动到','Move to'),dest=>{
-    if(!dest)return
+    if(!blockEditable(p,b)||!canMoveTo(dest))return
     change(title(dest),()=>{
       const run=subtree(p,b)
       p.blocks.splice(p.blocks.indexOf(b),run.length)
@@ -124,36 +129,96 @@ function moveBlock(p,b){
       }
       dest.blocks.push(...run);p.updated=Date.now()
     },true,dest)
-  },dest=>!dest.locked&&!dest.database&&dest.id!==p.id&&!ancestors(S.doc,dest.id).some(x=>
-    subtree(p,b).some(y=>y.type==='page'&&y.page===x.id||y.type==='database'&&!y.linked&&y.db===x.db)))
+  },canMoveTo)
 }
 function asType(p,b,type){
-  if(!richTypes.includes(type))return
+  if(!richTypes.includes(type)||b.type===type||!blockEditable(p,b))return
   change(title(p),()=>{b.type=type;if(type==='todo')b.checked=false;if(type==='callout')b.emoji=b.emoji||'💡'},true,p)
   focusBlock(p,b)
 }
-function convert(p,b,target){
-  pop(target,[label(L('转换为','Turn into')),...richTypes.map(type=>{
+function typeActions(p,b){
+  return richTypes.map(type=>{
     const [ic,zh,en]=blockTypes[type]
     return item(ic,L(zh,en),()=>asType(p,b,type),b.type===type?icon('check',16):null)
-  })],{width:212})
+  })
 }
-function blockMenu(p,b,target){
-  const r=pos(target)
-  pop(r,[
-    S.team?.blockItems(p,b),
-    item('checkSquare',L('选择内容块','Select block'),()=>S.selectBlocks(p,b)),
-    richTypes.includes(b.type)?[item('refresh',L('转换为','Turn into'),()=>convert(p,b,r),icon('right',14)),
-      item('palette',L('颜色','Color'),()=>pop(r,colorList((c,bg)=>change(title(p),()=>{b.color=c;b.bg=bg},true,p)),{width:286}),icon('right',14)),line()]:null,
-    item('link',L('复制块链接','Copy link to block'),()=>copyText(pageURL(p,{block:b.id}))),
+function convert(p,b,target){
+  pop(target,[label(L('转换为','Turn into')),typeActions(p,b)],{width:212})
+}
+function blockMenu(p,b,target,options={}){
+  const editable=blockEditable(p,b)
+  const text=plain(b.html||'')||(b.cells||[]).flat().map(plain).join(' ')
+  const quoted=options.selection
+  const team=S.team?.blockItems(p,b,quoted)
+  const kind=blockTypes[b.type]
+  const presentation=editable&&richTypes.includes(b.type)?[
+    submenu('refresh',L('转换为','Turn into'),()=>typeActions(p,b)),
+    submenu('palette',L('区块颜色','Block color'),()=>colorList((c,bg)=>{
+      if(blockEditable(p,b))change(title(p),()=>{b.color=c;b.bg=bg},true,p)
+    })),
+  ]:[]
+  const editingActions=[
+    item('link',L('复制区块链接','Copy block link'),()=>copyText(pageURL(p,{block:b.id}))),
+    editable?item('duplicate',L('创建副本','Duplicate'),()=>duplicateBlock(p,b)):null,
+    editable?item('corner',L('移动到','Move to'),()=>moveBlock(p,b)):null,
+    editable?item('trash',L('删除区块','Delete block'),()=>{if(blockEditable(p,b))removeBlock(p,b)},null,'danger'):null,
+  ].filter(Boolean)
+  const collaboration=team?.collaboration??[item('comment',L('添加评论','Comment'),()=>comments(p,b,quoted?.text))]
+  const ai=team?.ai??[]
+  const extra=[
+    ...(options.format??[]),
+    !p.database?item('checkSquare',L('选择内容块','Select block'),()=>S.selectBlocks(p,b)):null,
     S.store.private?item('id',L('复制内容块 ID','Copy block ID'),()=>copyText(b.id)):null,
-    item('duplicate',L('创建副本','Duplicate'),()=>duplicateBlock(p,b),'⌘ D'),
-    item('corner',L('移动到','Move to'),()=>moveBlock(p,b)),
-    item('comment',L('添加评论','Comment'),()=>comments(p,b)),
-    b.columns?item('text',L('取消分栏','Remove columns'),()=>change(title(p),()=>{for(const x of p.blocks)if(x.columns===b.columns)delete x.columns},true,p)):null,
-    item('trash',L('删除','Delete'),()=>removeBlock(p,b),null,'danger'),
-    b.html?[line(),note([...plain(b.html)].length+L(' 个字符',' characters'))]:null
-  ],{width:218,align:'right',sheet:true})
+    editable&&b.columns?item('text',L('取消分栏','Remove columns'),()=>{
+      if(blockEditable(p,b))change(title(p),()=>{for(const x of p.blocks)if(x.columns===b.columns)delete x.columns},true,p)
+    }):null,
+  ].filter(Boolean)
+  const groups=[presentation,editingActions,collaboration,ai].filter(items=>items.length)
+  const actions=[...groups.flat(),...extra]
+  const body=div('block-menu-actions')
+  const searchBox=input('',L('搜索区块操作…','Search block actions…'),draw,{autocomplete:'off'})
+  const meta=div('block-menu-meta')
+  const activity=span('block-menu-date')
+  const locale=L('zh-CN','en-US')
+  const chars=[...text.replace(/\s/g,'')].length
+  const words=Intl.Segmenter?[...new Intl.Segmenter(locale,{granularity:'word'}).segment(text)].filter(x=>x.isWordLike).length:
+    text.trim().split(/\s+/).filter(Boolean).length
+  if(chars)meta.append(span('',L(words+' 个词 · '+chars+' 个字符',words+' words · '+chars+' characters')))
+  if(S.team?.blockLastEdit&&S.team.role(p)===5&&!S.team.public){
+    const edit=div('block-menu-edit',span('',L('区块上次编辑','Block last edited')),activity)
+    edit.hidden=true
+    meta.prepend(edit)
+    void S.team.blockLastEdit(p,b).then(info=>{
+      if(!info||!activity.closest('#pop'))return
+      activity.textContent=[info.name,prettyTime(info.stamp,true)].filter(Boolean).join(' · ')
+      edit.hidden=false
+      menu?.reposition()
+    })
+  }
+  let menu
+  function draw(){
+    closeFlyout(false,true)
+    body.replaceChildren()
+    actions.forEach(node=>node.classList.remove('current'))
+    const q=searchBox.value.trim().toLocaleLowerCase(locale)
+    if(q){
+      const matches=actions.filter(node=>node.textContent.toLocaleLowerCase(locale).includes(q))
+      append(body,matches.length?matches:note(L('没有找到操作','No matching actions')))
+      matches[0]?.classList.add('current')
+    }else{
+      groups.forEach((items,i)=>append(body,i?line():null,items))
+      if(extra.length)append(body,line(),submenu('more',L('更多区块选项','More block options'),()=>extra))
+    }
+    menu?.reposition()
+  }
+  draw()
+  menu=pop(target,[
+    div('block-menu-head',kind?icon(kind[0],15):icon('paragraph',15),span('',kind?L(kind[1],kind[2]):L('区块操作','Block actions'))),
+    div('page-menu-search',icon('search',15),searchBox),
+    body,
+    meta,
+  ],{width:278,align:'right',sheet:true,cls:'block-menu',focus:innerWidth>680?searchBox:null,close:options.close})
+  menu.setAttribute('aria-label',L('区块操作','Block actions'))
 }
 function putBlock(p,b,next,opts={}){
   const replace=opts.replace||b.type==='text'&&!plain(b.html)&&!opts.below
@@ -894,7 +959,7 @@ export function documentView(p,peek=false){
 export function setupEditor(){
   setupRich()
   setupSelection()
-  Object.assign(S,{convert,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions})
+  Object.assign(S,{convert,blockMenu,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions})
   document.addEventListener('paste',e=>{
     if(e.defaultPrevented||e.target.closest('input,textarea,[contenteditable],#dialog,#pop,.db-cell')||!e.clipboardData?.files?.length)return
     const p=editing()

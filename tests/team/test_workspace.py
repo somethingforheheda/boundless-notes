@@ -109,6 +109,29 @@ def test_public_share_hands_off_only_to_an_account_with_page_access(server):
     assert mode(member, page=pid)["pageAccess"] is False
 
 
+def test_block_last_edit_ignores_later_changes_to_the_page(server):
+    app, owner, _ = server
+    state = post(owner, "sync")
+    pid = state["doc"]["home"]
+    page = state["doc"]["pages"][pid]
+    block = page["blocks"][0]
+    block["html"] = "Block edit"
+    state = commit(owner, state, {pid: page})
+    latest = post(owner, "history", page=pid, latest=True)["history"][0]
+
+    page["title"] = "Later page title"
+    state = commit(owner, state, {pid: page})
+    edit = post(owner, "history", page=pid, block=block["id"])["edit"]
+    assert edit == {
+        "name": latest["name"],
+        "stamp": latest["stamp"],
+        "pageRev": state["versions"]["pages"][pid],
+    }
+    assert post(owner, "history", page=pid, block="not-present")["edit"] is None
+    guest = add(app, owner, "block-reviewer", "guest", pid, 2)
+    post(guest, "history", 403, page=pid, block=block["id"])
+
+
 def test_guest_upload_switch_and_ranges(server):
     app, c, _ = server
     a = post(c, "sync")

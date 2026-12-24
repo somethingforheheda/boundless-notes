@@ -50,7 +50,7 @@ from .permissions import move_preview, preview, public_preview
 from .portraits import read_photo, save_portrait
 from .social import comments, inbox
 from .tools import call_tool
-from .workspace import history, save, seed, snapshot
+from .workspace import block_last_edit, history, save, seed, snapshot
 
 STATIC = Path(__file__).resolve().parent / "static"
 ENTRY = (
@@ -421,6 +421,8 @@ def dispatch(site, r, m):
                 result.update(details(updated))
             return result
         if cmd == "history":
+            if "block" in m:
+                return dict(edit=block_last_edit(s, m.get("page"), m["block"]))
             return dict(
                 history=history(s, m.get("page"), m.get("rev"), limit=1 if m.get("latest") is True else 200)
             )

@@ -827,3 +827,36 @@ def history(s, pid, rev=None, limit=200):
             (pid, limit),
         )
     ]
+
+
+def block_last_edit(s, pid, bid):
+    """Return a block's edit only when the retained snapshots show the change."""
+    need(not s.u.public and s.role(pid) == FULL)
+    need(ident(bid), "区块标识无效", 422)
+    revisions = s.db.execute(
+        """SELECT v.rev,v.data,e.stamp,u.name FROM versions v JOIN events e ON e.rev=v.rev
+           LEFT JOIN users u ON u.id=e.uid WHERE v.kind='pages' AND v.id=?
+           ORDER BY v.rev DESC LIMIT 24""",
+        (pid,),
+    )
+    edit = None
+    page_rev = None
+    remaining = 12 << 20
+    for row in revisions:
+        if row["data"] is None:
+            return edit
+        decoded = zlib.decompressobj()
+        data = decoded.decompress(row["data"], remaining + 1)
+        remaining -= len(data)
+        if remaining < 0 or not decoded.eof:
+            return None
+        block = next((b for b in load(data)["blocks"] if b["id"] == bid), None)
+        if edit is None:
+            if block is None:
+                return None
+            selected = block
+            page_rev = row["rev"]
+        elif block != selected:
+            return edit
+        edit = dict(stamp=row["stamp"], name=row["name"], pageRev=page_rev)
+    return None

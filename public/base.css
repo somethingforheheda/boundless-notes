@@ -129,6 +129,12 @@ textarea.input{resize:vertical}
 .page-menu-search .input{min-width:0;min-height:30px;border:0;box-shadow:none;background:transparent;padding:4px 0}
 .page-menu-meta{display:grid;gap:3px;padding:5px 8px 6px;line-height:1.35;overflow-wrap:anywhere}
 .page-menu-date{font-size:13px;color:var(--muted)}
+.block-menu-head{display:flex;align-items:center;gap:7px;padding:5px 8px 3px;color:var(--muted);font-size:12px}
+.block-menu-actions>.item{min-height:30px}
+.block-menu-actions>.line{margin:3px 5px}
+.block-menu-meta{display:grid;gap:3px;margin:5px 5px 0;padding:7px 4px 4px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;line-height:1.4}
+.block-menu-meta:not(:has(> :not([hidden]))){display:none}
+.block-menu-edit:not([hidden]){display:flex;flex-wrap:wrap;gap:2px 8px}
 [data-panel-lock]{overflow:hidden!important}
 [data-panel-lock=gutter]{scrollbar-gutter:stable}
 .popover:has(> :is(.menu-scroll,.bl-options,.emoji-grid,.rules-list)),.popover.quick-pop,.quick-pop>.quick-body{display:flex;flex-direction:column;min-height:0}
