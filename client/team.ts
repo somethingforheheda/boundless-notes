@@ -1,7 +1,7 @@
 import { Sync } from './sync'
 import { paintMath } from './equations'
 import { privateCopy } from './changes'
-import { S, title, editing, pageURL, change } from '../public/state.js'
+import { S, title, editing, pageURL, locationFor, change } from '../public/state.js'
 import {
   h,
   div,
@@ -330,7 +330,7 @@ class Team extends Sync {
   openAsAccount(p: Page) {
     // Open a separate, authenticated workspace. Never forward the link code,
     // anonymous session, draft contents, or any model settings to the new tab.
-    window.open('/#/' + encodeURIComponent(p.id), '_blank', 'noopener,noreferrer')
+    window.open('/' + locationFor(p, { from: 'share' }), '_blank', 'noopener,noreferrer')
   }
   nickname() {
     promptText('访客昵称', this.info.user.name.replace(/^访客·?/, ''), async (name: string) => {

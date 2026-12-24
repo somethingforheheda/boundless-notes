@@ -73,6 +73,42 @@ def test_public_isolation(server):
     assert g.get(path + "/").status_code == 410
 
 
+def test_public_share_hands_off_only_to_an_account_with_page_access(server):
+    app, owner, _ = server
+    state = post(owner, "sync")
+    pid = state["doc"]["home"]
+    child = api.make_page("Shared child", pid)
+    unrelated = api.make_page("Unrelated page")
+    parent = state["doc"]["pages"][pid]
+    parent["blocks"].append(api.make_block("page", page=child["id"]))
+    commit(owner, state, {pid: parent, child["id"]: child, unrelated["id"]: unrelated})
+    anonymous, path, _ = public(app, owner, pid, children=True)
+    member = add(app, owner, "qa-reader")
+    uid = post(member, "me")["user"]["id"]
+
+    def mode(client, base="", **params):
+        res = client.get(base + "/mode.json", params=params)
+        assert res.status_code == 200
+        return res.json()
+
+    assert "accountPage" not in mode(anonymous, path)
+    assert mode(anonymous, page=pid).get("pageAccess") is None
+    assert member.get(path + "/").status_code == 200
+    assert "accountPage" not in mode(member, path)
+    assert mode(member, page=pid)["pageAccess"] is False
+    post(owner, "grant", page=pid, target=uid, role=1)
+    resolved = mode(member, path)
+    assert resolved["accountPage"] == pid and resolved["actor"]["kind"] == "anonymous"
+    assert mode(member, path, page=child["id"])["accountPage"] == child["id"]
+    assert mode(member, page=child["id"])["pageAccess"] is True
+    assert owner.get(path + "/").status_code == 200
+    assert "accountPage" not in mode(owner, path, page=unrelated["id"])
+    assert post(member, "sync", path=path)["public"] is True
+    post(owner, "grant", page=pid, target=uid, role=0)
+    assert "accountPage" not in mode(member, path)
+    assert mode(member, page=pid)["pageAccess"] is False
+
+
 def test_guest_upload_switch_and_ranges(server):
     app, c, _ = server
     a = post(c, "sync")

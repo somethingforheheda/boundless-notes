@@ -1,5 +1,5 @@
 import { h, div, span, btn, input, field, icon, preferences } from '../public/ui.js'
-import { send, Data } from './net'
+import { send, type Data, type Person } from './net'
 
 export function login(cfg: Data) {
   preferences()
@@ -165,4 +165,35 @@ export function accept(cfg: Data) {
     ),
   )
   document.querySelector('#boot')?.replaceWith(panel)
+}
+
+export function sharedPageAccess(page: string, actor: Person) {
+  preferences()
+  const status = div('bl-sub')
+  status.setAttribute('role', 'status')
+  const request = ['owner', 'admin', 'member'].includes(actor.kind)
+    ? btn(null, '申请访问', async (_: Event, button: HTMLButtonElement) => {
+        button.disabled = true
+        try {
+          await send('request', { page })
+          status.textContent = '如果页面仍然存在，所有者会收到申请。'
+        } catch (e: any) {
+          button.disabled = false
+          status.textContent = e.message
+        }
+      }, 'btn primary')
+    : null
+  document.querySelector('#boot')?.replaceWith(
+    div(
+      'bl-gate',
+      div(
+        'bl-auth',
+        h('h1', '', '此账号暂无页面访问权限'),
+        div('bl-sub', '当前账号 · ' + actor.name + '。你仍可在原标签页里查看公开分享。'),
+        status,
+        request,
+        h('a', { class: 'btn border', href: '/' }, '前往我的工作区'),
+      ),
+    ),
+  )
 }

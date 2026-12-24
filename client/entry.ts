@@ -5,9 +5,17 @@ import './portrait.css'
 
 async function boot() {
   window.boundlessPath = base
-  const res = await fetch(base + '/mode.json', { cache: 'no-store' })
+  const [fragment, params] = location.hash.split('?')
+  const page = fragment.match(/^#\/([\w-]+)$/)?.[1]
+  const fromShare = !base && page && new URLSearchParams(params).get('from') === 'share'
+  const query = page && (base || fromShare) ? '?' + new URLSearchParams({ page }) : ''
+  const res = await fetch(base + '/mode.json' + query, { cache: 'no-store' })
   const cfg = await res.json()
   if (!res.ok) return expire(cfg.error)
+  if (base && cfg.accountPage) {
+    location.replace('/' + (page === cfg.accountPage ? location.hash : '#/' + cfg.accountPage))
+    return
+  }
   Object.assign(config, cfg)
   window.boundlessActor = cfg.actor?.id
   window.boundlessPref = 'boundless-view-' + (cfg.actor?.id ?? 'start')
@@ -18,6 +26,13 @@ async function boot() {
   if (!cfg.actor) {
     const { login } = await import('./login')
     return login(cfg)
+  }
+  if (fromShare) {
+    if (!cfg.pageAccess) {
+      const { sharedPageAccess } = await import('./login')
+      return sharedPageAccess(page, cfg.actor)
+    }
+    history.replaceState(null, '', '/#/' + page)
   }
   if (!base && location.hash.startsWith('#oauth=')) {
     const { consent } = await import('./connections')

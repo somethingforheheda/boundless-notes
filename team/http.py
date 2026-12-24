@@ -639,11 +639,13 @@ async def home(r):
 
 async def settings(r):
     site = r.app.state.site
+    target = r.query_params.get("page")
+    link = root(r)
     with site.db() as db:
         try:
             user = who(db, r)
         except Problem:
-            if root(r):
+            if link:
                 raise
             pending = db.execute(
                 "SELECT verifier IS NOT NULL FROM users WHERE id=(SELECT v FROM meta WHERE k='claim')"
@@ -657,8 +659,7 @@ async def settings(r):
                     hasPassword=bool(pending and pending[0]),
                 )
             )
-    return JSONResponse(
-        dict(
+        result = dict(
             app="boundless-notes",
             mode="private",
             authenticated=True,
@@ -671,7 +672,21 @@ async def settings(r):
             public=user.public,
             lab=site.lab,
         )
-    )
+        if link:
+            token = r.cookies.get(cookie(site, ""))
+            if token:
+                with contextlib.suppress(Problem):
+                    account = identify(db, token)
+                    shared = Scope(db, user)
+                    target = target or shared.link["pid"]
+                    if ident(target) and shared.role(target):
+                        personal = Scope(db, account, shared)
+                        if not personal.hidden(target) and personal.role(target):
+                            result["accountPage"] = target
+        elif ident(target):
+            scope = Scope(db, user)
+            result["pageAccess"] = bool(not scope.hidden(target) and scope.role(target))
+    return JSONResponse(result)
 
 
 async def api(r):
