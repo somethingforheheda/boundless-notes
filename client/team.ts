@@ -34,6 +34,40 @@ import { label } from '../public/ui.js'
 import { plain } from '../public/rich.js'
 import type { Selection } from './inline'
 
+function cursorRects(field: HTMLElement, start: number, end: number) {
+  const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+  const point = (offset: number): [Node, number] => {
+    walker.currentNode = field
+    let last: [Node, number] = [field, 0]
+    let found: Node | null
+    while ((found = walker.nextNode())) {
+      const text = found as Text
+      if (offset <= text.length) return [text, offset]
+      offset -= text.length
+      last = [text, text.length]
+    }
+    return last
+  }
+  const range = document.createRange()
+  const from = point(Math.min(start, end))
+  const to = point(Math.max(start, end))
+  range.setStart(...from)
+  range.setEnd(...to)
+  const selection = start === end ? [] : Array.from(range.getClientRects()).filter(rect => rect.height && rect.width)
+  range.collapse(end <= start)
+  const caret = range.getClientRects()[0]
+  if (caret?.height) return { caret, selection }
+
+  const bounds = field.getBoundingClientRect()
+  const css = getComputedStyle(field)
+  const left = css.direction === 'rtl'
+    ? bounds.right - (parseFloat(css.paddingRight) || 0)
+    : bounds.left + (parseFloat(css.paddingLeft) || 0)
+  const top = bounds.top + (parseFloat(css.paddingTop) || 0)
+  const height = Math.min(bounds.bottom - top, parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2)
+  return { caret: new DOMRect(left, top, 0, Math.max(0, height)), selection }
+}
+
 class Team extends Sync {
   history = historyPage
   paintMath = paintMath
@@ -348,9 +382,11 @@ class Team extends Sync {
     if (!p || !this.info) return
     const bar = $((S.peekId ? '#peek' : '#bar') + ' .bl-avatars')
     if (!bar) return
-    const users = [
-      ...new Map(this.online.filter((a) => a.id !== this.info.user.id).map((a) => [a.id, a])).values(),
-    ]
+    const peers = new Map<string, Data>()
+    for (const user of this.online) {
+      if (user.id !== this.info.user.id && (user.block || !peers.get(user.id)?.block)) peers.set(user.id, user)
+    }
+    const users = [...peers.values()]
     if (!users.some((user) => user.id === this.following)) {
       this.following = ''
       this.followedBlock = ''
@@ -368,14 +404,17 @@ class Team extends Sync {
       bar.replaceChildren()
     }
     $$('.bl-location').forEach((node: HTMLElement) => node.remove())
+    const viewport: HTMLElement | null = $(S.peekId ? '#peek .peek-scroll' : '#scroll')
+    const doc = viewport?.querySelector('[data-doc="' + p.id + '"]')
     for (const user of users.slice(0, 10)) {
-      const marker = $('[data-doc="' + p.id + '"] [data-bid="' + (user.block || '') + '"]')
       const selected = this.following === user.id
       if (updateBar) {
         const follow = () => {
           this.following = selected ? '' : user.id
           this.followedBlock = ''
-          if (!selected) toast('正在跟随 ' + user.name + ' 的编辑位置，滚动或按 Esc 结束')
+          if (!selected) toast(user.block
+            ? '正在跟随 ' + user.name + ' 的编辑位置，滚动或按 Esc 结束'
+            : '已跟随 ' + user.name + '，对方开始编辑时会显示光标')
           this.paint()
         }
         const a = avatar(user as Person)
@@ -390,50 +429,41 @@ class Team extends Sync {
         target.setAttribute('aria-pressed', String(selected))
         bar.append(target)
       }
-      if (selected && marker && this.followedBlock !== user.block) {
-        this.followedBlock = user.block
-        marker.scrollIntoView({ behavior: pref.reduceMotion ? 'instant' : 'smooth', block: 'center' })
+      if (!doc || !user.block || typeof user.start !== 'number') {
+        if (selected) this.followedBlock = ''
+        continue
       }
-      if (!marker) continue
-      const field = $('.rich', marker)
-      const cursor = h(
-        'span',
-        { class: 'bl-location', style: { '--peer': tone(user.id) }, 'data-tip': user.name },
-        avatar(user as Person),
+      const isTitle = user.block === '_title'
+      const marker = doc.querySelector<HTMLElement>(isTitle ? '.page-header' : '[data-bid="' + user.block + '"]')
+      const field = marker?.querySelector<HTMLElement>(isTitle ? '.page-title' : '.rich')
+      if (!marker || !field) continue
+      const { caret, selection } = cursorRects(field, user.start, user.end ?? user.start)
+      if (!caret.height) continue
+      const origin = marker.getBoundingClientRect()
+      const color = tone(user.id)
+      const paintRect = (rect: DOMRect, cls: string, name?: string) => marker.append(
+        h('span', {
+          class: 'bl-location bl-cursor ' + cls,
+          'aria-hidden': 'true',
+          style: {
+            '--peer': color,
+            top: rect.top - origin.top + 'px',
+            left: rect.left - origin.left + 'px',
+            width: Math.max(rect.width, 2) + 'px',
+            height: rect.height + 'px',
+          },
+        }, name ? span('bl-cursor-name', name) : null),
       )
-      marker.append(cursor)
-      if (field && typeof user.start === 'number') {
-        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
-        const point = (n: number) => {
-          walker.currentNode = field
-          let node
-          while ((node = walker.nextNode())) {
-            if (n <= (node as Text).length) return [node, n] as const
-            n -= (node as Text).length
-          }
-        }
-        const from = point(user.start),
-          to = point(user.end || user.start)
-        if (from && to) {
-          const range = document.createRange()
-          range.setStart(from[0], from[1])
-          range.setEnd(to[0], to[1])
-          const parent = marker.getBoundingClientRect()
-          for (const rect of range.getClientRects()) {
-            if (!rect.height) continue
-            marker.append(
-              h('span', {
-                class: 'bl-location bl-cursor',
-                style: {
-                  '--peer': tone(user.id),
-                  top: rect.top - parent.top + 'px',
-                  left: rect.left - parent.left + 'px',
-                  width: Math.max(rect.width, 2) + 'px',
-                  height: rect.height + 'px',
-                },
-              }),
-            )
-          }
+      for (const rect of selection) paintRect(rect, 'bl-selection-range')
+      paintRect(caret, 'bl-caret', user.name)
+      if (selected && viewport) {
+        const view = viewport.getBoundingClientRect()
+        if (this.followedBlock !== user.block || caret.top < view.top + 20 || caret.bottom > view.bottom - 20) {
+          this.followedBlock = user.block
+          viewport.scrollTo({
+            top: viewport.scrollTop + caret.top - view.top - (view.height - caret.height) / 2,
+            behavior: pref.reduceMotion ? 'instant' : 'smooth',
+          })
         }
       }
     }

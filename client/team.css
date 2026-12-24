@@ -277,26 +277,30 @@
 .bl-location {
   display: inline-flex;
   position: absolute;
-  right: calc(100% + 3px);
-  top: 3px;
+  right: auto;
   pointer-events: none;
   z-index: 1;
 }
-.bl-location .bl-avatar {
-  height: 20px;
-  width: 20px;
-  font-size: 11px;
-}
-.bl-location.bl-cursor {
-  right: auto;
+.bl-selection-range {
   background: color-mix(in srgb, var(--peer) 23%, transparent);
-  border-left: 2px solid var(--peer);
-  transition:
-    top 0.1s,
-    left 0.1s;
 }
-.block:hover > .bl-location:not(.bl-cursor) {
-  opacity: 0.12;
+.bl-caret {
+  border-left: 2px solid var(--peer);
+  z-index: 2;
+}
+.bl-cursor-name {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border-radius: 4px 4px 4px 0;
+  background: color-mix(in srgb, var(--peer) 65%, #1b1b1b);
+  color: white;
+  font: 11px/1.35 var(--sans);
 }
 .bl-text,
 .bl-quote,

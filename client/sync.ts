@@ -219,8 +219,9 @@ export class Sync {
       this.compose = false
       setTimeout(() => this.refresh(), 50)
     })
-    for (const ev of ['selectionchange', 'focusin', 'focusout'])
+    for (const ev of ['selectionchange', 'focusin', 'focusout', 'input'])
       document.addEventListener(ev, () => this.signal())
+    for (const ev of ['focus', 'blur']) window.addEventListener(ev, () => this.signal())
   }
   updateInfo(data: Snapshot) {
     S.rev = data.rev
@@ -814,9 +815,16 @@ export class Sync {
       const c = capture(),
         sel = getSelection()
       const msg: Data = { user: this.info.user.id, page: S.team.ai.inChatPage() ? '' : editing()?.id || '' }
-      if (c && c.id === msg.page)
-        Object.assign(msg, { block: c.block || '_title', start: c.index, end: c.index + (sel?.toString().length || 0) })
-      const active = document.activeElement
+      const active = document.activeElement as HTMLElement | null
+      if (
+        document.hasFocus() && c && c.id === msg.page && active?.isContentEditable &&
+        sel?.focusNode && active.contains(sel.anchorNode) && active.contains(sel.focusNode)
+      ) {
+        const range = document.createRange()
+        range.selectNodeContents(active)
+        range.setEnd(sel.focusNode, sel.focusOffset)
+        Object.assign(msg, { block: c.block || '_title', start: c.index, end: range.toString().length })
+      }
       const row = active?.closest<HTMLElement>('.db-row[data-row]')?.dataset.row
       if (row || (active?.closest('#pop .cell-input') && S.cell?.p)) msg.row = row || S.cell.p
       this.socket.send(JSON.stringify(msg))
