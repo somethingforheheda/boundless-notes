@@ -99,7 +99,7 @@ textarea.input{resize:vertical}
 @media(hover:hover){.side-list:has(.side-page:hover) .side-page:not(:hover) .side-actions:not(:has([aria-expanded=true])){display:none}}
 .side-page .hover-arrow{display:none}.side-page.tree:hover .normal-icon{display:none}.side-page.tree:hover .hover-arrow{display:flex}
 .side-page .side-ico{width:21px;height:23px;border-radius:4px;display:flex;justify-content:center;align-items:center;flex-shrink:0}
-.side-ico:hover{background:var(--active)}
+.side-page.tree .side-ico:hover{background:var(--active)}
 .side-section{margin-top:16px}.side-section-head{height:30px;width:100%;padding:0 6px 0 8px;display:flex;align-items:center;color:var(--hint);font-size:12px;font-weight:550;gap:4px}
 .side-section-head .icon-btn{visibility:hidden}.side-section-head:hover .icon-btn{visibility:visible}
 .side-bottom{border-top:1px solid var(--border);padding:0 11px;flex:none;min-height:46px;gap:1px}
