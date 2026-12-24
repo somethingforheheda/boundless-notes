@@ -95,8 +95,8 @@ textarea.input{resize:vertical}
 .recent-pages{isolation:isolate;overflow-anchor:none}
 .recent-pages .side-page.active{z-index:1;background:linear-gradient(var(--active),var(--active)),var(--side)}
 .side-page .side-actions{display:none;align-items:center;gap:1px}
-.side-page:hover .side-actions,.side-page:focus-within .side-actions{display:flex}
-@media(hover:hover){.side-list:has(.side-page:hover) .side-page:not(:hover) .side-actions{display:none}}
+.side-page:hover .side-actions,.side-page:focus-within .side-actions,.side-actions:has([aria-expanded=true]){display:flex}
+@media(hover:hover){.side-list:has(.side-page:hover) .side-page:not(:hover) .side-actions:not(:has([aria-expanded=true])){display:none}}
 .side-page .hover-arrow{display:none}.side-page.tree:hover .normal-icon{display:none}.side-page.tree:hover .hover-arrow{display:flex}
 .side-page .side-ico{width:21px;height:23px;border-radius:4px;display:flex;justify-content:center;align-items:center;flex-shrink:0}
 .side-ico:hover{background:var(--active)}

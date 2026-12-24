@@ -166,10 +166,12 @@ export function pop(target,children,opts={}){
   trigger?.setAttribute('aria-expanded','true')
   onDismiss=opts.close
   let frame=0
+  let bounds=r
   const place=()=>{
     if(!box.isConnected||innerHeight<=1||innerWidth<=1)return
     const view=panelViewport()
-    const bounds=anchor?.isConnected?anchor.getBoundingClientRect():r
+    // Focusing a menu item can hide a hover-only opener while the pointer is down.
+    if(anchor?.isConnected&&anchor.getClientRects().length)bounds=anchor.getBoundingClientRect()
     const sheet=box.classList.contains('motion-sheet')
     const limit=Math.max(0,view.height-16)
     const css=box.style

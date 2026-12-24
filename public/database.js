@@ -830,6 +830,7 @@ class VirtualTableController{
     const drawnIndex=new Map()
     const rowIdToFlat=new Map()
     const nested=db.subitems&&(!v.subitems||v.subitems==='nested')
+    const hasSummary=ctx.cols.some(c=>v.calc?.[c.id])
     let rowCounter=0
 
     for(const [key,rows] of groups){
@@ -852,14 +853,13 @@ class VirtualTableController{
       if(!ctx.locked){
         items.push({kind:'add',key:'a:'+key,groupKey:key,prop})
       }
-      if(!ctx.configLocked||Object.keys(v.calc||{}).length){
+      if(hasSummary){
         const item={kind:'summary',key:'s:'+key,groupKey:key,rows}
         if(prop)items.push(item)
         else{
           // Keep the overall footer outside the recycled rows and in the
           // same horizontal scroll container as the header and cells.
-          const el=div('db-summary db-vsummary db-vfooter')
-          el.classList.toggle('has-calc',ctx.cols.some(c=>v.calc?.[c.id]))
+          const el=div('db-vsummary db-vfooter has-calc')
           el.setAttribute('role','row')
           this.footer={el,item,colMap:new Map()}
           if(this.metrics.gutterWidth){
@@ -894,6 +894,7 @@ class VirtualTableController{
   updateLayoutClasses(){
     const ctx=this.ctx,{v,db}=ctx
     this.grid.className='db-grid db-vgrid'+(v.lines===false?' borderless':'')+(v.compact?' compact-rows':'')
+    this.grid.style.setProperty('--db-add-inset',this.metrics.gutterWidth+'px')
     this.grid.setAttribute('aria-label',db.title||title(ctx.p))
     const fullPage=!!(ctx.p.database||ctx.expanded)
     const inlineVirtual=!fullPage&&(this.flatItems.length>40||ctx.cols.length>12)
@@ -981,7 +982,7 @@ class VirtualTableController{
   getViewportSize(){
     const fullPage=!!(this.ctx.p.database||this.ctx.expanded)
     const height=this.vscroll.clientHeight||(fullPage?Math.max(480,(window.innerHeight||900)-160):Math.min(680,Math.max(320,this.virtualizer.tree.total+36)))
-    const vh=Math.max(1,height-36-(this.footer?.el.classList.contains('has-calc')?34:0))
+    const vh=Math.max(1,height-36-(this.footer?34:0))
     const vw=this.vscroll.clientWidth||this.ctx.root?.clientWidth||window.innerWidth||1200
     return {vh,vw}
   }
@@ -1133,7 +1134,7 @@ class VirtualTableController{
       return {el,itemKey:item.key,item,colMap:null}
     }
     if(item.kind==='summary'){
-      const el=div('db-vitem db-summary db-vsummary')
+      const el=div('db-vitem db-vsummary')
       const colMap=new Map()
       if(metrics.gutterWidth){
         const gutter=div('db-v-gutter frozen')
@@ -1244,42 +1245,41 @@ class VirtualTableController{
 
   syncSummaryCells(el,colMap,item,visibleCols){
     const ctx=this.ctx,metrics=this.metrics
-    const wanted=new Set(visibleCols.mountedIndices)
+    const visible=visibleCols.mountedIndices.filter(x=>x<metrics.frozenCount||ctx.v.calc?.[ctx.cols[x].id])
+    const wanted=new Set(visible)
     for(const [x,node] of colMap){
       if(!wanted.has(x)){node.remove();colMap.delete(x)}
       else positionColumnElement(node,metrics,x)
     }
-    for(const x of visibleCols.mountedIndices){
+    for(const x of visible){
       if(colMap.has(x))continue
       const c=ctx.cols[x]
-      const node=this.buildSummaryCell(c,x,item.rows)
+      const mode=ctx.v.calc?.[c.id]
+      const node=mode?this.buildSummaryCell(c,x,item.rows,mode):div('db-vcell')
+      positionColumnElement(node,metrics,x)
       colMap.set(x,node)
       el.append(node)
     }
   }
 
-  buildSummaryCell(c,x,rows){
-    const ctx=this.ctx,metrics=this.metrics
-    const mode=ctx.v.calc?.[c.id]
-    const lbl=mode?aggLabel(mode):L('计算','Calculate')
+  buildSummaryCell(c,x,rows,mode){
+    const ctx=this.ctx
+    const lbl=aggLabel(mode)
     let val=null,deferred=false
-    if(mode){
-      if(rows.length>4000){
-        const cached=getCachedColumnAggregate(ctx.db,rows,c,mode)
-        if(cached.hit)val=cached.value
-        else deferred=true
-      }else{
-        val=calculateColumn(S.doc,ctx.db,rows,c,mode)
-      }
+    if(rows.length>4000){
+      const cached=getCachedColumnAggregate(ctx.db,rows,c,mode)
+      if(cached.hit)val=cached.value
+      else deferred=true
+    }else{
+      val=calculateColumn(S.doc,ctx.db,rows,c,mode)
     }
-    const valEl=mode?span('agg-value',deferred?'…':typeof val==='number'?formatNumber(val,['sum','avg','median','min','max','range'].includes(mode)?c:null):String(val)):icon('down',12)
-    const el=btn(null,[span('agg-label',lbl),valEl],(e,t)=>!ctx.configLocked&&calcMenu(ctx,c,t),'calc-cell db-vcell'+(mode?' set':''))
+    const valEl=span('agg-value',deferred?'…':typeof val==='number'?formatNumber(val,['sum','avg','median','min','max','range'].includes(mode)?c:null):String(val))
+    const el=btn(null,[span('agg-label',lbl),valEl],(e,t)=>calcMenu(ctx,c,t),'calc-cell db-vcell')
     el.dataset.col=c.id
     el.dataset.colIdx=String(x)
-    positionColumnElement(el,metrics,x)
     el.disabled=ctx.configLocked
-    el.setAttribute('aria-label',c.name+' · '+lbl+(mode?' '+valEl.textContent:''))
-    if(mode)valEl.setAttribute('aria-live','polite')
+    el.setAttribute('aria-label',c.name+' · '+lbl+' '+valEl.textContent)
+    valEl.setAttribute('aria-live','polite')
     if(deferred)this.scheduleSummaryCalc(valEl,c,mode,rows)
     return el
   }
