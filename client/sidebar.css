@@ -123,18 +123,6 @@
 .bl-side-utility .bl-customize {
   color: var(--muted);
 }
-.bl-nav-tools {
-  gap: 4px;
-  padding: 0 6px;
-}
-.bl-nav-tools .nav-btn {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  gap: 6px;
-  padding-inline: 8px;
-  font-size: 13px;
-}
 .bl-agenda-row {
   height: 44px;
 }

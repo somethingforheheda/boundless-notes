@@ -32,8 +32,20 @@ export type Notebook = {
   favorites: string[]
 }
 export type Version = { pages: IDMap<number>; dbs: IDMap<number> }
+export type WorkspaceSummary = {
+  id: string
+  name: string
+  icon?: string
+  kind?: string
+  members: number
+  isPrimary: boolean
+  current?: boolean
+  url: string
+}
 export type State = {
   user: Person
+  workspace?: WorkspaceSummary
+  workspaces?: WorkspaceSummary[]
   roles: IDMap<number>
   aiBlocked: IDMap<boolean>
   records: IDMap<boolean>
@@ -70,7 +82,10 @@ export class Issue extends Error {
     super(message)
   }
 }
-export const base = location.pathname.match(/^\/s\/[\w-]+/)?.[0] || ''
+export const workspaceBase = location.pathname.match(/^\/w\/[\w-]+/)?.[0] || ''
+export const shareBase = location.pathname.match(/^(?:\/w\/[\w-]+)?(\/s\/[\w-]+)/)?.[1] || ''
+export const base = workspaceBase + shareBase
+export const isPublicPath = Boolean(shareBase)
 export const config: Data = {}
 export function headers() {
   const result: Record<string, string> = { 'Content-Type': 'application/json', 'X-Boundless': '1' }
@@ -82,7 +97,7 @@ export async function receive(response: Response) {
     const data = await response.json().catch(() => ({}))
     if (
       config.actor &&
-      (response.status === 401 || (base && response.status === 410)) &&
+      (response.status === 401 || (isPublicPath && response.status === 410)) &&
       data.error !== '账号或密码不正确'
     )
       expire(data.error)

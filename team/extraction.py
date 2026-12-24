@@ -7,7 +7,7 @@ import zipfile
 from starlette.responses import JSONResponse
 
 from .core import Problem, need
-from .http import check, who
+from .http import check, resolve_site, who
 
 
 def extract_text(kind, raw):
@@ -51,7 +51,7 @@ def extract_text(kind, raw):
 
 
 async def extract(r):
-    site = r.app.state.site
+    site = resolve_site(r)
     check(site, r, True)
     with site.db() as db:
         u = who(db, r)

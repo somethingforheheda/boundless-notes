@@ -28,7 +28,7 @@ from .automation import fire, list_agents, manage, queue
 from .chat_trace import HEADER, Attempt
 from .conversation import Conversation
 from .core import Problem, dump, ident, load, need, now, text, uid
-from .http import check, payload, who
+from .http import check, payload, resolve_site, who
 from .page_design import link_labels, selected_doc
 from .providers import Gateway, credentials, gateway, prefs, settings
 from .usage import guard
@@ -691,7 +691,7 @@ async def execute(
 
 
 async def endpoint(r):
-    site = r.app.state.site
+    site = resolve_site(r)
     check(site, r, True)
     m = await payload(r, 26 << 20)
     cmd = m.get("action")
@@ -752,7 +752,7 @@ async def endpoint(r):
 
 
 async def transcribe(r):
-    site = r.app.state.site
+    site = resolve_site(r)
     check(site, r, True)
     with site.db() as db:
         u = who(db, r)
@@ -788,14 +788,15 @@ async def transcribe(r):
 def install(site, paths):
     from .extraction import extract
 
-    paths.append(Route("/api/extract", extract, methods=["POST"]))
     site.model_slots = asyncio.Semaphore(6)
-    paths.extend(
-        [
-            Route("/api/ai", endpoint, methods=["POST"]),
-            Route("/api/transcribe", transcribe, methods=["POST"]),
-        ]
-    )
+    for prefix in ("", "/w/{ws}"):
+        paths.extend(
+            [
+                Route(prefix + "/api/extract", extract, methods=["POST"]),
+                Route(prefix + "/api/ai", endpoint, methods=["POST"]),
+                Route(prefix + "/api/transcribe", transcribe, methods=["POST"]),
+            ]
+        )
     site.trigger = fire
 
     @contextlib.asynccontextmanager

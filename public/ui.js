@@ -7,12 +7,16 @@ export {icon}
 export const $=(selector,root=document)=>root.querySelector(selector)
 export const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector))
 const prefKey=()=>globalThis.boundlessPref||'inkstone-ui'
-let cached={}
+let cached={},appearance={}
 try{cached=JSON.parse(localStorage.getItem(prefKey())||'{}')}catch{}
-export const pref=Object.assign({theme:'dark',lang:'zh',sidebar:270,collapsed:false,sections:{},open:['desk'],recent:['desk','tasks','jot','weekly','journal','guide','media','howtable'],views:{},width:720},cached)
+try{appearance=JSON.parse(localStorage.getItem('boundless-appearance')||'{}')}catch{}
+export const pref=Object.assign({theme:'dark',lang:'zh',sidebar:270,collapsed:false,sections:{},open:['desk'],recent:['desk','tasks','jot','weekly','journal','guide','media','howtable'],views:{},width:720},cached,appearance)
 export const L=(zh,en)=>pref.lang==='zh'||en===undefined?zh:en
 export function preferences(){
-  try{localStorage.setItem(prefKey(),JSON.stringify(pref))}catch{}
+  try{
+    localStorage.setItem(prefKey(),JSON.stringify(pref))
+    localStorage.setItem('boundless-appearance',JSON.stringify({theme:pref.theme,lang:pref.lang,reduceMotion:!!pref.reduceMotion}))
+  }catch{}
   document.documentElement.dataset.theme=pref.theme==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):pref.theme
   document.documentElement.lang=L('zh-CN','en')
   document.documentElement.style.setProperty('--sidebar',clamp(pref.sidebar,204,480)+'px')

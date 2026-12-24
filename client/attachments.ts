@@ -1,6 +1,6 @@
 import { div, h, btn, closeModal, grow, ib, icon, pickFiles, sizeText, span, stop, toast } from '../public/ui.js'
 import { box, quiet, sub } from './widgets'
-import { headers, receive } from './net'
+import { base, headers, receive } from './net'
 
 const supported = '.md,.txt,.csv,.json,.pdf,.docx,.png,.jpg,.jpeg,.gif,.webp'
 const isImage = (file: File) => /^image\/(jpeg|png|webp|gif)$/.test(file.type)
@@ -30,7 +30,7 @@ async function extract(file: File, signal: AbortSignal) {
   if (/\.(pdf|docx)$/i.test(file.name)) {
     if (file.size > 15 << 20) throw Error('文档超过 15 MB，请拆分后再试')
     const res = await receive(
-      await fetch('/api/extract', {
+      await fetch(base + '/api/extract', {
         method: 'POST',
         signal,
         headers: {

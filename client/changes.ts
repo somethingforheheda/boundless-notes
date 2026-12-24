@@ -155,9 +155,22 @@ export function describePageScope(
   } | null | undefined,
   pageId: string,
   now = Date.now(),
+  pages?: Record<string, { parent?: string | null }>,
 ) {
   const published = (info?.published?.[pageId] || 0) > now
-  const area = info?.areas?.[pageId]
+  let area = info?.areas?.[pageId]
+  if (!area && pages) {
+    const seen = new Set<string>()
+    let cur: string | null | undefined = pageId
+    while (cur && !seen.has(cur)) {
+      seen.add(cur)
+      if (info?.areas?.[cur]) {
+        area = info.areas[cur]
+        break
+      }
+      cur = pages[cur]?.parent
+    }
+  }
   const space =
     area && area !== 'mine' && area !== 'shared'
       ? info?.spaces?.find((s) => s.id === area && s.kind === 'space')

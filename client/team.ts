@@ -23,9 +23,10 @@ import {
 } from '../public/ui.js'
 import { sidebarClosed } from '../public/navigation.js'
 import { uid } from '../public/model.js'
-import { send, config, type Page, type Person, type Block, type Data } from './net'
+import { send, config, workspaceBase, type Page, type Person, type Block, type Data } from './net'
 import { avatar, tone, sub, labels, button, box, hide, clean } from './widgets'
 import { share, members, historyPage } from './members'
+import { openSettings, workspaceGlyph, workspaceSwitcherMenu } from './settings'
 import { comments, reminder, refresh, counts, paintQuotes } from './social'
 import { sidebar, pinViewItem, refreshSidebar } from './sidebar'
 import { assistant } from './assistant'
@@ -134,11 +135,19 @@ class Team extends Sync {
   accountItems() {
     if (this.public) return []
     return [
-      item(avatar(this.info.user), this.info.user.name, () => members('账号')),
-      item('settings', '设置与成员', () => members()),
-      item('bulb', 'AI 与模型', () => this.ai.settings()),
+      item(avatar(this.info.user), this.info.user.name, () => openSettings('账号')),
+      item('settings', '设置', () => openSettings()),
       line(),
     ]
+  }
+  settings(tab?: string, aiTab?: string) {
+    return openSettings(tab, { aiTab })
+  }
+  workspaceMenu(target: HTMLElement) {
+    return workspaceSwitcherMenu(target)
+  }
+  workspaceLogo() {
+    return workspaceGlyph(this.info?.workspace, true)
   }
   async logout() {
     await clean()
@@ -240,15 +249,8 @@ class Team extends Sync {
   profile() {
     return members('账号')
   }
-  settingsLinks() {
-    if (this.public) return []
-    return [
-      btn('settings', '设置与成员', () => members(), 'nav-btn', '', 19),
-      btn('bulb', 'AI 与模型', () => this.ai.settings(), 'nav-btn', '', 19),
-    ]
-  }
   pageScope(p: Page) {
-    return describePageScope(this.info, p.id)
+    return describePageScope(this.info, p.id, Date.now(), S.doc?.pages)
   }
   barScope(p?: Page) {
     if (!p || this.public || !this.info || this.ai.inChatPage()) return null
@@ -333,7 +335,7 @@ class Team extends Sync {
   openAsAccount(p: Page) {
     // Open a separate, authenticated workspace. Never forward the link code,
     // anonymous session, draft contents, or any model settings to the new tab.
-    window.open('/' + locationFor(p, { from: 'share' }), '_blank', 'noopener,noreferrer')
+    window.open((workspaceBase || '') + '/' + locationFor(p, { from: 'share' }), '_blank', 'noopener,noreferrer')
   }
   nickname() {
     promptText('访客昵称', this.info.user.name.replace(/^访客·?/, ''), async (name: string) => {

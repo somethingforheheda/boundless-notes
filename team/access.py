@@ -104,6 +104,64 @@ def identify(db, token, link="", service=False):
     return Actor(row["id"], row["name"], row["kind"], sid, row["share"], portrait)
 
 
+def identify_federated(db, primary_actor, primary_username=""):
+    row = db.execute(
+        "SELECT id,name,kind,prefs FROM users WHERE id=? AND disabled=0 AND kind!='anonymous'",
+        (primary_actor.id,),
+    ).fetchone()
+    if not row and primary_username:
+        row = db.execute(
+            "SELECT id,name,kind,prefs FROM users WHERE username=? AND username!='' AND disabled=0 AND kind!='anonymous'",
+            (primary_username,),
+        ).fetchone()
+    need(row, "请先登录此工作空间", 401)
+    portrait = load(row["prefs"]).get("portrait", "")
+    return Actor(row["id"], row["name"], row["kind"], primary_actor.sid, "", portrait)
+
+
+def public_links(site, scope):
+    db, u = scope.db, scope.u
+    need(not u.public)
+    stamp = now()
+    rows = db.execute(
+        """SELECT l.*, p.data AS pdata, p.owner AS powner, p.trash AS ptrash, u.name AS owner_name
+           FROM links l
+           JOIN pages p ON p.id=l.pid
+           LEFT JOIN users u ON u.id=p.owner
+           ORDER BY l.created DESC"""
+    ).fetchall()
+    items = []
+    for row in rows:
+        if row["ptrash"]:
+            continue
+        pid = row["pid"]
+        if pid not in scope.pages:
+            continue
+        can_manage = row["powner"] == u.id or (u.admin and scope.role(pid) == FULL)
+        if not can_manage and scope.role(pid) != FULL:
+            continue
+        pdata = load(row["pdata"]) or {}
+        live = row["expires"] > stamp
+        items.append(
+            {
+                "page": pid,
+                "title": pdata.get("title") or "未命名",
+                "icon": pdata.get("icon") or "",
+                "code": site.open(row["url"]),
+                "role": row["role"],
+                "expires": row["expires"],
+                "live": live,
+                "children": bool(row["children"]),
+                "records": bool(row["records"]),
+                "uploads": bool(row["uploads"]),
+                "ownerName": row["owner_name"] or "",
+                "canManage": can_manage,
+            }
+        )
+    items.sort(key=lambda item: (0 if item["live"] else 1, -item["expires"]))
+    return {"links": items}
+
+
 def resolve_link(db, code):
     need(ident(code), "分享链接已关闭或过期", 410)
     r = db.execute("SELECT * FROM links WHERE hash=? AND expires>?", (digest(code), now())).fetchone()

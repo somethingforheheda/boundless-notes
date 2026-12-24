@@ -13,11 +13,10 @@ import {
   line,
   field,
   toast,
-  closeModal,
   confirmAction,
   pop,
 } from '../public/ui.js'
-import { ai, config, receive, headers, type Data } from './net'
+import { ai, base, config, receive, headers, type Data } from './net'
 import {
   stack,
   row,
@@ -143,7 +142,7 @@ export async function stream(
   step?: (t: string, activity?: Data) => void,
   onChatId?: (id: string) => void,
 ) {
-  const raw = await fetch('/api/ai', {
+  const raw = await fetch(base + '/api/ai', {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ ...body, action: 'generate' }),
@@ -186,21 +185,34 @@ export async function stream(
     reader.releaseLock()
   }
 }
+export function loadAiState(kind: 'config' | 'agents') {
+  return kind === 'agents' ? ai('agents') : update()
+}
+
+export async function aiSettingsPanel(
+  selected: string,
+  refresh: TabRefresh,
+  fresh: boolean,
+  configRead: (fresh?: boolean) => Promise<any>,
+  agentRead: (fresh?: boolean) => Promise<any>,
+) {
+  if (selected === '代理与任务') {
+    const [result] = await Promise.all([agentRead(fresh), configRead()])
+    return S.team.ai.agents(result, refresh)
+  }
+  await configRead(fresh)
+  return settingsPanel(selected, refresh)
+}
+
 export function settings(tab = '模型服务') {
+  if (S.team?.settings) return S.team.settings('AI 与模型', tab)
   const configRead = dialogRead(() => update())
   const agentRead = dialogRead(() => ai('agents'))
   const opened = tabBox(
     ['模型服务', '技能', '个人指令', '代理与任务'],
     tab,
     (selected) => (selected === '代理与任务' ? selected : 'AI 与模型'),
-    async (selected, refresh, fresh) => {
-      if (selected === '代理与任务') {
-        const [result] = await Promise.all([agentRead(fresh), configRead()])
-        return S.team.ai.agents(result, refresh)
-      }
-      await configRead(fresh)
-      return settingsPanel(selected, refresh)
-    },
+    (selected, refresh, fresh) => aiSettingsPanel(selected, refresh, fresh, configRead, agentRead),
   )
   if (S.team.info.canCreate) void agentRead().catch(() => {})
   return opened
@@ -251,8 +263,8 @@ function settingsPanel(tab: string, refresh: TabRefresh) {
             dailyLimit: Number(allowance.value),
           },
         })
-        closeModal()
         toast('个人指令已保存')
+        await refresh(true)
       }),
     }
   }

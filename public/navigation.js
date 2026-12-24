@@ -178,6 +178,7 @@ async function signOut(){
   }catch(error){fail(error)}
 }
 function workspaceMenu(target){
+  if(S.team&&!S.team.public&&S.team.workspaceMenu)return S.team.workspaceMenu(target)
   const r=pos(target)
   pop(r,[
     S.team?.accountItems(),label(workspaceName(S.doc)),div('workspace-info',icon(S.store.private?'server':'monitor',20),
@@ -382,7 +383,7 @@ export function renderSidebar(){
       ib('library',L('页面库','Library'),()=>search('',{library:true})),ib('star',L('收藏','Favorites'),()=>search('',{kind:'fav'}))),
     list,
     custom?.footer,
-    div('side-bottom',btn(null,[h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
+    div('side-bottom',btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size)
   if(previous?.dataset.tab===list.dataset.tab)list.scrollTop=previous?.scrollTop||0
   reorder(oldRows,root,'.side-page','motionId',245)

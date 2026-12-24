@@ -1,4 +1,4 @@
-import { base, config, expire } from './net'
+import { base, workspaceBase, isPublicPath, config, expire } from './net'
 import './team.css'
 import './agent.css'
 import './portrait.css'
@@ -7,19 +7,19 @@ async function boot() {
   window.boundlessPath = base
   const [fragment, params] = location.hash.split('?')
   const page = fragment.match(/^#\/([\w-]+)$/)?.[1]
-  const fromShare = !base && page && new URLSearchParams(params).get('from') === 'share'
-  const query = page && (base || fromShare) ? '?' + new URLSearchParams({ page }) : ''
+  const fromShare = !isPublicPath && page && new URLSearchParams(params).get('from') === 'share'
+  const query = page && (isPublicPath || fromShare) ? '?' + new URLSearchParams({ page }) : ''
   const res = await fetch(base + '/mode.json' + query, { cache: 'no-store' })
   const cfg = await res.json()
   if (!res.ok) return expire(cfg.error)
-  if (base && cfg.accountPage) {
-    location.replace('/' + (page === cfg.accountPage ? location.hash : '#/' + cfg.accountPage))
+  if (isPublicPath && cfg.accountPage) {
+    location.replace((workspaceBase || '') + '/' + (page === cfg.accountPage ? location.hash : '#/' + cfg.accountPage))
     return
   }
   Object.assign(config, cfg)
   window.boundlessActor = cfg.actor?.id
-  window.boundlessPref = 'boundless-view-' + (cfg.actor?.id ?? 'start')
-  if (!base && cfg.actor && location.hash.startsWith('#join=')) {
+  window.boundlessPref = 'boundless-view-' + (workspaceBase ? workspaceBase.slice(3) + '-' : '') + (cfg.actor?.id ?? 'start')
+  if (!isPublicPath && cfg.actor && location.hash.startsWith('#join=')) {
     const { accept } = await import('./login')
     return accept(cfg)
   }
@@ -32,16 +32,16 @@ async function boot() {
       const { sharedPageAccess } = await import('./login')
       return sharedPageAccess(page, cfg.actor)
     }
-    history.replaceState(null, '', '/#/' + page)
+    history.replaceState(null, '', (workspaceBase || '') + '/#/' + page)
   }
-  if (!base && location.hash.startsWith('#oauth=')) {
+  if (!isPublicPath && !workspaceBase && location.hash.startsWith('#oauth=')) {
     const { consent } = await import('./connections')
     return consent(cfg.actor, location.hash.slice(7))
   }
   const { S } = await import('../public/state.js')
   const { team } = await import('./team')
   S.team = team
-  if (!base)
+  if (!isPublicPath)
     window.addEventListener('hashchange', async () => {
       if (location.hash.startsWith('#join=')) {
         await team.flush()

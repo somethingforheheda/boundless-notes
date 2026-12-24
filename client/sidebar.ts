@@ -88,6 +88,14 @@ function customize() {
   }
   renderSidebar()
 }
+export function customizeSidebar() {
+  customize()
+}
+export function sidebarOverview() {
+  const tabs = currentTabs()
+  const active = currentTab(tabs)
+  return { tabs: tabs.length, names: tabs.map((t) => t.name), sections: active.sections.length }
+}
 
 // Keep edits local until Done. Direct menu actions save without blocking navigation.
 async function save(tabs: Tab[]) {
@@ -658,14 +666,14 @@ export function sidebar(nav: Navigation) {
     }
     if (!list.children.length) list.append(btn('plus', '添加快捷方式或版块', customize, 'nav-btn dim-text'))
     list.append(div('bl-side-utility',
+      btn('settings', '设置', () => members(), 'nav-btn bl-side-settings', '设置 · ⌘,', 18),
       S.team.info.canCreate ? btn('trash', '回收站', nav.trashView, 'nav-btn bl-side-trash') : null,
-      btn('settings', '自定义侧边栏', customize, 'nav-btn bl-customize', '', 18)))
+      btn('panel', '自定义侧边栏', customize, 'nav-btn bl-customize', '', 17)))
     list.oncontextmenu = e => {
       if (e.defaultPrevented || (e.target as Element).closest('button,.side-page')) return
       stop(e)
       pop(e, [item('settings', '自定义侧边栏', customize)], { width: 200 })
     }
-    footer = div('bl-nav-settings', div('bl-nav-tools', S.team.settingsLinks()))
   }
   return {
     tabs: tabStrip(tab), list, footer,

@@ -1,4 +1,5 @@
 import { openPortraitEditor } from './portrait-editor'
+import { openSettings } from './settings'
 import { S, title, change } from '../public/state.js'
 import {
   h,
@@ -16,7 +17,7 @@ import {
   prettyTime,
   label,
 } from '../public/ui.js'
-import { send, type Person, type Page, type Data, type Space } from './net'
+import { send, workspaceBase, type Person, type Page, type Data, type Space } from './net'
 import {
   row,
   stack,
@@ -30,7 +31,6 @@ import {
   personChoice,
   avatar,
   box,
-  dialogRead,
   tabBox,
   chooser,
   levels,
@@ -91,7 +91,7 @@ export function invite(page?: Page, team?: Space) {
         minutes: Number(ttl.value),
       })
       output.replaceChildren(
-        clip(location.origin + '/#join=' + r.code),
+        clip(location.origin + workspaceBase + '/#join=' + r.code),
         sub('一次有效，请通过私密渠道发送。可在成员管理中撤销。'),
       )
     },
@@ -134,7 +134,7 @@ export async function share(p: Page, selected = '', initial = '共享') {
 
 async function openShare(p: Page, selected: string, initial: string) {
   await clean()
-  const copy = button('复制内部链接', () => copyText(location.origin + '/#/' + p.id), 'btn border', 'link')
+  const copy = button('复制内部链接', () => copyText(location.origin + workspaceBase + '/#/' + p.id), 'btn border', 'link')
   if (S.team.role(p) < 5 || !S.team.info.canCreate) {
     const access = await send('my-access', { page: p.id })
     if (!S.doc.pages[p.id]) return
@@ -395,7 +395,7 @@ async function openShare(p: Page, selected: string, initial: string) {
       settings.replaceChildren()
       if (live) {
         settings.append(
-          clip(location.origin + '/s/' + link.code + '/', '复制公开链接'),
+          clip(location.origin + workspaceBase + '/s/' + link.code + '/', '复制公开链接'),
           sub('当前链接 · ' + labels[link.role] + (expires ? ' · 截止 ' + prettyTime(link.expires, true) : ' · 长期有效')),
         )
       } else if (!+level.value) {
@@ -633,42 +633,23 @@ function rules(p: Page, id: string) {
     555,
   )
 }
-export function members(tab = '成员', pendingName?: string) {
-  const t = S.team
-  const tabs = ['成员', '团队与群组', '账号', '设备', 'MCP', ...(t.admin ? ['活动'] : [])].filter(
-    (n) => t.info.canCreate || !['团队与群组', 'MCP'].includes(n),
-  )
-  const info = dialogRead(() => send('members'))
-  const listConnections = dialogRead(() => send('mcp-connections'))
-  const activity = dialogRead(() => send('activity'))
-  const opened = tabBox(tabs, tab, () => '设置与成员', async (selected, _refresh, fresh) => {
-    if (selected === '账号') return memberPanel(selected, {}, {}, pendingName)
-    if (selected === 'MCP') {
-      const { connections } = await import('./connections')
-      const content = stack()
-      const refresh = async () => {
-        if (t.admin) void activity(true).catch(() => {})
-        await _refresh(true)
-      }
-      connections(content, await listConnections(fresh), () => members('MCP'), refresh)
-      return { content }
-    }
-    if (selected === '活动') return memberPanel(selected, {}, await activity(fresh))
-    return memberPanel(selected, await info(fresh), {})
-  })
-  // The tabs share reads, and the independent lists can load in parallel.
-  void info().catch(() => {})
-  if (tabs.includes('MCP')) void listConnections().catch(() => {})
-  if (tabs.includes('活动')) void activity().catch(() => {})
-  return opened
+export function members(tab?: string, pendingName?: string) {
+  return openSettings(tab, { pendingName })
 }
 
-function memberPanel(tab: string, info: Data, extra: Data, pendingName?: string) {
+export function memberPanel(
+  tab: string,
+  info: Data,
+  extra: Data,
+  pendingName?: string,
+  onDone?: () => Promise<void>,
+) {
   const t = S.team
   const content = stack()
   const again = async (cmd: string, m: Data) => {
     await write(cmd, m)
-    await members(tab)
+    if (onDone) await onDone()
+    else await members(tab)
   }
   const self = info.people?.find((person: Person) => person.id === t.info.user.id) || t.info.user
   const people: Person[] = info.people || []

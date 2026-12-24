@@ -34,15 +34,18 @@ from .access import (
     eligible,
     groups,
     identify,
+    identify_federated,
     invite,
     issue,
     manage,
+    public_links,
     public_visit,
     register,
     sharing,
     username,
     verify,
 )
+from .workspaces import WorkspaceManager
 from . import connections, oauth
 from .core import Problem, audit, digest, ident, need, now, text
 from .files import download, upload
@@ -110,6 +113,7 @@ READ = {
     "me",
     "activity",
     "api-list",
+    "public-links",
 }
 PUBLIC = {
     "sync",
@@ -130,32 +134,91 @@ def root(request):
     return request.path_params.get("link", "")
 
 
+def workspace_id(request):
+    return request.path_params.get("ws", "")
+
+
+def resolve_site(request):
+    primary = request.app.state.site
+    ws = workspace_id(request)
+    if not ws:
+        return primary
+    manager = getattr(primary, "manager", None)
+    need(manager is not None, "工作空间不存在", 404)
+    return manager.resolve(ws)
+
+
+def cookie_scope(ws, link):
+    if ws and link:
+        return f"w:{ws}:{link}"
+    if ws:
+        return f"w:{ws}"
+    return link
+
+
+def cookie_path(ws, link):
+    if ws and link:
+        return f"/w/{ws}/s/{link}/"
+    if ws:
+        return f"/w/{ws}/"
+    return f"/s/{link}/" if link else "/"
+
+
 def cookie(site, link):
     return ("__Secure-" if site.secure else "") + "bl_" + digest(site.origin + "|" + link)[:18]
 
 
-def set_session(res, site, link, session):
+def set_session(res, site, link, session, ws=""):
     val, ttl = session
+    scope = cookie_scope(ws, link)
     res.set_cookie(
-        cookie(site, link),
+        cookie(site, scope),
         val,
         max_age=ttl // 1000,
         httponly=True,
         secure=site.secure,
         samesite="lax",
-        path="/s/" + link + "/" if link else "/",
+        path=cookie_path(ws, link),
     )
 
 
+def _federated_actor(site, db, r):
+    primary = site.primary
+    root_token = r.cookies.get(cookie(primary, ""))
+    if not root_token:
+        return None
+    try:
+        with primary.db() as pdb:
+            pu = identify(pdb, root_token, "")
+            prow = pdb.execute("SELECT username FROM users WHERE id=?", (pu.id,)).fetchone()
+            puname = prow["username"] if prow else ""
+        return identify_federated(db, pu, puname)
+    except Problem:
+        return None
+
+
 def who(db, r):
-    site = r.app.state.site
+    site = resolve_site(r)
     link = root(r)
+    ws = workspace_id(r)
     bearer = r.headers.get("authorization", "")
     if bearer:
-        need(not link and bearer.startswith("Bearer ") and not r.headers.get("origin"))
+        need(not link and not ws and bearer.startswith("Bearer ") and not r.headers.get("origin"))
         return identify(db, bearer[7:], service=True)
-    token = r.cookies.get(cookie(site, link))
-    u = identify(db, token, link)
+    if ws and not link:
+        ws_token = r.cookies.get(cookie(site, cookie_scope(ws, "")))
+        u = None
+        if ws_token:
+            try:
+                u = identify(db, ws_token, "")
+            except Problem:
+                u = None
+        if u is None:
+            u = _federated_actor(site, db, r)
+        need(u is not None, "请先登录", 401)
+    else:
+        token = r.cookies.get(cookie(site, cookie_scope(ws, link)))
+        u = identify(db, token, link)
     actor = r.headers.get("X-Actor")
     if actor:
         need(actor == u.id, "登录账号已切换，请重新加载", 401)
@@ -350,9 +413,9 @@ class Live:
                 self.broadcast("presence", p["page"])
 
 
-def details(s):
+def details(s, site=None):
     u, db = s.u, s.db
-    return dict(
+    out = dict(
         user=u.info(),
         spaces=groups(db, u),
         people=directory(db, u),
@@ -363,6 +426,11 @@ def details(s):
         canCreate=u.member,
         share=dict(records=bool(s.link["records"]), children=bool(s.link["children"])) if s.link else None,
     )
+    if site is not None and site.manager is not None:
+        out["workspace"] = site.manager.current_info(site, db)
+        if not u.public:
+            out["workspaces"] = site.manager.list_for(site, u, db)
+    return out
 
 
 def dispatch(site, r, m):
@@ -381,10 +449,21 @@ def dispatch(site, r, m):
         if cmd == "sync":
             result = snapshot(s, int(m.get("since", 0)), m.get("access", 0))
             if result["full"]:
-                result.update(details(s))
+                result.update(details(s, site))
             return result
         if cmd == "me":
-            return details(s)
+            return details(s, site)
+        if cmd == "public-links":
+            return public_links(site, s)
+        if cmd == "workspace-create":
+            need(site.manager is not None)
+            return site.manager.create(site, db, u, m.get("name"), m.get("icon", ""))
+        if cmd == "workspace-update":
+            need(site.manager is not None)
+            return site.manager.update(site, db, u, m.get("name"), m.get("icon"))
+        if cmd == "workspace-delete":
+            need(site.manager is not None)
+            return site.manager.delete(site, db, u, m.get("confirm", ""))
         if cmd == "portrait-save":
             return dict(save_portrait(db, u, m), _profile=u.id)
         if cmd == "portrait-photo":
@@ -420,13 +499,15 @@ def dispatch(site, r, m):
                     "duplicate": True,
                 }
                 if snap["full"]:
-                    snap.update(details(s))
+                    snap.update(details(s, site))
                 return snap
+            if site.workspace_id and site.manager and "name" in m.get("delta", {}):
+                site.manager.sync_name(site, m["delta"]["name"])
             site.trigger(db, u, cmd, m)
             updated = Scope(db, u)
             result = snapshot(updated, m.get("since", 0), m.get("access", 0)) | {"commit": result["rev"]}
             if result["full"]:
-                result.update(details(updated))
+                result.update(details(updated, site))
             return result
         if cmd == "history":
             if "block" in m:
@@ -520,6 +601,9 @@ def dispatch(site, r, m):
             return response
         if cmd == "logout":
             db.execute("DELETE FROM sessions WHERE sid=?", (u.sid,))
+            if site.workspace_id:
+                with site.primary.db(True) as pdb:
+                    pdb.execute("DELETE FROM sessions WHERE sid=?", (u.sid,))
             return {}
         raise Problem("操作不存在", 404)
 
@@ -598,7 +682,7 @@ async def auth(site, r, m):
                 session = issue(db, key, device)
     site.live.broadcast()
     res = JSONResponse({"ok": True})
-    set_session(res, site, "", session)
+    set_session(res, site, "", session, workspace_id(r))
     return res
 
 
@@ -613,15 +697,20 @@ async def payload(request, cap):
     return value
 
 
+async def redirect_slash(r):
+    return Response(status_code=302, headers={"Location": r.url.path + "/"})
+
+
 async def home(r):
-    site = r.app.state.site
+    site = resolve_site(r)
+    ws = workspace_id(r)
     link = root(r)
     if link:
         site.limits.rate(("visit", r.client.host), 120)
         try:
             with site.db(True) as db:
                 session = public_visit(
-                    db, link, r.cookies.get(cookie(site, link)), r.headers.get("user-agent", "")
+                    db, link, r.cookies.get(cookie(site, cookie_scope(ws, link))), r.headers.get("user-agent", "")
                 )
                 # Refuse a direct visit to a deleted page before serving the application shell.
                 if session:
@@ -642,13 +731,14 @@ async def home(r):
             )
         res = HTMLResponse(ENTRY)
         if session:
-            set_session(res, site, link, session)
+            set_session(res, site, link, session, ws)
         return res
     return HTMLResponse(ENTRY)
 
 
 async def settings(r):
-    site = r.app.state.site
+    site = resolve_site(r)
+    ws = workspace_id(r)
     target = r.query_params.get("page")
     link = root(r)
     with site.db() as db:
@@ -683,14 +773,25 @@ async def settings(r):
             lab=site.lab,
         )
         if link:
-            token = r.cookies.get(cookie(site, ""))
-            if token:
+            acc = None
+            if ws:
+                ws_tok = r.cookies.get(cookie(site, cookie_scope(ws, "")))
+                if ws_tok:
+                    with contextlib.suppress(Problem):
+                        acc = identify(db, ws_tok)
+                if acc is None:
+                    acc = _federated_actor(site, db, r)
+            else:
+                token = r.cookies.get(cookie(site, ""))
+                if token:
+                    with contextlib.suppress(Problem):
+                        acc = identify(db, token)
+            if acc:
                 with contextlib.suppress(Problem):
-                    account = identify(db, token)
                     shared = Scope(db, user)
                     target = target or shared.link["pid"]
                     if ident(target) and shared.role(target):
-                        personal = Scope(db, account, shared)
+                        personal = Scope(db, acc, shared)
                         if not personal.hidden(target) and personal.role(target):
                             result["accountPage"] = target
         elif ident(target):
@@ -700,7 +801,8 @@ async def settings(r):
 
 
 async def api(r):
-    site = r.app.state.site
+    site = resolve_site(r)
+    ws = workspace_id(r)
     check(site, r, True)
     msg = await payload(r, 64 << 20)
     cmd = msg.get("action")
@@ -709,13 +811,15 @@ async def api(r):
         return await auth(site, r, msg)
     if cmd not in READ and cmd != "inbox":
         site.limits.rate(("writes", r.client.host), 1250)
-    if cmd in ("comment", "reminder", "invite", "request", "accept"):
+    if cmd in ("comment", "reminder", "invite", "request", "accept", "workspace-create"):
         site.limits.rate(("social", r.client.host), 80)
     async with site.read_lanes if cmd in READ else site.write_lane:
         data = await run_in_threadpool(dispatch, site, r, msg)
     if cmd == "logout":
         res = JSONResponse(data)
-        res.delete_cookie(cookie(site, ""))
+        res.delete_cookie(cookie(site.primary, ""), path="/")
+        if ws:
+            res.delete_cookie(cookie(site, cookie_scope(ws, "")), path=cookie_path(ws, ""))
         site.live.broadcast()
         return res
     if cmd not in READ and cmd not in ("mcp-connections","mcp-options","oauth-info","sidebar-save") and not data.get("duplicate"):
@@ -727,11 +831,13 @@ async def api(r):
                 site.live.broadcast()
         else:
             site.live.broadcast()
+            if cmd in ("workspace-create", "workspace-update", "workspace-delete") and site.primary is not site:
+                site.primary.live.broadcast()
     return JSONResponse(data)
 
 
 async def files(r):
-    site = r.app.state.site
+    site = resolve_site(r)
     if r.method not in ("GET", "HEAD"):
         check(site, r, True)
     with site.db() as db:
@@ -808,7 +914,12 @@ async def static(r):
 
 
 async def socket(ws):
-    await ws.app.state.site.live.connect(ws)
+    try:
+        site = resolve_site(ws)
+    except Problem:
+        await ws.close(code=4404)
+        return
+    await site.live.connect(ws)
 
 
 def app_for(site):
@@ -818,9 +929,16 @@ def app_for(site):
     site.uploads = asyncio.Semaphore(3)
     site.read_lanes = asyncio.Semaphore(3)
     site.write_lane = asyncio.Lock()
+    WorkspaceManager(site, Live)
     from . import remote_mcp
     paths = oauth.routes()+remote_mcp.routes() if site.remote_mcp else []
-    for prefix in ("", "/s/{link}"):
+    paths.extend(
+        [
+            Route("/w/{ws}", redirect_slash),
+            Route("/w/{ws}/s/{link}", redirect_slash),
+        ]
+    )
+    for prefix in ("", "/s/{link}", "/w/{ws}", "/w/{ws}/s/{link}"):
         paths.extend(
             [
                 Route(prefix + "/", home),

@@ -199,6 +199,13 @@ CREATE TABLE IF NOT EXISTS ai_private (pid TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY,user TEXT,name TEXT,settings TEXT,updated INTEGER);
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,agent TEXT,created INTEGER,status TEXT,info TEXT,done INTEGER);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY,user TEXT,action TEXT,target TEXT,stamp INTEGER);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  icon TEXT DEFAULT '',
+  owner TEXT NOT NULL,
+  created INTEGER NOT NULL
+);
 """
 
 
@@ -233,6 +240,10 @@ class Site:
         self.origin = origin
         self.secure = origin.startswith("https://")
         self.lab = lab
+        self._master_key = master_key
+        self.workspace_id = ""
+        self.primary = self
+        self.manager = None
         self.remote_mcp = os.environ.get("BOUNDLESS_REMOTE_MCP", "1") != "0" and (
             lab or self.secure or origin.startswith(("http://127.0.0.1:", "http://localhost:"))
         )

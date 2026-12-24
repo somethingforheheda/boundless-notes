@@ -1047,3 +1047,38 @@ test('marquee drag does not crash when blurring activeElement inside the documen
   const socialTs = readFileSync('client/social.ts', 'utf8')
   assert.match(socialTs, /view\.content\.append\(filter,\s*list\)\s*\n\s*draw\(\)/)
 })
+
+
+test('describePageScope inherits parent area for newly created unsaved subpages', () => {
+  const info = {
+    areas: { root: 'sp1', sharedRoot: 'shared' },
+    published: {},
+    spaces: [{ id: 'sp1', name: '产品空间', kind: 'space' }],
+  }
+  const pages = {
+    root: { parent: null },
+    child1: { parent: 'root' },
+    child2: { parent: 'child1' },
+    sharedRoot: { parent: null },
+    sharedChild: { parent: 'sharedRoot' },
+  }
+  const spaceScope = describePageScope(info, 'child2', 1000, pages)
+  assert.equal(spaceScope.pillIcon, 'home')
+  assert.equal(spaceScope.shareIcon, 'people')
+  assert.equal(spaceScope.text, '产品空间')
+
+  const sharedScope = describePageScope(info, 'sharedChild', 1000, pages)
+  assert.equal(sharedScope.pillIcon, 'people')
+  assert.equal(sharedScope.text, '共享')
+})
+
+test('sidebar folds sticky settings bar into unified Notion-style settings modal', async () => {
+  const { readFileSync } = await import('node:fs')
+  const sidebarTs = readFileSync('client/sidebar.ts', 'utf8')
+  assert.doesNotMatch(sidebarTs, /bl-nav-settings/)
+  assert.match(sidebarTs, /bl-side-settings/)
+  const settingsTs = readFileSync('client/settings.ts', 'utf8')
+  for (const section of ["'偏好'", "'通用'", "'成员'", "'AI 与模型'", "'公共页面'"]) {
+    assert.ok(settingsTs.includes(section), 'missing settings tab ' + section)
+  }
+})

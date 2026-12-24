@@ -16,7 +16,7 @@ import {
   prettyTime,
 } from '../public/ui.js'
 import { plain, parseMarkdown } from '../public/rich.js'
-import { ai, headers, receive, type Data, type Page, type Block, type Person, checkAiWrite } from './net'
+import { ai, base, headers, receive, type Data, type Page, type Block, type Person, checkAiWrite } from './net'
 import {
   row,
   stack,
@@ -636,7 +636,7 @@ export function embed(p: Page, b: Block) {
 }
 async function transcribe(blob: Blob, signal: AbortSignal) {
   const r = await receive(
-    await fetch('/api/transcribe', {
+    await fetch(base + '/api/transcribe', {
       method: 'POST',
       headers: { ...headers(), 'Content-Type': blob.type || 'audio/webm' },
       body: blob,
