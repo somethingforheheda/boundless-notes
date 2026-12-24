@@ -717,12 +717,14 @@ function chatLayout(caption: string) {
       document.querySelector('#workspace')?.classList.remove('float')
     }
     head.className = wide ? 'bl-chat-top' : 'bl-row bl-chat-side-head'
+    const close = ib('expand', wide ? '返回笔记' : '收起面板', wide ? backToNote : hide, 'bl-chat-collapse')
+    if (!wide) close.append(icon('minus'))
     head.replaceChildren(
       ...(wide ? [ib('panel', '打开侧边栏', () => sidebarClosed(false), 'bl-chat-nav', 19)] : []),
       heading,
       grow(),
       ...tools,
-      ib('expand', wide ? '返回笔记' : '收起面板', wide ? backToNote : hide, 'bl-chat-collapse'),
+      close,
     )
     pane.classList.toggle('bl-chat-page', wide)
     pane.classList.toggle('bl-floating', !wide && floating)
@@ -2285,5 +2287,5 @@ export async function chat(sel?: Selection, options: Data = {}) {
     )
   }
   if (options.search && !picks.size && !dbs.size) choose()
-  else if (!matchMedia('(pointer:coarse)').matches) ask.focus()
+  else if (!matchMedia('(pointer:coarse)').matches) ask.focus({ preventScroll: true })
 }

@@ -153,6 +153,7 @@ function noteAnchor() {
 }
 type NoteAnchor = ReturnType<typeof noteAnchor>
 let noteMotion: Animation | undefined
+let dockExit: Animation | undefined
 function keepSource(note: NonNullable<NoteAnchor>, lifetime: AbortController) {
   const main = note.scroll.parentElement!
   const layers = [main.querySelector<HTMLElement>('#bar')!, note.scroll]
@@ -307,21 +308,23 @@ export function enterPane(pane: HTMLElement, mount: () => void) {
   if (still() || !pane.isConnected) return
   const full = pane.classList.contains('bl-chat-page')
   const overlay = !full && matchMedia('(max-width:980px)').matches
-  const floating = pane.classList.contains('bl-floating')
+  const floating = !overlay && pane.classList.contains('bl-floating')
+  const docked = !full && !overlay && !floating
   const transform = full
     ? 'translateY(12px)'
     : floating
       ? 'translate(8px,28px) scale(.965)'
-      : overlay
-        ? 'translateX(90%)'
-        : 'translateX(55px)'
+      : 'translateX(90%)'
   let a: Animation | undefined
   a = animateUI(
     pane,
-    [
-      { opacity: overlay ? 0.7 : 0.05, transform, transformOrigin: '100% 100%' },
-      { opacity: 1, transform: 'none', transformOrigin: '100% 100%' },
-    ],
+    // One flex item controls both the slide and the space reserved for it.
+    docked
+      ? [{ marginRight: -pane.offsetWidth + 'px' }, { marginRight: '0px' }]
+      : [
+          { opacity: overlay ? 0.7 : 0.05, transform, transformOrigin: '100% 100%' },
+          { opacity: 1, transform: 'none', transformOrigin: '100% 100%' },
+        ],
     full ? 310 : 365,
     surfaceEase,
     () => {
@@ -329,7 +332,7 @@ export function enterPane(pane: HTMLElement, mount: () => void) {
     },
   )
   if (a) sessions.set(pane, { animations: [a], disconnect: () => {} })
-  if (!full) shiftNote(note, 365)
+  if (!full && !docked) shiftNote(note, 365)
 }
 
 export function enterDraft(stage: HTMLElement, overlay: boolean) {
@@ -348,10 +351,14 @@ export function enterDraft(stage: HTMLElement, overlay: boolean) {
 // Outgoing content is detached from layout and made inert immediately. No
 // cloned inputs, duplicate IDs, media reloads, or delayed network cancellation.
 export function clearDepartures() {
+  dockExit?.cancel()
+  dockExit = undefined
   for (const el of shapes) el.remove()
   shapes.clear()
 }
-function leave(el: HTMLElement, rect: Rect, mode: 'overlay' | 'draft' | 'full' | 'side' | 'float') {
+const dockExitDuration = 270
+const exitEase = 'cubic-bezier(.3,.03,.3,1)'
+function leave(el: HTMLElement, rect: Rect, mode: 'overlay' | 'draft' | 'full' | 'side' | 'float', dockWidth = 0) {
   const exit = document.createElement('div')
   exit.className = 'bl-panel-exit'
   exit.inert = true
@@ -377,15 +384,15 @@ function leave(el: HTMLElement, rect: Rect, mode: 'overlay' | 'draft' | 'full' |
           ? 'translateX(-30px)'
           : mode === 'full'
             ? 'translateY(12px)'
-            : 'translateX(64px)'
+            : 'translateX(' + dockWidth + 'px)'
   animateUI(
     exit,
     [
       { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: offset },
+      { opacity: mode === 'side' ? 1 : 0, transform: offset },
     ],
-    mode === 'overlay' ? 280 : draft ? 375 : 220,
-    'cubic-bezier(.3,.03,.3,1)',
+    mode === 'side' ? dockExitDuration : mode === 'overlay' ? 280 : draft ? 375 : 220,
+    exitEase,
     () => {
       exit.remove()
       shapes.delete(exit)
@@ -406,18 +413,25 @@ export function exitDraft(el: HTMLElement, instant: boolean) {
 export function exitPane(pane: HTMLElement, instant = false) {
   const full = pane.classList.contains('bl-chat-page')
   const overlay = matchMedia('(max-width:980px)').matches
-  const floating = pane.classList.contains('bl-floating')
-  const note = instant || still() ? undefined : noteAnchor()
+  const floating = !overlay && pane.classList.contains('bl-floating')
+  const animated = !instant && !still()
+  const note = animated ? noteAnchor() : undefined
   const rect = read(pane)
+  const main = animated && !full && !overlay && !floating ? document.querySelector<HTMLElement>('#main') : null
+  const mainWidth = main ? read(main).width : 0
+  const dockWidth = main && pane.parentElement ? Math.max(0, read(pane.parentElement).right - rect.left) : 0
   endPanelMotion(pane)
   pane.removeAttribute('data-pane')
   pane.dispatchEvent(new Event('bl:closing'))
-  if (instant || still() || !valid(rect) || pane.querySelector('iframe, video, audio')) {
+  if (!animated || !valid(rect) || pane.querySelector('iframe, video, audio')) {
     pane.remove()
     return
   }
-  leave(pane, rect, full ? 'full' : floating ? 'float' : overlay ? 'overlay' : 'side')
-  shiftNote(note, 335)
+  leave(pane, rect, full ? 'full' : floating ? 'float' : overlay ? 'overlay' : 'side', dockWidth)
+  if (main) {
+    const width = Math.max(0, read(main).width - mainWidth)
+    dockExit = animateUI(main, [{ marginRight: width + 'px' }, { marginRight: '0px' }], dockExitDuration, exitEase)
+  } else shiftNote(note, 335)
 }
 // A positive pointer delta moves the left edge right, shrinking a right pane.
 // Keep a readable document on the left even with the navigation expanded.
