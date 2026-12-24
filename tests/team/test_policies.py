@@ -615,3 +615,40 @@ def test_disabled_user_is_removed_from_shared_area_and_sharing_list(server):
     assert synced["areas"][pid] == "mine" and pid not in synced["outgoing"]
     meta = post(owner, "sharing", page=pid)
     assert meta["grants"] == {} and meta["requests"] == []
+
+
+def test_team_space_subpage_stays_in_space_when_shared_or_published(server):
+    app, owner, _ = server
+    teammate = add(app, owner, "space-teammate")
+    outsider = add(app, owner, "space-outsider")
+    teammate_id = post(teammate, "sync")["user"]["id"]
+    outsider_id = post(outsider, "sync")["user"]["id"]
+    sid = post(owner, "space", name="工程团队", kind="space", visibility="private", role=4)["id"]
+    post(owner, "membership", id=sid, user=teammate_id, role=4)
+    state = post(owner, "sync")
+    root_id = state["doc"]["home"]
+    post(owner, "move-space", page=root_id, space=sid)
+    state = post(owner, "sync")
+    child = make_page("接口设计", root_id)
+    grand = make_page("鉴权细节", child["id"])
+    commit(owner, state, {child["id"]: child, grand["id"]: grand})
+    assert post(owner, "sync")["areas"][child["id"]] == sid
+    assert post(teammate, "sync")["areas"][child["id"]] == sid
+    post(owner, "grant", page=child["id"], target=outsider_id, role=1)
+    public(app, owner, child["id"], days=7)
+    owner_sync = post(owner, "sync")
+    assert owner_sync["areas"][root_id] == sid
+    assert owner_sync["areas"][child["id"]] == sid
+    assert owner_sync["areas"][grand["id"]] == sid
+    assert child["id"] in owner_sync["published"]
+    teammate_sync = post(teammate, "sync")
+    assert teammate_sync["areas"][child["id"]] == sid
+    assert teammate_sync["areas"][grand["id"]] == sid
+    outsider_sync = post(outsider, "sync")
+    assert outsider_sync["areas"][child["id"]] == "shared"
+    assert outsider_sync["areas"][grand["id"]] == "shared"
+    post(owner, "inherit", page=child["id"], on=False)
+    assert post(owner, "sync")["areas"][child["id"]] == "shared"
+    assert child["id"] not in post(teammate, "sync")["doc"]["pages"]
+    post(owner, "make-private", page=child["id"], access=post(owner, "sync")["access"])
+    assert post(owner, "sync")["areas"][child["id"]] == "mine"

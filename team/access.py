@@ -587,18 +587,26 @@ class Scope:
         ))
 
     def area(self, pid):
-        # A shared child can live in a private document. Stop at its own
-        # sharing boundary, even when the owner can also see the parent.
-        while True:
-            row = self.pages[pid]
+        # Team space membership takes precedence over direct grants or public
+        # links along the inherited chain, while still surfacing shared children
+        # inside private documents.
+        shared = False
+        seen = set()
+        cur = pid
+        while cur not in seen:
+            seen.add(cur)
+            row = self.pages[cur]
             parent = row["parent"]
             if row["space"] and row["space"] in self.spaces:
                 return row["space"]
-            if pid in self.outgoing or pid in self.published:
-                return "shared"
+            if cur in self.outgoing or cur in self.published:
+                shared = True
             if not row["inherit"] or parent not in self.pages or not self.role(parent):
+                if shared:
+                    return "shared"
                 return "mine" if row["owner"] == self.u.id else "shared"
-            pid = parent
+            cur = parent
+        return "shared" if shared else "mine"
 
 
 def sharing(site, scope, cmd, m):

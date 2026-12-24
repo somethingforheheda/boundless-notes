@@ -423,6 +423,17 @@ async function newTeamPage(space: Space) {
     S.navigate(S.doc.pages[p.id], { focus: true })
   } catch (error) { fail(error) }
 }
+function markPublished(box: HTMLElement) {
+  const published = S.team.info.published
+  if (!published) return
+  const now = Date.now()
+  for (const entry of box.querySelectorAll<HTMLElement>('.side-page[data-page]')) {
+    if (published[entry.dataset.page!] > now) {
+      entry.querySelector('.page-open')?.append(h('span', { class: 'bl-share-mark', 'data-tip': '已发布到网络',
+        'aria-label': '已发布到网络' }, icon('globe', 13)))
+    }
+  }
+}
 function teamSpace(space: Space, nav: Navigation) {
   const key = 'team-' + space.id
   const closed = pref.sections[key]
@@ -433,9 +444,11 @@ function teamSpace(space: Space, nav: Navigation) {
     renderSidebar()
   }, 'nav-btn', '', 14)
   toggle.setAttribute('aria-expanded', String(!closed))
-  return div('bl-space', div('bl-row', toggle,
+  const box = div('bl-space', div('bl-row', toggle,
     space.role >= 4 ? ib('plus', '在 ' + space.name + ' 新建页面', () => newTeamPage(space), 'tiny') : null),
     closed ? null : contents.length ? contents.map(p => nav.sidePage(p, key, 0, true)) : div('side-empty', '暂无共享页面'))
+  if (!closed && contents.length) markPublished(box)
+  return box
 }
 function sharedPages(nav: Navigation, options: Options) {
   const { owners, areas } = S.team.info
