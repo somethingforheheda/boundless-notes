@@ -376,7 +376,7 @@ export function renderSidebar(){
     section('favorite',L('收藏','Favorites'),favorites.length?favorites.map(p=>sidePage(p,'favorite')):div('side-empty',L('点击页面右上角的星标收藏','Star a page to add it here'))),
     section('private',L('我的页面','Private'),tree.map(p=>sidePage(p,'tree')),[ib('plus',L('新建页面','New page'),()=>newNote(),'tiny')]),
     div('spacer'),btn('trash',L('回收站','Trash'),trashView,'nav-btn'))
-  root.replaceChildren(
+  root.replaceChildren(...[
     div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team?.profileButton(),grow(),custom?.inbox,ib('history',L('版本记录','Version history'),showHistory,'',19),ib('edit',L('新建页面','New page'),()=>newNote(),'',19)),
     btn(null,[L('搜索','Search'),grow(),h('kbd','','⌘K')],()=>search(),'side-search'),
     custom?.tabs||div('side-mode',btn('home',L('主页','Home'),()=>S.navigate(S.doc.pages[S.doc.home]&&!trashed(S.doc,S.doc.pages[S.doc.home])?S.doc.pages[S.doc.home]:pages(S.doc,false)[0]),'btn','',19),
@@ -384,7 +384,7 @@ export function renderSidebar(){
     list,
     custom?.footer,
     div('side-bottom',btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
-      ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size)
+      ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size].filter(Boolean))
   if(previous?.dataset.tab===list.dataset.tab)list.scrollTop=previous?.scrollTop||0
   reorder(oldRows,root,'.side-page','motionId',245)
 }

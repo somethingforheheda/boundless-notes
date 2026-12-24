@@ -8,6 +8,7 @@ import {
   closeModal,
   confirmAction,
   copyText,
+  dismiss,
   div,
   fail,
   field,
@@ -99,7 +100,8 @@ function defaultLogoUrl() {
 export function workspaceGlyph(ws?: { icon?: string } | null, small = false) {
   const cls = small ? 'bl-ws-badge bl-ws-badge-sm' : 'bl-ws-badge'
   if (ws?.icon) return span(cls, ws.icon)
-  return span(cls, h('img', { src: defaultLogoUrl(), alt: '' }))
+  const size = small ? 18 : 22
+  return span(cls, h('img', { src: defaultLogoUrl(), alt: '', width: size, height: size }))
 }
 
 function setSection(heading: string, ...children: any[]) {
@@ -503,23 +505,25 @@ export function createWorkspaceDialog() {
   const glyphWrap = div('bl-row')
   const drawGlyph = () => {
     glyphWrap.replaceChildren(
-      workspaceGlyph({ icon: chosenIcon }),
-      button(
-        chosenIcon ? '更换图标' : '选择图标',
-        (_: Event, el: HTMLElement) =>
-          S.emojiPicker(el, (emoji: string) => {
-            chosenIcon = emoji
-            drawGlyph()
-          }),
-        'btn border',
-        'smile',
-      ),
-      chosenIcon
-        ? quiet('清除', () => {
-            chosenIcon = ''
-            drawGlyph()
-          })
-        : null,
+      ...[
+        workspaceGlyph({ icon: chosenIcon }),
+        button(
+          chosenIcon ? '更换图标' : '选择图标',
+          (_: Event, el: HTMLElement) =>
+            S.emojiPicker(el, (emoji: string) => {
+              chosenIcon = emoji
+              drawGlyph()
+            }),
+          'btn border',
+          'smile',
+        ),
+        chosenIcon
+          ? quiet('清除', () => {
+              chosenIcon = ''
+              drawGlyph()
+            })
+          : null,
+      ].filter(Boolean),
     )
   }
   drawGlyph()
@@ -584,8 +588,8 @@ export function workspaceSwitcherMenu(target: HTMLElement) {
     ),
     div(
       'bl-ws-pop-quick',
-      btn('settings', '设置', () => openSettings(), 'btn border', '', 14),
-      t.admin ? btn('plus', '邀请成员', () => invite(), 'btn border', '', 14) : null,
+      btn('settings', '设置', () => { dismiss(); void openSettings() }, 'btn border', '', 14),
+      t.admin ? btn('plus', '邀请成员', () => { dismiss(); invite() }, 'btn border', '', 14) : null,
     ),
     line(),
     label(t.info.user.name + ' 的工作空间'),
@@ -598,6 +602,7 @@ export function workspaceSwitcherMenu(target: HTMLElement) {
           w.current ? span('bl-ws-check', icon('check', 15)) : null,
         ],
         async () => {
+          dismiss()
           if (w.current) return
           try {
             await clean()
@@ -873,6 +878,7 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
       if (!closed && currentTab === tab) await show(tab, force)
     }
 
+    if (!fresh) inner.replaceChildren()
     const loading = setTimeout(() => {
       if (!closed && current === revision && !inner.childElementCount) {
         inner.replaceChildren(sub('正在加载…'))
@@ -903,6 +909,7 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
   if (entries.some((e) => e.id === 'MCP')) void connectionsRead().catch(() => {})
   if (entries.some((e) => e.id === '活动')) void activityRead().catch(() => {})
   void aiConfigRead().catch(() => {})
+  void publicLinksRead().catch(() => {})
 
   return show(currentTab)
 }
