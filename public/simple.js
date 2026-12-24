@@ -81,7 +81,7 @@ export function simpleTable(p,b,locked){
       const current=b.cellColors?.[cellKey(r.top,r.left)]
       const active=multipleCells(r)?undefined:{fg:current?.fg||'',bg:current?.bg||''}
       pop(anchor,colorList((color,bg)=>change(title(p),()=>colorCells(b,r,color,bg),true,p),active),
-        {width:266,sheet:true,cls:'palette-pop'})
+        {width:242,sheet:true,cls:'palette-pop'})
     }
     pop(anchor,[label((r.bottom-r.top+1)+' × '+(r.right-r.left+1)),
       canMerge?item('table',L('合并单元格','Merge cells'),merge):null,

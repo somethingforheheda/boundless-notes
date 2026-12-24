@@ -239,40 +239,37 @@ export function colorList(callback,{fg,bg,reset=L('默认颜色','Default color'
     }
   }
   const recent=colors.includes(pref.lastColor?.color)?pref.lastColor:null
-  let background=(!fg&&!!bg)||(!fg&&!bg&&recent?.background===true)
-  const grid=div({class:'palette-grid',role:'group'})
-  const toggle=div({class:'palette-modes',role:'group','aria-label':L('颜色类型','Color type')})
-  const modes=[btn(null,L('文字颜色','Text color'),()=>show(false),'palette-mode'),
-    btn(null,L('背景颜色','Background color'),()=>show(true),'palette-mode')]
-  toggle.append(...modes)
-  const recentButton=recent?btn(null,[
-    sample(recent.color,recent.background),span('palette-recent-name',caption(recent.color,recent.background)),
-    span('palette-recent-label',L('上次使用','Last used')),
-  ],()=>apply(recent.color,recent.background),'palette-recent',L('上次使用 · ','Last used · ')+caption(recent.color,recent.background)):null
-  function show(next){
-    background=next
-    modes.forEach((button,i)=>button.setAttribute('aria-pressed',String(Boolean(i)===background)))
-    grid.setAttribute('aria-label',background?L('背景颜色','Background color'):L('文字颜色','Text color'))
-    grid.replaceChildren(...['',...colors].map(color=>{
-      const swatch=btn(null,[sample(color,background),span('palette-swatch-name',color?name(color):
-        format?L('清除','Clear'):L('默认','Default'))],
-      ()=>apply(color,background),'palette-swatch',caption(color,background))
-      const selected=color?(background?bg:fg)===color:!format&&fg===''&&bg===''
-      swatch.setAttribute('aria-pressed',String(selected))
-      return swatch
-    }))
+  const choice=(color,background)=>{
+    const text=caption(color,background)
+    const selected=color?(background?bg:fg)===color:!format&&fg===''&&bg===''
+    const button=btn(null,[sample(color,background),span('palette-name',text),selected?icon('check',14):null],
+      ()=>apply(color,background),'palette-row',text)
+    if(color||!format)button.setAttribute('aria-pressed',String(selected))
+    return button
   }
-  grid.addEventListener('keydown',e=>{
+  const group=(title,background)=>div({class:'palette-group',role:'group','aria-label':title},
+    div('palette-label',title),colors.map(color=>choice(color,background)))
+  const recentButton=recent?btn(null,[
+    sample(recent.color,recent.background),span('palette-name',caption(recent.color,recent.background)),
+  ],()=>apply(recent.color,recent.background),'palette-row',L('上次使用 · ','Last used · ')+caption(recent.color,recent.background)):null
+  const palette=div('color-palette',
+    recentButton?div('palette-recent',div('palette-label',L('上次使用','Last used')),recentButton):null,
+    div('palette-reset',choice('',false)),
+    div('palette-colors',
+      group(L('文字颜色','Text color'),false),
+      group(L('背景颜色','Background color'),true)))
+  palette.addEventListener('keydown',e=>{
     if(e.isComposing)return
-    const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-5,ArrowDown:5}[e.key]
+    const step={ArrowUp:-1,ArrowDown:1}[e.key]
     if(!step)return
-    const list=[...grid.children],index=list.indexOf(e.target)
+    const list=$$('button',palette),index=list.indexOf(e.target)
     if(index<0)return
     stop(e)
-    list[(index+step+list.length)%list.length].focus()
+    const next=list[(index+step+list.length)%list.length]
+    next.focus({preventScroll:true})
+    next.scrollIntoView({block:'nearest'})
   })
-  show(background)
-  return div('color-palette',toggle,grid,recentButton)
+  return palette
 }
 function selectionUI(){
   const root=$('#format')
@@ -305,7 +302,7 @@ function selectionUI(){
         if(!c){command(el,range,'removeFormat');return}
         wrapRange(el,range,'span',{'data-mark':c,class:'color-'+c+' '+(bg?'bg-mark':'fg-mark')})
       },{fg:mark('fg-mark'),bg:mark('bg-mark'),reset:L('清除格式','Clear formatting'),format:true}),
-      {width:266,sheet:true,cls:'palette-pop'})
+      {width:242,sheet:true,cls:'palette-pop'})
     }),
     b?ib('comment',L('添加评论','Comment'),()=>{root.replaceChildren();S.comments(p,b,range.toString())}):null)
   if(S.team?.selectionMenu({root,bar,p,b,el,range,rect})||!el.isContentEditable)return

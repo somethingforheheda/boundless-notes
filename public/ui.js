@@ -246,12 +246,12 @@ export function closeFlyout(focus=false,immediate=false){
   button.removeAttribute('aria-controls')
   button.setAttribute('aria-expanded','false')
   if(focus&&button.isConnected)button.focus({preventScroll:true})
-  if(!immediate&&!layer.querySelector('.submenu-inline'))retire(layer,'flyout')
+  if(!immediate&&!layer.matches('.submenu-sheet-layer')&&!layer.querySelector('.submenu-inline'))retire(layer,'flyout')
   layer.remove()
 }
 // Database column menus have one level of secondary choices. Hover, click
 // and keyboard navigation open the same options. Phones expand them inline.
-export function submenu(name,text,children){
+export function submenu(name,text,children,{mobileSheet=false}={}){
   let timer=0
   const clear=()=>clearTimeout(timer)
   const button=btn(name,text,()=>{
@@ -271,20 +271,34 @@ export function submenu(name,text,children){
     }
     closeFlyout(false,true)
     cancelRetired('flyout')
-    const inline=!!button.closest('.motion-sheet')||matchMedia('(max-width:680px)').matches
-    const panel=div(inline?'submenu-inline':'popover submenu-pop',children())
+    const phone=!!button.closest('.motion-sheet')||matchMedia('(max-width:680px)').matches
+    const sheet=phone&&mobileSheet
+    const inline=phone&&!sheet
+    const back=sheet?ib('left',L('返回菜单','Back to menu'),()=>closeFlyout(true),'',16):null
+    const panel=div(sheet?'popover submenu-sheet':inline?'submenu-inline':'popover submenu-pop',
+      back?div('submenu-sheet-head',back,span('',text)):null,children())
     panel.id='menu-options-'+(++flyoutId)
     panel.setAttribute('role','dialog')
     panel.setAttribute('aria-label',text)
     button.setAttribute('aria-controls',panel.id)
     button.setAttribute('aria-expanded','true')
-    const layer=div('submenu-layer',panel)
+    const backdrop=sheet?div('submenu-sheet-backdrop'):null
+    if(backdrop)onBackdrop(backdrop,()=>closeFlyout(true))
+    const layer=div(sheet?'submenu-layer submenu-sheet-layer':'submenu-layer',backdrop,panel)
     if(inline)button.after(layer)
     else $('#pop').append(layer)
     const reposition=()=>{
       if(!button.isConnected||!panel.isConnected)return closeFlyout()
       if(inline)return
-      const view=panelViewport(),r=pos(button)
+      const view=panelViewport()
+      if(sheet){
+        const search=root.querySelector('.page-menu-search')?.getBoundingClientRect()
+        const reserve=search?clamp(search.bottom-view.top+8,56,Math.max(56,view.height*.3)):56
+        panel.style.setProperty('--menu-height',Math.max(0,view.height-reserve)+'px')
+        panel.style.bottom=Math.max(0,innerHeight-view.top-view.height)+'px'
+        return
+      }
+      const r=pos(button)
       panel.style.setProperty('--menu-height',Math.max(0,view.height-16)+'px')
       panel.style.maxWidth=Math.max(0,view.width-16)+'px'
       const p=panelPosition(r,view,panel.offsetWidth,panel.offsetHeight,{side:true,gap:4})
@@ -292,16 +306,33 @@ export function submenu(name,text,children){
       panel.style.top=Math.round(p.top)+'px'
     }
     const root=button.closest('.popover')
+    const previousInert=root.inert
+    const unlock=sheet?lockPanel(layer):null
+    if(sheet)root.inert=true
+    const viewport=window.visualViewport
+    if(sheet){
+      viewport?.addEventListener('resize',reposition)
+      viewport?.addEventListener('scroll',reposition)
+    }
     root.addEventListener('scroll',reposition)
     window.addEventListener('resize',reposition)
     flyout={button,panel,layer,dispose(){
       clear()
+      if(sheet){
+        root.inert=previousInert
+        unlock()
+        viewport?.removeEventListener('resize',reposition)
+        viewport?.removeEventListener('scroll',reposition)
+      }
       root.removeEventListener('scroll',reposition)
       window.removeEventListener('resize',reposition)
     }}
     if(inline){
       reveal(panel,0,-5)
       panel.scrollIntoView({block:'nearest',inline:'nearest'})
+    }else if(sheet){
+      reposition()
+      reveal(panel,0,14,180)
     }else{
       reposition()
       menuIn(panel,pos(button))
@@ -312,11 +343,12 @@ export function submenu(name,text,children){
     panel.onkeydown=e=>{
       if(e.key==='ArrowLeft'&&!e.isComposing){stop(e);closeFlyout(true)}
     }
-    if(focus)$('button',panel)?.focus({preventScroll:true})
+    if(sheet)back.focus({preventScroll:true})
+    else if(focus)$('button',panel)?.focus({preventScroll:true})
   }
   function leave(e){
     clear()
-    if(e.pointerType==='mouse'&&flyout?.button===button)timer=setTimeout(()=>{
+    if(e.pointerType==='mouse'&&flyout?.button===button&&!flyout.layer.matches('.submenu-sheet-layer'))timer=setTimeout(()=>{
       if(flyout?.button===button&&!flyout.panel.matches(':focus-within'))closeFlyout()
     },205)
   }
@@ -502,7 +534,7 @@ export function initUI(){
   window.addEventListener('resize',()=>{if(hasPop())$('#pop').firstChild.reposition?.()})
   // Close on click, after the whole gesture has landed on the backdrop.
   // Catch higher floating controls too, before document selection/drag handlers.
-  const outsideMenu=e=>hasPop()&&!e.target.closest('#pop .popover,.pick-layer')
+  const outsideMenu=e=>hasPop()&&!e.target.closest('#pop .popover,#pop .submenu-sheet-backdrop,.pick-layer')
   window.addEventListener('pointerdown',e=>{
     hideTip()
     if(e.target.closest('.pick-layer'))return

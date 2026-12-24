@@ -156,7 +156,7 @@ function blockMenu(p,b,target,options={}){
     submenu('palette',L('区块颜色','Block color'),()=>colorList((c,bg)=>{
       if(!blockEditable(p,b))return false
       change(title(p),()=>{b.color=c;b.bg=!!c&&bg},true,p)
-    },{fg:b.bg?'':b.color||'',bg:b.bg?b.color||'':''})),
+    },{fg:b.bg?'':b.color||'',bg:b.bg?b.color||'':''}),{mobileSheet:true}),
   ]:[]
   const editingActions=[
     item('link',L('复制区块链接','Copy block link'),()=>copyText(pageURL(p,{block:b.id}))),
