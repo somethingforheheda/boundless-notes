@@ -442,34 +442,13 @@ export function paneLimits(room: number, split = false, overlay = false) {
 }
 
 export function installPaneResize(pane: HTMLElement, prefs: Record<string, any>, save: () => void) {
-  const handle = document.createElement('div')
-  handle.className = 'bl-ai-resize'
-  handle.tabIndex = 0
-  handle.setAttribute('role', 'separator')
-  handle.setAttribute('aria-label', '调整 AI 面板宽度')
-  handle.setAttribute('aria-orientation', 'vertical')
-  handle.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Home End Enter')
-  handle.dataset.tip = '拖动调整 AI 面板宽度，双击恢复默认'
-  pane.append(handle)
   const workspace = document.getElementById('workspace')!
   const sidebar = document.getElementById('sidebar')!
   const main = document.getElementById('main')!
-  let drag:
-    | {
-        id: number
-        x: number
-        width: number
-        key: string
-        next: number
-        anchor?: () => void
-        events: AbortController
-      }
-    | undefined
-  let request = 0
-  const key = () => (pane.classList.contains('bl-floating') ? 'aiFloatWidth' : 'aiPaneWidth')
-  const bounds = () => {
+  const floating = () => pane.classList.contains('bl-floating')
+  const widthBounds = () => {
     const split = pane.classList.contains('bl-chat-page')
-    const overlay = !split && (key() === 'aiFloatWidth' || innerWidth <= 980)
+    const overlay = !split && (floating() || innerWidth <= 980)
     const room = overlay
       ? innerWidth
       : split
@@ -477,6 +456,55 @@ export function installPaneResize(pane: HTMLElement, prefs: Record<string, any>,
         : workspace.clientWidth - (workspace.classList.contains('closed') ? 0 : sidebar.offsetWidth)
     return paneLimits(room, split, overlay)
   }
+  const axes = (['width', 'height'] as const).map((dimension) => {
+    const vertical = dimension === 'height'
+    const grow = vertical ? 'ArrowUp' : 'ArrowLeft'
+    const shrink = vertical ? 'ArrowDown' : 'ArrowRight'
+    const label = 'AI 面板' + (vertical ? '高度' : '宽度')
+    const handle = document.createElement('div')
+    handle.className = 'bl-ai-resize' + (vertical ? ' bl-ai-resize-height' : '')
+    handle.tabIndex = 0
+    handle.hidden = true
+    handle.setAttribute('role', 'separator')
+    handle.setAttribute('aria-label', '调整 ' + label)
+    handle.setAttribute('aria-orientation', vertical ? 'horizontal' : 'vertical')
+    handle.setAttribute('aria-keyshortcuts', `${grow} ${shrink} Home End Enter`)
+    handle.dataset.tip = '拖动调整' + label + '，双击恢复默认'
+    pane.append(handle)
+    return {
+      handle,
+      vertical,
+      grow,
+      shrink,
+      property: '--bl-user-' + dimension,
+      key: () => (vertical ? 'aiFloatHeight' : floating() ? 'aiFloatWidth' : 'aiPaneWidth'),
+      size: () => (vertical ? pane.offsetHeight : pane.offsetWidth),
+      coordinate: (e: PointerEvent) => (vertical ? e.clientY : e.clientX),
+      bounds: vertical
+        ? () => {
+            // Leave the same top and bottom margins as the floating panel CSS.
+            const max = Math.max(1, innerHeight - 38)
+            return { min: Math.min(360, max), max }
+          }
+        : widthBounds,
+    }
+  })
+  type Axis = (typeof axes)[number]
+  let drag:
+    | {
+        axis: Axis
+        id: number
+        start: number
+        size: number
+        key: string
+        next: number
+        anchor?: () => void
+        events: AbortController
+      }
+    | undefined
+  let request = 0
+  const clampSize = (size: number, { min, max }: { min: number; max: number }) =>
+    Math.min(max, Math.max(min, Math.round(size)))
   function measure() {
     if (!paneLive(pane)) return
     const split = pane.classList.contains('bl-chat-page')
@@ -484,30 +512,32 @@ export function installPaneResize(pane: HTMLElement, prefs: Record<string, any>,
       innerWidth > 620 &&
       (!split || !!main.querySelector(':scope > .bl-draft-stage')) &&
       !pane.querySelector(':scope > .bl-draft-stage')
-    handle.hidden = !enabled
-    if (!enabled) {
-      if (drag) finish(false)
-      pane.style.removeProperty('--bl-user-width')
-      return
+    for (const axis of axes) {
+      const { handle, vertical, property } = axis
+      handle.hidden = !enabled || (vertical && (!floating() || innerWidth <= 980))
+      if (handle.hidden) {
+        pane.style.removeProperty(property)
+        if (drag?.axis === axis) return finish(false)
+        continue
+      }
+      const limits = axis.bounds()
+      const wanted = drag?.axis === axis ? drag.next : prefs[axis.key()]
+      if (Number.isFinite(wanted)) {
+        const next = clampSize(wanted, limits) + 'px'
+        if (pane.style.getPropertyValue(property) !== next) pane.style.setProperty(property, next)
+      } else pane.style.removeProperty(property)
+      handle.setAttribute('aria-valuemin', String(limits.min))
+      handle.setAttribute('aria-valuemax', String(limits.max))
+      const size = axis.size()
+      handle.setAttribute('aria-valuenow', String(size))
+      handle.setAttribute('aria-valuetext', size + ' 像素')
     }
-    const { min, max } = bounds()
-    const wanted = drag?.next ?? prefs[key()]
-    if (Number.isFinite(wanted)) {
-      const next = Math.min(max, Math.max(min, Math.round(wanted))) + 'px'
-      if (pane.style.getPropertyValue('--bl-user-width') !== next) pane.style.setProperty('--bl-user-width', next)
-    } else pane.style.removeProperty('--bl-user-width')
-    handle.setAttribute('aria-valuemin', String(min))
-    handle.setAttribute('aria-valuemax', String(max))
-    const width = pane.offsetWidth
-    handle.setAttribute('aria-valuenow', String(width))
-    handle.setAttribute('aria-valuetext', width + ' 像素')
   }
-  function commit(width?: number) {
+  function commit(axis: Axis, size?: number) {
     if (drag) return
-    const { min, max } = bounds()
     changePane(pane, () => {
-      if (width == null) delete prefs[key()]
-      else prefs[key()] = Math.min(max, Math.max(min, Math.round(width)))
+      if (size == null) delete prefs[axis.key()]
+      else prefs[axis.key()] = clampSize(size, axis.bounds())
       measure()
     })
     save()
@@ -519,95 +549,107 @@ export function installPaneResize(pane: HTMLElement, prefs: Record<string, any>,
     cancelAnimationFrame(request)
     request = 0
     previous.events.abort()
+    const { handle } = previous.axis
     if (handle.hasPointerCapture(previous.id)) handle.releasePointerCapture(previous.id)
-    document.body.classList.remove('resizing')
+    document.body.classList.remove('resizing', 'bl-ai-resizing-height')
     handle.classList.remove('active')
-    if (keep && previous.next !== previous.width) {
+    if (keep && previous.next !== previous.size) {
       prefs[previous.key] = previous.next
       save()
     }
     measure()
     previous.anchor?.()
   }
-  function move(x: number) {
+  function move(e: PointerEvent) {
     if (!drag) return
-    const { min, max } = bounds()
-    drag.next = Math.max(min, Math.min(max, Math.round(drag.width + drag.x - x)))
+    drag.next = clampSize(drag.size + drag.start - drag.axis.coordinate(e), drag.axis.bounds())
     if (request) return
     request = requestAnimationFrame(() => {
       request = 0
       if (!drag) return
-      pane.style.setProperty('--bl-user-width', drag.next + 'px')
+      pane.style.setProperty(drag.axis.property, drag.next + 'px')
       drag.anchor?.()
     })
   }
-  handle.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary || e.button !== 0 || drag || handle.hidden) return
-    e.preventDefault()
-    e.stopPropagation()
-    endPanelMotion(pane)
-    const width = pane.offsetWidth
-    const events = new AbortController()
-    drag = { x: e.clientX, id: e.pointerId, width, key: key(), next: width, anchor: readingPosition(pane), events }
-    handle.setPointerCapture(e.pointerId)
-    document.body.classList.add('resizing')
-    handle.classList.add('active')
-    window.addEventListener('blur', () => finish(false), { signal: events.signal })
-    window.addEventListener(
-      'keydown',
-      (key) => {
-        if (key.key === 'Escape') {
-          key.preventDefault()
-          key.stopImmediatePropagation()
-          finish(false)
-        }
-      },
-      { capture: true, signal: events.signal },
-    )
-  })
-  handle.addEventListener('pointermove', (e) => {
-    if (e.pointerId === drag?.id) move(e.clientX)
-  })
-  handle.addEventListener('pointerup', (e) => {
-    if (drag?.id !== e.pointerId) return
-    move(e.clientX)
-    finish(true)
-  })
-  for (const type of ['lostpointercapture', 'pointercancel'] as const)
-    handle.addEventListener(type, (e) => {
-      if (drag?.id === e.pointerId) finish(false)
+  for (const axis of axes) {
+    const { handle } = axis
+    handle.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button !== 0 || drag || handle.hidden) return
+      e.preventDefault()
+      e.stopPropagation()
+      endPanelMotion(pane)
+      const size = axis.size()
+      const events = new AbortController()
+      drag = {
+        axis,
+        start: axis.coordinate(e),
+        id: e.pointerId,
+        size,
+        key: axis.key(),
+        next: size,
+        anchor: readingPosition(pane),
+        events,
+      }
+      handle.setPointerCapture(e.pointerId)
+      document.body.classList.add('resizing')
+      document.body.classList.toggle('bl-ai-resizing-height', axis.vertical)
+      handle.classList.add('active')
+      window.addEventListener('blur', () => finish(false), { signal: events.signal })
+      window.addEventListener(
+        'keydown',
+        (key) => {
+          if (key.key === 'Escape') {
+            key.preventDefault()
+            key.stopImmediatePropagation()
+            finish(false)
+          }
+        },
+        { capture: true, signal: events.signal },
+      )
     })
-  handle.addEventListener('dblclick', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    commit()
-  })
-  handle.addEventListener('keydown', (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey) return
-    const { min, max } = bounds(),
-      step = e.shiftKey ? 60 : 16
-    switch (e.key) {
-      case 'ArrowLeft':
-        commit(pane.offsetWidth + step)
-        break
-      case 'ArrowRight':
-        commit(pane.offsetWidth - step)
-        break
-      case 'Home':
-        commit(min)
-        break
-      case 'End':
-        commit(max)
-        break
-      case 'Enter':
-        commit()
-        break
-      default:
-        return
-    }
-    e.preventDefault()
-    e.stopPropagation()
-  })
+    handle.addEventListener('pointermove', (e) => {
+      if (e.pointerId === drag?.id) move(e)
+    })
+    handle.addEventListener('pointerup', (e) => {
+      if (drag?.id !== e.pointerId) return
+      move(e)
+      finish(true)
+    })
+    for (const type of ['lostpointercapture', 'pointercancel'] as const)
+      handle.addEventListener(type, (e) => {
+        if (drag?.id === e.pointerId) finish(false)
+      })
+    handle.addEventListener('dblclick', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      commit(axis)
+    })
+    handle.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return
+      const step = e.shiftKey ? 60 : 16
+      switch (e.key) {
+        case axis.grow:
+          commit(axis, axis.size() + step)
+          break
+        case axis.shrink:
+          commit(axis, axis.size() - step)
+          break
+        case 'Home':
+          commit(axis, axis.bounds().min)
+          break
+        case 'End':
+          commit(axis, axis.bounds().max)
+          break
+        case 'Enter':
+          commit(axis)
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+    })
+  }
   const watcher = new ResizeObserver(measure)
   for (const node of [workspace, sidebar, main, pane]) watcher.observe(node)
   pane.addEventListener('bl:geometry', measure)
@@ -616,7 +658,7 @@ export function installPaneResize(pane: HTMLElement, prefs: Record<string, any>,
     () => {
       watcher.disconnect()
       finish(false)
-      handle.remove()
+      for (const { handle } of axes) handle.remove()
     },
     { once: true },
   )

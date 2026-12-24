@@ -1126,7 +1126,7 @@
   touch-action: none;
   outline: none;
 }
-.bl-floating > .bl-ai-resize {
+.bl-floating > .bl-ai-resize:not(.bl-ai-resize-height) {
   top: 16px;
   bottom: 16px;
 }
@@ -1158,6 +1158,35 @@
   opacity: 1;
   background: var(--line-blue);
 }
+.bl-ai-resize-height {
+  top: -5px;
+  right: 16px;
+  bottom: auto;
+  left: 16px;
+  width: auto;
+  height: 11px;
+  cursor: row-resize;
+}
+.bl-ai-resize-height::before,
+.bl-ai-resize-height::after {
+  top: 3px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 3px;
+}
+.bl-ai-resize-height::after {
+  top: 2.5px;
+  right: auto;
+  left: calc(50% - 17px);
+  width: 34px;
+  height: 4px;
+}
+body.resizing.bl-ai-resizing-height,
+body.resizing.bl-ai-resizing-height * {
+  cursor: row-resize !important;
+}
 .bl-pane.bl-moving-pane > .bl-ai-resize,
 .bl-ai-resize[hidden],
 .bl-pane:has(> .bl-draft-stage) > .bl-ai-resize {
@@ -1169,13 +1198,21 @@
   }
 }
 @media (pointer: coarse) {
-  .bl-ai-resize {
+  .bl-ai-resize:not(.bl-ai-resize-height) {
     width: 17px;
     left: -7px;
   }
-  .bl-ai-resize::before,
-  .bl-ai-resize::after {
+  .bl-ai-resize:not(.bl-ai-resize-height)::before,
+  .bl-ai-resize:not(.bl-ai-resize-height)::after {
     left: 5px;
+  }
+  .bl-ai-resize-height {
+    top: -7px;
+    height: 17px;
+  }
+  .bl-ai-resize-height::before,
+  .bl-ai-resize-height::after {
+    top: 5px;
   }
 }
 

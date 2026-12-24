@@ -932,7 +932,8 @@
     position: fixed;
     right: 24px;
     bottom: 22px;
-    height: min(79dvh, 740px);
+    height: var(--bl-user-height, min(79dvh, 740px));
+    max-height: max(1px, calc(100dvh - 38px));
     width: min(430px, 90%);
     border: 1px solid var(--border);
     border-radius: 18px;
