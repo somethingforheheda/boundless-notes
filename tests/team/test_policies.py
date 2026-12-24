@@ -507,3 +507,71 @@ def test_preflight_public_scope_and_concurrent_change(server):
     post(c, "link", scopeHash=details["scopeHash"], **options)
     _, _, state = public(app, c, pid, records=True, children=True)
     assert len(state["doc"]["pages"]) == details["total"] == 5
+
+
+def test_sidebar_layout_belongs_to_one_account_and_filters_revoked_pins(server):
+    app, owner, _ = server
+    peer = add(app, owner, "sidebar-peer")
+    member = post(peer, "sync")["user"]["id"]
+    pid = post(owner, "sync")["doc"]["home"]
+    tabs = [dict(id="home", name="主页", shortcuts=["library", "page:" + pid],
+                 sections=["shared", "recent"], options={"shared": {"limit": 5, "source": "mine"}})]
+    post(peer, "sidebar-save", 403, version=0, tabs=tabs)
+    post(owner, "grant", page=pid, target=member, role=1)
+    layout = post(peer, "sidebar-save", version=0, tabs=tabs)
+    assert layout["version"] == 1
+    assert post(peer, "sync")["sidebar"] == layout
+    assert post(owner, "sync")["sidebar"] is None
+    post(peer, "sidebar-save", 409, version=0, tabs=tabs)
+    post(peer, "sidebar-save", 422, version=1, tabs=tabs * 2)
+    post(peer, "sidebar-save", 422, version=1, tabs=[dict(tabs[0], sections=["unknown"])])
+    post(owner, "grant", page=pid, target=member, role=0)
+    revoked = post(peer, "sync")
+    assert pid not in revoked["doc"]["pages"]
+    assert revoked["sidebar"]["tabs"][0]["shortcuts"] == ["library"]
+
+
+def test_shared_area_tracks_direct_grants_links_and_return_to_private(server):
+    app, owner, _ = server
+    peer = add(app, owner, "sharing-peer")
+    account_id = post(peer, "sync")["user"]["id"]
+    state = post(owner, "sync")
+    pid = state["doc"]["home"]
+    assert state["areas"][pid] == "mine"
+    child = make_page("独立授权子页面", pid)
+    commit(owner, state, {child["id"]: child})
+    post(owner, "grant", page=pid, target=account_id, role=1)
+    post(owner, "grant", page=child["id"], target=account_id, role=2)
+    mine = post(owner, "sync")
+    theirs = post(peer, "sync")
+    assert mine["areas"][pid] == theirs["areas"][pid] == "shared"
+    assert pid in mine["outgoing"] and pid not in theirs["outgoing"]
+    assert post(peer, "my-access", page=pid)["role"] == 1
+    post(peer, "request", page=pid, edit=True)
+    post(peer, "request", page=pid, edit=True)
+    assert post(owner, "sharing", page=pid)["editRequests"] == [account_id]
+    post(owner, "dismiss-request", page=pid, target=account_id)
+    assert not post(peer, "my-access", page=pid)["pending"]
+    assert post(peer, "sync")["roles"][pid] == 1
+    post(peer, "make-private", 403, page=pid, access=mine["access"])
+    post(owner, "grant", page=pid, target=account_id, role=0)
+    assert post(owner, "sync")["areas"][pid] == "mine"
+    guest, path, public_state = public(app, owner, pid, days=7)
+    assert "sidebar" not in public_state and "outgoing" not in public_state
+    post(guest, "sidebar-save", 403, path=path, version=0, tabs=[])
+    link = post(owner, "sharing", page=pid)["public"]
+    assert post(owner, "sync")["areas"][pid] == "shared"
+    post(owner, "link", page=pid, role=1, rotate=True, keepExpiry=True)
+    new_link = post(owner, "sharing", page=pid)["public"]
+    assert new_link["expires"] == link["expires"] and new_link["code"] != link["code"]
+    assert guest.get(path + "/").status_code == 410
+    post(owner, "grant", page=pid, target=account_id, role=4)
+    post(owner, "make-private", 409, page=pid, access=mine["access"])
+    post(owner, "make-private", page=pid, access=post(owner, "sync")["access"])
+    after = post(owner, "sync")
+    assert after["areas"][pid] == "mine" and pid not in after["published"]
+    assert guest.get("/s/" + new_link["code"] + "/").status_code == 410
+    received = post(peer, "sync")
+    assert pid not in received["doc"]["pages"]
+    assert received["doc"]["pages"][child["id"]]["parent"] is None
+    assert received["roles"][child["id"]] == 2

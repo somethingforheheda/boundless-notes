@@ -6,6 +6,7 @@ import re
 import secrets
 import sqlite3
 from collections import defaultdict
+from functools import cached_property
 
 from web_access import password_hash
 
@@ -559,13 +560,37 @@ class Scope:
             self.u.member or any(self.can_write(pid) for pid in self.pages)
         )
 
+    @cached_property
+    def outgoing(self):
+        if not self.u.member:
+            return set()
+        return {row[0] for row in self.db.execute(
+            """SELECT DISTINCT a.pid FROM acl a JOIN pages p ON a.pid=p.id
+               WHERE p.owner=? AND a.subject!=p.owner AND a.role>0""", (self.u.id,)
+        )}
+
+    @cached_property
+    def published(self):
+        if not self.u.member:
+            return {}
+        return dict(self.db.execute(
+            """SELECT l.pid,l.expires FROM links l JOIN pages p ON p.id=l.pid
+               WHERE p.owner=? AND l.expires>?""", (self.u.id, now())
+        ))
+
     def area(self, pid):
-        while self.pages[pid]["parent"] in self.pages and self.role(self.pages[pid]["parent"]):
-            pid = self.pages[pid]["parent"]
-        r = self.pages[pid]
-        if r["space"] and r["space"] in self.spaces:
-            return r["space"]
-        return "mine" if r["owner"] == self.u.id else "shared"
+        # A shared child can live in a private document. Stop at its own
+        # sharing boundary, even when the owner can also see the parent.
+        while True:
+            row = self.pages[pid]
+            parent = row["parent"]
+            if row["space"] and row["space"] in self.spaces:
+                return row["space"]
+            if pid in self.outgoing or pid in self.published:
+                return "shared"
+            if not row["inherit"] or parent not in self.pages or not self.role(parent):
+                return "mine" if row["owner"] == self.u.id else "shared"
+            pid = parent
 
 
 def sharing(site, scope, cmd, m):
@@ -574,13 +599,23 @@ def sharing(site, scope, cmd, m):
     need(not u.public and ident(pid))
     row = scope.pages.get(pid)
     if cmd == "request":
-        if row and u.member and not scope.role(pid):
-            db.execute("INSERT OR REPLACE INTO requests VALUES(?,?,?)", (pid, u.id, now()))
+        current_role = scope.role(pid)
+        if m.get("edit"):
+            need(VIEW <= current_role < EDIT and not scope.hidden(pid))
+        elif not row or not u.member or current_role or scope.hidden(pid):
+            return {}
+        if db.execute("INSERT OR IGNORE INTO requests VALUES(?,?,?)", (pid, u.id, now())).rowcount:
             db.execute(
                 "INSERT INTO inbox(id,user,pid,sender,kind,created) VALUES(?,?,?,?,?,?)",
                 (uid(), row["owner"], pid, u.id, "request", now()),
             )
         return {}
+    if cmd == "my-access":
+        from .permissions import describe
+
+        need(scope.role(pid) and not scope.hidden(pid))
+        pending = db.execute("SELECT 1 FROM requests WHERE pid=? AND user=?", (pid, u.id)).fetchone()
+        return dict(role=scope.role(pid), why=describe(scope, pid), pending=bool(pending))
     need(u.member and scope.role(pid) == FULL)
     if cmd == "sharing":
         link = db.execute("SELECT * FROM links WHERE pid=?", (pid,)).fetchone()
@@ -601,6 +636,7 @@ def sharing(site, scope, cmd, m):
         ]
         return dict(
             grants=grants,
+            access=scope.access,
             aiPrivate=pid in scope.ai_restricted,
             owner=row["owner"],
             public=public,
@@ -608,8 +644,23 @@ def sharing(site, scope, cmd, m):
             space=row["space"],
             people=people,
             requests=requests,
+            editRequests=[
+                person["id"] for person in people
+                if person["id"] in requests and Scope(db, account(db, person["id"]), scope).role(pid)
+            ],
         )
-    if cmd == "grant":
+    if cmd == "dismiss-request":
+        db.execute("DELETE FROM requests WHERE pid=? AND user=?", (pid, m.get("target")))
+    elif cmd == "make-private":
+        need(row["owner"] == u.id and not row["dbid"] and not row["space"])
+        need(m.get("access") == scope.access, "权限已变化，请重新核对", 409)
+        db.execute("DELETE FROM acl WHERE pid=?", (pid,))
+        db.execute("DELETE FROM invites WHERE pid=?", (pid,))
+        db.execute("DELETE FROM sessions WHERE share IN (SELECT id FROM links WHERE pid=?)", (pid,))
+        db.execute("DELETE FROM links WHERE pid=?", (pid,))
+        if row["parent"]:
+            db.execute("UPDATE pages SET inherit=0 WHERE id=?", (pid,))
+    elif cmd == "grant":
         subject = m.get("target")
         need(subject != row["owner"], "无法移除页面所有者", 422)
         role = level(m.get("role"))
@@ -654,6 +705,10 @@ def sharing(site, scope, cmd, m):
             if "scopeHash" in m:
                 need(preview["scopeHash"] == m["scopeHash"], "分享范围或内容已经变化，请重新核对", 409)
         old = db.execute("SELECT * FROM links WHERE pid=?", (pid,)).fetchone()
+        keep_expiry = key and m.get("keepExpiry")
+        if keep_expiry:
+            need(old and old["expires"] > now(), "链接已过期，请重新设置有效期", 409)
+            expiry = old["expires"]
         if not key or m.get("rotate") or (old and old["expires"] <= now()):
             if old:
                 db.execute("DELETE FROM sessions WHERE share=?", (old["id"],))
@@ -664,7 +719,7 @@ def sharing(site, scope, cmd, m):
             days = m.get("days", 0)
             need(type(days) == int and 0 <= days <= 3650)
             code = site.open(old["url"]) if old else secrets.token_urlsafe(32)
-            exp = now() + days * DAY if days else 253402300799000
+            exp = expiry if keep_expiry else (now() + days * DAY if days else 253402300799000)
             db.execute(
                 "INSERT OR REPLACE INTO links VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (

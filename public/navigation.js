@@ -299,10 +299,10 @@ export function search(initial='',opts={}){
     div('search-footer',span('',L('↑↓ 选择　↵ 打开　Esc 关闭','↑↓ Select　↵ Open　Esc Close')),grow(),icon('page',15),workspaceName(S.doc))
   ],{cls:'search-modal',width:680,arrows:true,focus:box,title:headline})
 }
-function sidePage(p,section,depth=0){
-  const tree=section==='tree'
+function sidePage(p,section,depth=0,tree=section==='tree'){
   const isOpen=pref.open.includes(p.id)
-  const sub=tree?children(S.doc,p.id):[]
+  const sub=tree?children(S.doc,p.id).filter(child=>!S.team||!S.team.info.areas[child.id]||
+    S.team.info.areas[child.id]===S.team.info.areas[p.id]):[]
   const viewList=p.database?p.blocks[0]?.views||[]:[]
   const go=()=>S.navigate(p,{fromRecents:section==='recent'})
   const arrow=btn(null,[span('normal-icon',pageIcon(p,18)),span('hover-arrow',icon(isOpen?'down':'right',14))],()=>{
@@ -335,7 +335,7 @@ function sidePage(p,section,depth=0){
     div('side-actions',ib('more',L('更多操作','Actions'),(e,b)=>pageMenu(p,b,true),'tiny',16),
       !p.locked&&!p.database?ib('plus',L('添加子页面','Add subpage'),()=>newNote(p),'tiny',16):null))
   if(!tree||!isOpen||depth>12)return row
-  return [row,sub.map(child=>sidePage(child,'tree',depth+1)),
+  return [row,sub.map(child=>sidePage(child,section,depth+1,true)),
     viewList.map(v=>h('button',{class:'nav-btn',style:{paddingLeft:(30+depth*18)+'px'},onclick:()=>{
       pref.views[p.blocks[0].id]=v.id;preferences();S.navigate(p)
     }},icon('bullet',15),v.name)),!sub.length&&!viewList.length?div({class:'side-empty',style:{paddingLeft:38+depth*18+'px'}},L('暂无子页面','No pages inside')):null]
@@ -351,7 +351,8 @@ export function sidebarClosed(value,instant=false){
   renderBar()
 }
 export function renderSidebar(){
-  const root=$('#sidebar'),scroll=$('.side-list',root)?.scrollTop||0
+  const root=$('#sidebar'),previous=$('.side-list',root)
+  if(S.team?.public){root.replaceChildren();return}
   const oldRows=positions(root,'.side-page','motionId')
   const size=div('sidebar-resize')
   size.onpointerdown=e=>{
@@ -359,30 +360,29 @@ export function renderSidebar(){
     dragResize(e,dx=>{pref.sidebar=Math.round(Math.min(480,Math.max(204,start+dx)));document.documentElement.style.setProperty('--sidebar',pref.sidebar+'px')},preferences)
   }
   const favorites=S.doc.favorites.map(id=>S.doc.pages[id]).filter(p=>!trashed(S.doc,p))
-  const recentPages=recent().slice(0,9)
-  const tree=children(S.doc,null)
-  const list=div('side-list',
-    S.team?.navigation(),
-    !S.team||S.team.info.canCreate?btn('edit',L('新建页面','New page'),()=>newNote(),'nav-btn','',19):null,
-    S.team?S.team.info.canCreate?div('bl-row',
-      btn('table',L('新建数据库','New database'),()=>newNote(null,true),'nav-btn','',19),
-      btn('sparkles','AI',()=>S.team.ai.build(),'btn small bl-ai-new','AI 创建数据库',15)):null:
-      [btn('table',L('新建数据库','New database'),()=>newNote(null,true),'nav-btn','',19),
-       btn('library',L('页面库','Library'),()=>search('',{library:true}),'nav-btn','',19)],
-    section('recent',L('最近访问','Recents'),[div('recent-pages',recentPages.map(p=>sidePage(p,'recent'))),btn('more',L('查看全部','View all'),()=>search(),'nav-btn dim-text')]),
+  const recentPages=recent()
+  const areas=S.team?.info.areas
+  const tree=areas?Object.values(S.doc.pages).filter(p=>!p.db&&!p.template&&!p.trash&&
+    (!p.parent||areas[p.id]&&areas[p.parent]&&areas[p.id]!==areas[p.parent]&&!trashed(S.doc,p))):children(S.doc,null)
+  const custom=S.team?.sidebar({recent:recentPages,favorites,tree,sidePage,trashView})
+  const list=custom?.list||div('side-list',
+    btn('edit',L('新建页面','New page'),()=>newNote(),'nav-btn','',19),
+    btn('table',L('新建数据库','New database'),()=>newNote(null,true),'nav-btn','',19),
+    btn('library',L('页面库','Library'),()=>search('',{library:true}),'nav-btn','',19),
+    section('recent',L('最近访问','Recents'),[div('recent-pages',recentPages.slice(0,9).map(p=>sidePage(p,'recent'))),btn('more',L('查看全部','View all'),()=>search(),'nav-btn dim-text')]),
     section('favorite',L('收藏','Favorites'),favorites.length?favorites.map(p=>sidePage(p,'favorite')):div('side-empty',L('点击页面右上角的星标收藏','Star a page to add it here'))),
-    S.team?S.team.tree(tree,section,sidePage):section('private',L('我的页面','Private'),tree.map(p=>sidePage(p,'tree')),[ib('plus',L('新建页面','New page'),()=>newNote(),'tiny')]),
+    section('private',L('我的页面','Private'),tree.map(p=>sidePage(p,'tree')),[ib('plus',L('新建页面','New page'),()=>newNote(),'tiny')]),
     div('spacer'),btn('trash',L('回收站','Trash'),trashView,'nav-btn'))
   root.replaceChildren(
-    div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team&&!S.team.public?S.team.profileButton():null,grow(),ib('history',L('版本记录','Version history'),showHistory,'',19),ib('edit',L('新建页面','New page'),()=>newNote(),'',19)),
+    div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team?.profileButton(),grow(),custom?.inbox,ib('history',L('版本记录','Version history'),showHistory,'',19),ib('edit',L('新建页面','New page'),()=>newNote(),'',19)),
     btn(null,[L('搜索','Search'),grow(),h('kbd','','⌘K')],()=>search(),'side-search'),
-    div('side-mode',btn('home',L('主页','Home'),()=>S.navigate(S.doc.pages[S.doc.home]&&!trashed(S.doc,S.doc.pages[S.doc.home])?S.doc.pages[S.doc.home]:pages(S.doc,false)[0]),'btn','',19),
+    custom?.tabs||div('side-mode',btn('home',L('主页','Home'),()=>S.navigate(S.doc.pages[S.doc.home]&&!trashed(S.doc,S.doc.pages[S.doc.home])?S.doc.pages[S.doc.home]:pages(S.doc,false)[0]),'btn','',19),
       ib('library',L('页面库','Library'),()=>search('',{library:true})),ib('star',L('收藏','Favorites'),()=>search('',{kind:'fav'}))),
     list,
-    S.team&&!S.team.public?div('bl-nav-settings',S.team.settingsLinks()):null,
+    custom?.footer,
     div('side-bottom',btn(null,[h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size)
-  list.scrollTop=scroll
+  if(previous?.dataset.tab===list.dataset.tab)list.scrollTop=previous?.scrollTop||0
   reorder(oldRows,root,'.side-page','motionId',245)
 }
 export function topActions(p){

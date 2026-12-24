@@ -28,6 +28,7 @@ from .core import (
 from .inline_refs import project_refs, restore_refs
 from .rich import merge
 from .schema import cell, validate, validate_db, validate_page
+from .sidebar import visible_layout
 
 FIELDS = ("pages", "dbs")
 
@@ -189,6 +190,10 @@ def snapshot(s, since=0, access=0):
                 data[kind][key] = project(s, kind, load(rows[key]["data"]))
                 revisions[kind][key] = rows[key]["rev"]
     out = dict(doc=data, rev=rev, access=s.access, full=full, versions=revisions)
+    if full and not u.public:
+        out["sidebar"] = visible_layout(s, info.get("sidebar"))
+        out["outgoing"] = {pid: True for pid in s.outgoing if pid in data["pages"]}
+        out["published"] = {pid: expiry for pid, expiry in s.published.items() if pid in data["pages"]}
     if data["pages"] or data["dbs"] or full:
         order = [k for k in s.pages if k in data["pages"]]
         if full:

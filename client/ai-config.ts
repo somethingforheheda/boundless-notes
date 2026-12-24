@@ -39,6 +39,7 @@ import {
 export const cfg: Data = { providers: [], defaults: {}, skills: [], chats: [], agents: [] }
 export async function update(action = 'settings', payload: Data = {}) {
   Object.assign(cfg, await ai(action, payload))
+  S.team?.refreshSidebar?.('chats', 'agents')
   if (['prefs', 'provider', 'delete-provider', 'skill', 'delete-skill'].includes(action))
     document.querySelector('[data-pane="chat"]')?.dispatchEvent(new Event('bl:models'))
 }

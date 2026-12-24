@@ -43,6 +43,9 @@ export type State = {
   schemaLocked: IDMap<boolean>
   readOnly: IDMap<string[]>
   areas: IDMap<string>
+  outgoing?: IDMap<boolean>
+  published?: IDMap<number>
+  upcoming?: {pid: string; due: number; msg: string}[]
   people: Person[]
   spaces: Space[]
   inbox: Data[]

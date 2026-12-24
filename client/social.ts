@@ -61,6 +61,8 @@ export async function refresh() {
   if (!S.team.public) {
     const data = await send('feed')
     S.team.info.inbox = data.inbox
+    S.team.info.upcoming = data.upcoming
+    S.team.refreshSidebar('upcoming')
     const el = document.querySelector('#bl-unread')
     if (el) el.textContent = unread()
   }

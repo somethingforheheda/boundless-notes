@@ -49,6 +49,7 @@ from .files import download, upload
 from .permissions import move_preview, preview, public_preview
 from .portraits import read_photo, save_portrait
 from .social import comments, inbox
+from .sidebar import save_layout, upcoming
 from .tools import call_tool
 from .workspace import block_last_edit, history, save, seed, snapshot
 
@@ -76,7 +77,10 @@ ADMIN = {
     "revoke-invite",
     "revoke-session",
 }
-SHARE = {"sharing", "ai-policy", "link", "grant", "inherit", "move-space", "transfer", "rules", "request"}
+SHARE = {
+    "sharing", "my-access", "ai-policy", "link", "grant", "inherit", "move-space", "transfer",
+    "rules", "request", "dismiss-request", "make-private",
+}
 SOCIAL = {
     "discussion",
     "comment",
@@ -96,6 +100,7 @@ READ = {
     "public-preview",
     "move-preview",
     "sharing",
+    "my-access",
     "members",
     "history",
     "discussion",
@@ -352,6 +357,7 @@ def details(s):
         spaces=groups(db, u),
         people=directory(db, u),
         inbox=inbox(s),
+        upcoming=upcoming(s),
         upload=bool(s.can_upload()),
         public=u.public,
         canCreate=u.member,
@@ -385,7 +391,9 @@ def dispatch(site, r, m):
             return read_photo(s, m)
 
         if cmd == "feed":
-            return dict(inbox=inbox(s))
+            return dict(inbox=inbox(s), upcoming=upcoming(s))
+        if cmd == "sidebar-save":
+            return save_layout(s, m)
         if cmd == "commit":
             if m.get("aiWrite") is True or m.get("label") in (
                 "AI · 替换选区",
@@ -710,7 +718,7 @@ async def api(r):
         res.delete_cookie(cookie(site, ""))
         site.live.broadcast()
         return res
-    if cmd not in READ and cmd not in ("mcp-connections","mcp-options","oauth-info") and not data.get("duplicate"):
+    if cmd not in READ and cmd not in ("mcp-connections","mcp-options","oauth-info","sidebar-save") and not data.get("duplicate"):
         if cmd == "portrait-save":
             site.live.refresh_portrait(data.pop("_profile"), data["portrait"])
         elif cmd in SOCIAL:

@@ -588,6 +588,7 @@ function viewOptions(ctx,target){
       })
     })]:null,
     item('link',L('复制视图链接','Copy link to view'),()=>copyLink(ctx)),
+    S.team&&!S.team.public?S.team.pinViewItem(p,b,v):null,
     item('download',L('导出视图为 CSV','Export view as CSV'),()=>S.exportCSV(ctx)),
     !ctx.configLocked&&b.views.length>1?[line(),item('trash',L('删除视图','Delete view'),()=>confirmAction(L('删除视图？','Delete view?'),
       L('记录会保留在其他视图中。','Records will stay available in other views.'),()=>viewChange(ctx,()=>{

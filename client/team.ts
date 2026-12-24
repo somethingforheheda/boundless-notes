@@ -6,7 +6,6 @@ import {
   h,
   div,
   span,
-  grow,
   ib,
   icon,
   btn,
@@ -23,11 +22,12 @@ import {
   $$,
 } from '../public/ui.js'
 import { sidebarClosed } from '../public/navigation.js'
-import { newPage, uid } from '../public/model.js'
+import { uid } from '../public/model.js'
 import { send, config, type Page, type Person, type Block, type Data } from './net'
-import { avatar, tone, row, sub, labels, button, box, hide, clean, write } from './widgets'
+import { avatar, tone, sub, labels, button, box, hide, clean } from './widgets'
 import { share, members, historyPage } from './members'
-import { comments, inbox, reminder, refresh, unread, counts, paintQuotes } from './social'
+import { comments, reminder, refresh, counts, paintQuotes } from './social'
+import { sidebar, pinViewItem, refreshSidebar } from './sidebar'
 import { assistant } from './assistant'
 import { cfg } from './ai-config'
 import { label } from '../public/ui.js'
@@ -230,32 +230,9 @@ class Team extends Sync {
     void refresh().catch(fail)
     void this.countCurrent()
   }
-  navigation() {
-    if (this.public) return []
-    return [
-      btn(
-        'inbox',
-        [span('', '收件箱'), grow(), h('span', { id: 'bl-unread' }, unread())],
-        () => inbox(),
-        'nav-btn',
-        '收件箱',
-        19,
-      ),
-      row(
-        btn('comment', '新建对话', () => this.ai.chatPage(), 'nav-btn bl-new-chat', '', 19),
-        ib('history', '对话历史', () => this.ai.historyChat(), 'tiny'),
-      ),
-      btn(
-        'audio',
-        '会议速记',
-        () =>
-          editing() && this.canEdit(editing()) ? this.ai.meeting(editing()) : toast('请先打开可编辑的页面'),
-        'nav-btn',
-        '',
-        19,
-      ),
-    ]
-  }
+  sidebar = sidebar
+  pinViewItem = pinViewItem
+  refreshSidebar = refreshSidebar
   profileButton() {
     const self = this.info.user
     return btn(avatar(self), self.name, () => this.profile(), 'btn small bl-self', '账号与头像')
@@ -269,43 +246,6 @@ class Team extends Sync {
       btn('settings', '设置与成员', () => members(), 'nav-btn', '', 19),
       btn('bulb', 'AI 与模型', () => this.ai.settings(), 'nav-btn', '', 19),
     ]
-  }
-  tree(tree: Page[], section: Function, side: Function) {
-    const pages = (id: string) =>
-      tree.filter((p) => (this.info.areas[p.id] || 'mine') === id).map((p) => side(p, 'tree'))
-    const list = []
-    if (this.info.canCreate)
-      list.push(
-        section('private', '个人', pages('mine'), [ib('plus', '新建个人页面', () => S.newPage(), 'tiny')]),
-      )
-    if (pages('shared').length) list.push(section('shared', '与我共享', pages('shared')))
-    for (const space of this.info.spaces) {
-      if (space.kind !== 'space' || !space.role) continue
-      const add = ib(
-        'plus',
-        '在 ' + space.name + ' 新建页面',
-        async () => {
-          await clean()
-          const p = newPage('')
-          change('新建团队页面', () => (S.doc.pages[p.id] = p), false, null)
-          await clean()
-          await write('move-space', { page: p.id, space: space.id })
-          S.navigate(S.doc.pages[p.id], { focus: true })
-        },
-        'tiny',
-      )
-      const contents = pages(space.id)
-      if (!contents.length)
-        contents.push(
-          space.role >= 4
-            ? btn('plus', '新建团队页面', () => add.click(), 'nav-btn dim-text')
-            : div('side-empty', '暂无共享页面'),
-        )
-      list.push(section('team-' + space.id, space.name, contents, space.role >= 4 ? [add] : []))
-    }
-    if (this.info.canCreate)
-      list.push(btn('plus', '团队空间与群组', () => members('团队与群组'), 'nav-btn dim-text'))
-    return list
   }
   bar(p: Page, menu: Function, fav: Function) {
     this.signal()
@@ -327,7 +267,7 @@ class Team extends Sync {
         ),
       )
     if (r < 4) elements.push(span('bl-permission', labels[r]))
-    if (!this.public && r === 5 && this.info.canCreate)
+    if (!this.public)
       elements.push(btn(null, '分享', () => share(p), 'btn bl-share'))
     elements.push(ib('comment', '评论', () => comments(p)))
     elements.push(ib('link', '复制链接', () => copyText(pageURL(p)), 'desktop'))
@@ -522,7 +462,7 @@ class Team extends Sync {
   pageItems(p: Page, short: boolean) {
     if (this.public) return []
     return [
-      this.role(p) === 5 && this.info.canCreate ? item('group', '分享与权限', () => share(p)) : null,
+      item('people', '分享与权限', () => share(p)),
       item('comment', '讨论与通知', () => comments(p)),
       item('clock', '提醒我', () => reminder(p)),
       !short && this.ai.pageItems(p),

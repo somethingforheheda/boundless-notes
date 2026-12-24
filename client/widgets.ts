@@ -157,6 +157,7 @@ export function tabBox(
   initial: string,
   title: (tab: string) => string,
   render: (tab: string, refresh: TabRefresh, fresh: boolean) => TabPanel | Promise<TabPanel>,
+  className = '',
 ) {
   let selected = initial,
     revision = 0,
@@ -177,7 +178,7 @@ export function tabBox(
   )
   const dialog = modal([head, div('modal-body bl-stack', div('bl-tabs', buttons), content), footer], {
     title: title(initial),
-    cls: 'bl-modal bl-tab-modal',
+    cls: 'bl-modal bl-tab-modal ' + className,
     focus: false,
     close: () => (closed = true),
   })

@@ -374,6 +374,45 @@
   flex-wrap: wrap;
   overflow: visible;
 }
+.bl-share-dialog {
+  width: 520px;
+  height: min(490px, 92dvh);
+}
+.bl-share-dialog[aria-busy=true] .modal-body {
+  cursor: progress;
+  opacity: .72;
+}
+.bl-share-dialog .bl-tab-content {
+  padding-right: 2px;
+}
+.bl-share-dialog .bl-link-settings {
+  padding-top: 4px;
+}
+.bl-share-dialog .bl-share-options summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 6px 0;
+}
+.bl-share-dialog .bl-share-options[open] summary {
+  padding-bottom: 10px;
+}
+.bl-share-dialog .bl-share-options .bl-inline {
+  line-height: 1.45;
+}
+.bl-share-dialog .bl-tab-content > .bl-row,
+.bl-share-dialog .bl-row:has(> .bl-avatar) {
+  flex-wrap: nowrap;
+}
+.bl-share-dialog .bl-row .bl-grow {
+  min-width: 0;
+}
+.bl-share-dialog .bl-tab-content > .bl-row > .bl-select {
+  max-width: 55%;
+}
+.bl-share-dialog .bl-section {
+  color: var(--muted);
+  font-size: 13px;
+}
 .bl-tab-content > * {
   flex-shrink: 0;
 }
@@ -529,7 +568,7 @@
   padding: 1px 6px;
 }
 .bl-limited .side-list > .nav-btn:has(.i-edit, .i-table, .i-trash),
-.bl-limited .side-top .icon-btn:not(:first-child),
+.bl-limited .side-top .icon-btn:not(:first-child, .bl-inbox),
 .bl-limited .empty-state button,
 .bl-anon #sidebar,
 .bl-anon #bar > .icon-btn:has(.i-panel),
@@ -1150,9 +1189,6 @@
   padding-inline: 7px;
 }
 @media (max-height: 650px) {
-  .bl-nav-settings {
-    flex-direction: row;
-  }
   .bl-nav-settings .nav-btn {
     width: auto;
     flex: 1;
