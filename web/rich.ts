@@ -1,6 +1,6 @@
 import {S,change,typing,title} from './state.js'
 import {block,escapeText,safeURL,colors,pages,uid} from './model.js'
-import {$,$$,h,div,span,btn,ib,icon,item,input,grow,line,pos,pop,dismiss,tip,L,pref,preferences,stop,toast,pageIcon,append,promptText} from './ui.js'
+import {$,$$,h,div,span,btn,ib,icon,item,input,grow,line,pos,pop,dismiss,tip,L,pref,preferences,stop,toast,pageIcon,append,promptText,copyText} from './ui.js'
 
 const allowed=new Set(['B','I','STRONG','EM','S','DEL','STRIKE','U','CODE','MARK','A','SPAN','BR','SUB','SUP','FONT','KBD'])
 const skip=new Set(['SCRIPT','STYLE','META','FORM','BUTTON','OBJECT','SVG','IFRAME','TEMPLATE','LINK','HEAD','IMG','VIDEO','MATH','NOSCRIPT'])
@@ -288,8 +288,11 @@ function selectionUI(){
   if(b&&b.type!=='table')bar.append(btn('paragraph',L('转换','Turn into'),(e,t)=>{
     const r=pos(t);root.replaceChildren();S.convert(p,b,r)
   },'btn small'))
+  const anc: any=range.commonAncestorContainer
+  const inCode=!!(anc?.nodeType===1?anc:anc?.parentElement)?.closest?.('code')
   for(const [name,caption,key] of [['bold',L('加粗','Bold'),'B'],['italic',L('斜体','Italic'),'I'],['underline',L('下划线','Underline'),'U'],['strikeThrough',L('删除线','Strikethrough'),'⇧ S'],['code',L('行内代码','Inline code'),'E']]){
-    bar.append(ib(name,tip(caption,'⌘ '+key),()=>command(el,range,name),name!=='code'&&document.queryCommandState(name)?'blue':'',17))
+    const on=name==='code'?inCode:document.queryCommandState(name)
+    bar.append(ib(name,tip(caption,'⌘ '+key),()=>command(el,range,name),on?'blue':'',17))
   }
   bar.append(ib('link',tip(L('链接','Link'),'⌘ K'),(e,t)=>{const r=pos(t);root.replaceChildren();linkPrompt(el,range,r)}),
     ib('palette',L('颜色','Color'),(e,t)=>{
@@ -331,10 +334,17 @@ export function setupRich(){
       stop(e)
       if(e.metaKey||e.ctrlKey)window.open(a.href,'_blank','noopener,noreferrer')
       else pop(a,[item('external',a.href,()=>window.open(a.href,'_blank','noopener,noreferrer')),
+        item('duplicate',L('复制链接','Copy link'),()=>copyText(a.href)),
         item('pen',L('编辑链接','Edit link'),()=>{
           const r=document.createRange()
           r.selectNodeContents(a)
           linkPrompt(a.closest('[contenteditable]'),r,pos(a))
+        }),
+        item('unlink',L('移除链接','Remove link'),()=>{
+          const host=a.closest('[contenteditable]')
+          if(!host||!a.isConnected)return
+          a.replaceWith(document.createTextNode(a.textContent||''))
+          host.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'format'}))
         })],{width:300})
     }
   })

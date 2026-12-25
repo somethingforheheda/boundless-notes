@@ -14,7 +14,8 @@ export function groupLabel(ctx,c,key){
   if(!c)return span('muted',L('未分组','Ungrouped'))
   if(!key)return span('muted',L('无','No ')+c.name)
   if(tagTypes.includes(c.type))return labelFor(c,key)
-  if(c.type==='check')return span('row',icon(key==='true'?'checkSquare':'blank',16),key==='true'?L('已勾选','Checked'):L('未勾选','Unchecked'))
+  if(c.type==='check')return span('row',icon(key==='true'?'checkSquare':'square',16),key==='true'?L('已勾选','Checked'):L('未勾选','Unchecked'))
+  if(c.type==='person')return span('row',icon('person',15),span('truncate',S.team?.info?.people?.find((u: any)=>u.id===key)?.name||globalThis.boundlessName?.(key)||String(key)))
   if(c.type==='relation')return span('truncate',title(S.doc.pages[key]))
   if(['date','created','updated'].includes(c.type))return span('truncate',dateLabel(key,{dateFormat:'short'}))
   return span('truncate',String(key))
@@ -209,10 +210,18 @@ function resizeTimelineBar(ctx,p,c,edge,origStart,origEnd,dayKeys,dayWidth,e){
     if(bar)bar.style.gridColumn=(sIdx+2)+' / '+(Math.max(sIdx,eIdx)+3)
     tipEl.textContent=curStart.slice(0,10)+' → '+curEnd.slice(0,10)
   }
-  const onUp=()=>{
+  const cleanup=()=>{
     window.removeEventListener('pointermove',onMove)
     window.removeEventListener('pointerup',onUp)
+    window.removeEventListener('pointercancel',onCancel)
     tipEl.remove()
+  }
+  const onCancel=()=>{
+    cleanup()
+    S.render('db:'+ctx.db.id)
+  }
+  const onUp=()=>{
+    cleanup()
     const next=curStart.slice(0,10)===curEnd.slice(0,10)?curStart:{start:curStart,end:curEnd}
     if(JSON.stringify(next)!==JSON.stringify(cell(S.doc,p,c))){
       viewChange(ctx,()=>setCell(S.doc,p,c,next),L('调整日期范围','Resize date range'))
@@ -220,6 +229,7 @@ function resizeTimelineBar(ctx,p,c,edge,origStart,origEnd,dayKeys,dayWidth,e){
   }
   window.addEventListener('pointermove',onMove)
   window.addEventListener('pointerup',onUp)
+  window.addEventListener('pointercancel',onCancel)
 }
 function calendar(ctx,timeline=false){
   const {db,v,rows}=ctx
@@ -337,7 +347,13 @@ function chart(ctx){
   const panel=div('chart-panel')
   panel.append(div('chart-title',data?data.name:L('记录数','Count'),prop?' · '+prop.name:'',span('meta chart-total',' · '+rows.length+L(' 条',' records'))))
   if(!rows.length){panel.append(div('empty-state',L('暂无记录','No records')));return panel}
-  const stringifyLabel=k=>k||L('无','None')
+  const stringifyLabel=k=>{
+    if(!k)return L('无','None')
+    if(prop?.type==='person')return S.team?.info?.people?.find((u: any)=>u.id===k)?.name||globalThis.boundlessName?.(k)||String(k)
+    if(prop?.type==='relation')return title(S.doc.pages[k])
+    if(prop?.type==='check')return k==='true'?L('已勾选','Checked'):L('未勾选','Unchecked')
+    return String(k)
+  }
   const show=(idx,t)=>pop(t,[label(stringifyLabel(groups[idx][0])),...groups[idx][1].slice(0,100).map(p=>item(pageIcon(p),title(p),()=>ctx.open(p)))],{width:280})
   const legend=div('chart-legend',groups.map(([key],i)=>btn(null,[h('span',{class:'dot',style:{background:palette[i]}}),groupLabel(ctx,prop,key),grow(),span('val',formatNumber(values[i],data))],(e,t)=>show(i,t),'legend-item')))
   if(v.chart==='donut'){
@@ -387,7 +403,7 @@ function form(ctx){
   const {cols}=ctx
   const root=h('form',{class:'data-form',novalidate:''})
   const formCols=cols.filter(c=>!readOnly.includes(c.type))
-  const props: any={},rawInputs={},errors={}
+  const props: any={},rawInputs={},errors={},resetters: (() => void)[]=[]
   const banner=div('form-feedback')
   banner.hidden=true
   const controls=div('stack form-fields')
@@ -411,13 +427,21 @@ function form(ctx){
           btn('clip',L('添加文件','Add file'),(e,t)=>mediaPicker(t,'file',files=>{write([...(props[c.id]||[]),...files]);draw()},{multiple:true}),'btn border'))
       }
       draw()
+      resetters.push(draw)
     }else if(c.type==='check')fieldNode=checkbox(false,write,c.name)
-    else if(c.type==='multi'||c.type==='relation'){
-      const items=c.type==='multi'?c.options.map(o=>[o.name,o.name]):(S.doc.dbs[c.target]?.order||[]).slice(0,200).map(id=>S.doc.pages[id]).filter(p=>p&&!p.trash).map(p=>[p.id,title(p)])
+    else if(c.type==='multi'||c.type==='relation'||(c.type==='person'&&S.team?.info?.people)){
+      const items=c.type==='multi'
+        ?c.options.map(o=>[o.name,o.name])
+        :c.type==='person'
+          ?(S.team.info.people||[]).filter((u: any)=>!u.disabled&&u.kind!=='anonymous').map((u: any)=>[u.id,u.name])
+          :(S.doc.dbs[c.target]?.order||[]).slice(0,200).map(id=>S.doc.pages[id]).filter(p=>p&&!p.trash).map(p=>[p.id,title(p)])
       fieldNode=div('form-multi',items.map(([k,text])=>h('label','row',checkbox(false,on=>{
         const arr=props[c.id]||[];write(on?[...arr,k]:arr.filter(x=>x!==k))
-      },text),c.type==='multi'?labelFor(c,k):text)))
-    }else if(tagTypes.includes(c.type))fieldNode=select([['',L('选择选项…','Select…'),{placeholder:true}],...c.options.map(o=>[o.name,o.name,{color:o.color}])],'',write,'input',{label:c.name})
+      },text),c.type==='multi'?labelFor(c,k):c.type==='person'?span('row',icon('person',14),text):text)))
+    }else if(tagTypes.includes(c.type)){
+      fieldNode=select([['',L('选择选项…','Select…'),{placeholder:true}],...c.options.map(o=>[o.name,o.name,{color:o.color}])],'',write,'input',{label:c.name})
+      resetters.push(()=>{fieldNode.value=''})
+    }
     else if(c.type==='text')fieldNode=h('textarea',{class:'input',rows:3,oninput:e=>{write(e.target.value);check(e.target.value)}})
     else fieldNode=input('',c.type==='date'?'':c.name,val=>{
       check(val)
@@ -452,6 +476,8 @@ function form(ctx){
     root.reset()
     for(const k of Object.keys(props))delete props[k]
     for(const k of Object.keys(rawInputs))delete rawInputs[k]
+    for(const el of Object.values<any>(errors)){el.textContent='';el.hidden=true}
+    for(const reset of resetters)reset()
     banner.hidden=false
     banner.className='form-feedback success'
     banner.replaceChildren(icon('check',15),span('',L('记录已提交：','Submitted: ')+name),grow(),btn(null,L('打开记录','Open'),()=>ctx.open(p),'btn small'))

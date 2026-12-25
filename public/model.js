@@ -660,14 +660,16 @@ function seedForView(doc, db, v, group, day) {
     const c = column(db, f.col);
     if (!c || readOnly.includes(c.type) || c.type === "title") continue;
     if (f.op === "checked") props[c.id] = true;
-    if (f.op === "eq" || f.op === "contains" && ["multi", "relation"].includes(c.type)) {
-      const parsed = parseCell(doc, c, c.type === "date" ? relativeDay(f.value) : f.value, { add: false });
+    if (f.op === "eq" || f.op === "contains" && ["multi", "relation", "person"].includes(c.type)) {
+      const parsed = c.type === "person" ? Array.isArray(f.value) ? f.value.filter(Boolean) : f.value ? [String(f.value)] : [] : parseCell(doc, c, c.type === "date" ? relativeDay(f.value) : f.value, { add: false });
       props[c.id] = Array.isArray(parsed) ? [.../* @__PURE__ */ new Set([...props[c.id] || [], ...parsed])] : parsed;
     }
   }
   if (v.group && group !== void 0) {
     const c = column(db, v.group);
-    if (c && !readOnly.includes(c.type) && c.type !== "title") props[c.id] = parseCell(doc, c, group);
+    if (c && !readOnly.includes(c.type) && c.type !== "title") {
+      props[c.id] = c.type === "person" ? group ? [String(group)] : [] : parseCell(doc, c, group);
+    }
   }
   if (v.date && day) props[v.date] = day;
   return props;

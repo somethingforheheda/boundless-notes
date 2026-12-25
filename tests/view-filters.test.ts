@@ -141,3 +141,14 @@ test('person choice filters support multi-member contains/excludes and singlePro
   const excluded=query(doc,db,{...v,filters:[exc]})
   assert.deepEqual(excluded.map(p=>p.id),[rows[1].id])
 })
+
+test('seedForView preserves person filter values and person group keys instead of clearing them',()=>{
+  const doc=validateDoc(exampleWorkspace())
+  const db: any=Object.values(doc.dbs)[0]
+  const personCol={id:'owner_col',type:'person',name:'负责人'}
+  db.columns.push(personCol)
+  const v={id:'vp2',name:'人员看板',layout:'board',group:'owner_col',filters:[choiceFilter(personCol,'contains',['u_alice'])],sorts:[],hidden:[],widths:{},wrap:{},calc:{}}
+  assert.deepEqual(seedForView(doc,db,v),{owner_col:['u_alice']})
+  assert.deepEqual(seedForView(doc,db,v,'u_bob'),{owner_col:['u_bob']})
+  assert.deepEqual(seedForView(doc,db,v,''),{owner_col:[]})
+})

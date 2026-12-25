@@ -1213,3 +1213,36 @@ test('Wave 6: unlimited private/shared/favorite/spaces sidebar defaults, person 
   const answerTs = readFileSync('client/answer.ts', 'utf8')
   assert.match(answerTs, /candidate\.protocol === 'http:' \|\| candidate\.protocol === 'https:'/)
 })
+
+test('Wave 7: person board/chart/form/drag support, timeline cancel cleanup, HTML columns/rich tables/equation export, rich link actions & inbox chat notifications', async () => {
+  const { readFileSync } = await import('node:fs')
+  const modelTs = readFileSync('web/model.ts', 'utf8')
+  assert.match(modelTs, /\['multi','relation','person'\]/)
+  assert.match(modelTs, /props\[c\.id\]=c\.type==='person'/)
+
+  const dbTs = readFileSync('web/database.ts', 'utf8')
+  assert.match(dbTs, /const val=c\.type==='person'\?\(key\?\[String\(key\)\]:\[\]\):parseCell\(S\.doc,c,key\)/)
+
+  const layoutsTs = readFileSync('web/layouts.ts', 'utf8')
+  assert.match(layoutsTs, /if\(c\.type==='person'\)return span\('row',icon\('person',15\)/)
+  assert.match(layoutsTs, /icon\(key==='true'\?'checkSquare':'square',16\)/)
+  assert.match(layoutsTs, /window\.addEventListener\('pointercancel',onCancel\)/)
+  assert.match(layoutsTs, /prop\?\.type==='person'/)
+  assert.match(layoutsTs, /for\(const reset of resetters\)reset\(\)/)
+
+  const transferTs = readFileSync('web/transfer.ts', 'utf8')
+  assert.match(transferTs, /case 'SPAN':return el\.dataset\?\.blEquation==='1'\?'\$'\+content\+'\$':content/)
+  assert.match(transferTs, /htmlTable\(b\.cells\|\|\[\],true\)/)
+  assert.match(transferTs, /<div class="columns columns-/)
+  assert.match(transferTs, /const flushRun=\(\)=>/)
+
+  const richTs = readFileSync('web/rich.ts', 'utf8')
+  assert.match(richTs, /const inCode=!!/)
+  assert.match(richTs, /item\('duplicate',L\('复制链接','Copy link'\)/)
+  assert.match(richTs, /item\('unlink',L\('移除链接','Remove link'\)/)
+
+  const socialTs = readFileSync('client/social.ts', 'utf8')
+  assert.match(socialTs, /if \(!p && !n\.chat\) continue/)
+  assert.match(socialTs, /p \? title\(p\) : 'AI 对话通知'/)
+  assert.match(socialTs, /\(data\.people \|\| \[\]\)\.map/)
+})

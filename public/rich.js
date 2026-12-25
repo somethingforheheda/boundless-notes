@@ -1,7 +1,7 @@
 // Auto-generated from web/rich.ts by ops/web-build.ts. Do not edit directly.
 import {S, title} from './state.js'
 import {block, escapeText, safeURL, colors} from './model.js'
-import {$, $$, h, div, span, btn, ib, icon, item, input, grow, pos, pop, dismiss, tip, L, pref, preferences, stop, toast} from './ui.js'
+import {$, $$, h, div, span, btn, ib, icon, item, input, grow, pos, pop, dismiss, tip, L, pref, preferences, stop, toast, copyText} from './ui.js'
 const allowed = /* @__PURE__ */ new Set(["B", "I", "STRONG", "EM", "S", "DEL", "STRIKE", "U", "CODE", "MARK", "A", "SPAN", "BR", "SUB", "SUP", "FONT", "KBD"]);
 const skip = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "META", "FORM", "BUTTON", "OBJECT", "SVG", "IFRAME", "TEMPLATE", "LINK", "HEAD", "IMG", "VIDEO", "MATH", "NOSCRIPT"]);
 function cleanHTML(html) {
@@ -374,8 +374,11 @@ function selectionUI() {
     root.replaceChildren();
     S.convert(p, b, r);
   }, "btn small"));
+  const anc = range.commonAncestorContainer;
+  const inCode = !!(anc?.nodeType === 1 ? anc : anc?.parentElement)?.closest?.("code");
   for (const [name, caption, key] of [["bold", L("\u52A0\u7C97", "Bold"), "B"], ["italic", L("\u659C\u4F53", "Italic"), "I"], ["underline", L("\u4E0B\u5212\u7EBF", "Underline"), "U"], ["strikeThrough", L("\u5220\u9664\u7EBF", "Strikethrough"), "\u21E7 S"], ["code", L("\u884C\u5185\u4EE3\u7801", "Inline code"), "E"]]) {
-    bar.append(ib(name, tip(caption, "\u2318 " + key), () => command(el, range, name), name !== "code" && document.queryCommandState(name) ? "blue" : "", 17));
+    const on = name === "code" ? inCode : document.queryCommandState(name);
+    bar.append(ib(name, tip(caption, "\u2318 " + key), () => command(el, range, name), on ? "blue" : "", 17));
   }
   bar.append(
     ib("link", tip(L("\u94FE\u63A5", "Link"), "\u2318 K"), (e, t) => {
@@ -448,10 +451,17 @@ function setupRich() {
       if (e.metaKey || e.ctrlKey) window.open(a.href, "_blank", "noopener,noreferrer");
       else pop(a, [
         item("external", a.href, () => window.open(a.href, "_blank", "noopener,noreferrer")),
+        item("duplicate", L("\u590D\u5236\u94FE\u63A5", "Copy link"), () => copyText(a.href)),
         item("pen", L("\u7F16\u8F91\u94FE\u63A5", "Edit link"), () => {
           const r = document.createRange();
           r.selectNodeContents(a);
           linkPrompt(a.closest("[contenteditable]"), r, pos(a));
+        }),
+        item("unlink", L("\u79FB\u9664\u94FE\u63A5", "Remove link"), () => {
+          const host = a.closest("[contenteditable]");
+          if (!host || !a.isConnected) return;
+          a.replaceWith(document.createTextNode(a.textContent || ""));
+          host.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "format" }));
         })
       ], { width: 300 });
     }

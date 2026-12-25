@@ -786,7 +786,8 @@ function rowTools(ctx, p, el, groupKey) {
 function moveGroup(ctx, p, key) {
   const c = column(ctx.db, ctx.v.group);
   if (!c || readOnly.includes(c.type) || c.type === "title" || p.locked || S.team?.columnLocked(ctx, c)) return;
-  setCell(S.doc, p, c, parseCell(S.doc, c, key));
+  const val = c.type === "person" ? key ? [String(key)] : [] : parseCell(S.doc, c, key);
+  setCell(S.doc, p, c, val);
 }
 function columnAffectsView(ctx, colId) {
   const v = filteredView(ctx);

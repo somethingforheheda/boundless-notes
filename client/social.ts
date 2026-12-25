@@ -110,8 +110,8 @@ export async function inbox() {
     )
     list.replaceChildren()
     for (const n of rows) {
-      const p = S.doc.pages[n.pid]
-      if (!p) continue
+      const p = n.pid ? S.doc.pages[n.pid] : undefined
+      if (!p && !n.chat) continue
       const open = async () => {
         await send('inbox', { id: n.id })
         if (n.chat) {
@@ -119,6 +119,7 @@ export async function inbox() {
           await refresh()
           return
         }
+        if (!p) return
         S.navigate(p)
         if (n.kind === 'request') await share(p)
         else if (n.cid) await comments(p, undefined, '', n.cid)
@@ -143,7 +144,7 @@ export async function inbox() {
           btn(
             null,
             stack(
-              h('strong', '', title(p)),
+              h('strong', '', p ? title(p) : 'AI 对话通知'),
               n.msg ? div('bl-clamp', n.msg) : null,
               sub(prettyTime(n.due || n.created, true)),
             ),
@@ -328,7 +329,7 @@ export async function comments(
         message.focus()
       }
       const options = [
-        ...data.people.map((u: Person) => item(avatar(u), u.name, () => pick(u.name))),
+        ...(data.people || []).map((u: Person) => item(avatar(u), u.name, () => pick(u.name))),
         ...cfg.agents
           .filter(
             (a: Data) =>
