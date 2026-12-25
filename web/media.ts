@@ -207,26 +207,36 @@ export function lightbox(media: any, index: any = 0, kind?: any, origin: any = n
   if(type==='image'){
     content.ondblclick=()=>zoomBy(zoom>1?1-zoom:1)
     content.onwheel=e=>{stop(e);zoomBy(e.deltaY<0?.15:-.15)}
+    const endPan=()=>{content.onpointermove=null;content.onpointerup=null;content.onpointercancel=null;content.onlostpointercapture=null}
     content.onpointerdown=e=>{
       if(e.button!==0)return
       const x=e.clientX-dx,y=e.clientY-dy
-      content.setPointerCapture(e.pointerId)
+      content.setPointerCapture?.(e.pointerId)
       content.onpointermove=ev=>{dx=ev.clientX-x;dy=ev.clientY-y;draw()}
-      content.onpointerup=()=>content.onpointermove=null
+      content.onpointerup=endPan
+      content.onpointercancel=endPan
+      content.onlostpointercapture=endPan
     }
+  }
+  const onKey=(e: KeyboardEvent)=>{
+    if(e.isComposing||e.metaKey||e.ctrlKey||e.altKey)return
+    if(type==='image'){
+      if(['+','=','-'].includes(e.key)){stop(e);zoomBy(e.key==='-'?-.25:.25);return}
+      if(e.key==='0'){stop(e);zoom=1;dx=dy=0;rotation=0;draw();return}
+      if(e.key==='r'||e.key==='R'){stop(e);rotation+=90;draw();return}
+    }
+    if(items.length>1&&['ArrowLeft','ArrowRight'].includes(e.key)){stop(e);navigate(e.key==='ArrowLeft'?-1:1)}
   }
   const stage=div('lightbox-stage',content)
   stage.onclick=e=>{if(e.target===stage)closeModal()}
-  const box=modal([div('lightbox-bar',span('truncate',m.name),grow(),imageTools,
+  const counter=items.length>1?span('meta',`${index+1} / ${items.length}`):null
+  const box=modal([div('lightbox-bar',span('truncate',m.name),counter,grow(),imageTools,
       ib(m.url?'external':'download',L('打开原文件','Open original'),()=>saveMedia(m).catch(fail)),
       ib('x',L('关闭','Close'),closeModal)),stage,
     items.length>1?[ib('left',L('上一个','Previous'),()=>navigate(-1),'prev'),ib('right',L('下一个','Next'),()=>navigate(1),'next')]:null
-  ],{cls:'lightbox',width:innerWidth,focus:false,title:m.name})
+  ],{cls:'lightbox',width:innerWidth,focus:false,title:m.name,close:()=>document.removeEventListener('keydown',onKey)})
+  document.addEventListener('keydown',onKey)
   if(type==='image')zoomImage(box,content,origin)
-  box.onkeydown=e=>{
-    if(type==='image'&&['+','=','-'].includes(e.key))zoomBy(e.key==='-'?-.25:.25)
-    if(items.length>1&&['ArrowLeft','ArrowRight'].includes(e.key))navigate(e.key==='ArrowLeft'?-1:1)
-  }
 }
 export function fileList(media,changeList){
   const files=media||[]

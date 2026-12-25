@@ -62,6 +62,21 @@ export class SelectionModel {
     this.ranges.push(normalizeRect(this.active, this.anchor))
   }
 
+  selectAll(rowCount: number, colCount: number): void {
+    if (rowCount <= 0 || colCount <= 0) {
+      this.clear()
+      return
+    }
+    this.anchor = { row: 0, col: 0 }
+    this.active = this.active
+      ? {
+          row: Math.max(0, Math.min(rowCount - 1, this.active.row)),
+          col: Math.max(0, Math.min(colCount - 1, this.active.col)),
+        }
+      : { row: 0, col: 0 }
+    this.ranges = [{ top: 0, bottom: rowCount - 1, left: 0, right: colCount - 1 }]
+  }
+
   primaryRange(): CellRect | null {
     if (!this.ranges.length) return null
     return this.ranges[this.ranges.length - 1]

@@ -33,14 +33,23 @@ export function richAnswer(source: string) {
       continue
     }
     if (kind === 'image') {
-      const url = part.media.url
-      root.append(
-        h(
-          'a',
-          { href: url, target: '_blank', rel: 'noopener noreferrer nofollow' },
-          '查看图片 · ' + (part.alt || new URL(url).host),
-        ),
-      )
+      const url = String(part.media?.url || '')
+      let parsed: URL | null = null
+      try {
+        const candidate = new URL(url)
+        if (candidate.protocol === 'http:' || candidate.protocol === 'https:') parsed = candidate
+      } catch {}
+      if (parsed) {
+        root.append(
+          h(
+            'a',
+            { href: parsed.href, target: '_blank', rel: 'noopener noreferrer nofollow' },
+            '查看图片 · ' + (part.alt || parsed.host),
+          ),
+        )
+      } else {
+        root.append(h('p', '', '图片 · ' + (part.alt || url || '无效链接')))
+      }
       continue
     }
     if (kind === 'code') {

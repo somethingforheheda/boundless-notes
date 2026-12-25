@@ -52,3 +52,18 @@ test('computeFillSeries infers numeric, leap-year/cross-month date, date-range, 
   // Cyclic copy for tags/status
   assert.deepEqual(computeFillSeries(['进行中', '已完成'], 3, 'status'), ['进行中', '已完成', '进行中'])
 })
+
+test('SelectionModel.selectAll selects the entire grid and handles empty bounds', () => {
+  const sel = new SelectionModel()
+  sel.selectSingle(2, 1)
+  sel.selectAll(4, 3)
+  assert.deepEqual(sel.anchor, { row: 0, col: 0 })
+  assert.deepEqual(sel.active, { row: 2, col: 1 })
+  assert.deepEqual(sel.ranges, [{ top: 0, bottom: 3, left: 0, right: 2 }])
+  assert.equal(sel.allSelectedCells().length, 12)
+  assert.equal(sel.contains(3, 2), true)
+
+  sel.selectAll(0, 3)
+  assert.equal(sel.ranges.length, 0)
+  assert.equal(sel.active, null)
+})

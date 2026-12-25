@@ -718,3 +718,28 @@ def test_upcoming_reminder_returns_id_and_can_be_cancelled(server):
     post(owner, "inbox", id=items[0]["id"], archive=True)
     feed2 = post(owner, "feed")
     assert not [x for x in feed2["upcoming"] if x.get("id") == items[0]["id"]]
+
+def test_sidebar_save_defaults_unlimited_for_private_and_shared_sections(server):
+    app, owner, _ = server
+    tabs = [
+        dict(
+            id="home",
+            name="主页",
+            shortcuts=["library"],
+            sections=["recent", "favorite", "shared", "private", "spaces"],
+            options={
+                "private": {"sort": "edited"},
+                "shared": {"source": "mine"},
+                "favorite": {"sort": "title"},
+                "spaces": {},
+                "recent": {"sort": "default"},
+            },
+        )
+    ]
+    saved = post(owner, "sidebar-save", version=0, tabs=tabs)
+    opts = saved["tabs"][0]["options"]
+    assert opts["private"]["limit"] == 0
+    assert opts["shared"]["limit"] == 0
+    assert opts["favorite"]["limit"] == 0
+    assert opts["spaces"]["limit"] == 0
+    assert opts["recent"]["limit"] == 10

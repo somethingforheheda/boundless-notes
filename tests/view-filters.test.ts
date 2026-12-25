@@ -120,3 +120,24 @@ test('a sort and status share one local draft and never change the source until 
   keepFilters(restored,null)
   assert.equal(filteredView(restored),v)
 })
+
+test('person choice filters support multi-member contains/excludes and singleProperty recognition',()=>{
+  const doc=validateDoc(exampleWorkspace())
+  const db: any=Object.values(doc.dbs)[0]
+  const personCol={id:'assignee',type:'person',name:'负责人'}
+  db.columns.push(personCol)
+  const rows=db.order.map(id=>doc.pages[id]).filter(p=>p&&!p.trash)
+  rows.forEach((p,i)=>{p.props.assignee=i===0?['u1']:i===1?['u2']:['u1','u3']})
+  const v={id:'vp',name:'人员视图',layout:'table',filters:[],sorts:[],hidden:[],widths:{},wrap:{},calc:{}}
+
+  const inc=choiceFilter(personCol,'contains',['u1','u2'])
+  assert.equal(singleProperty(db,inc),personCol)
+  assert.deepEqual(choiceValues(inc),['u1','u2'])
+  const matched=query(doc,db,{...v,filters:[inc]})
+  assert.equal(matched.length,rows.length)
+
+  const exc=choiceFilter(personCol,'excludes',['u1'])
+  assert.equal(singleProperty(db,exc),personCol)
+  const excluded=query(doc,db,{...v,filters:[exc]})
+  assert.deepEqual(excluded.map(p=>p.id),[rows[1].id])
+})

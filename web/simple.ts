@@ -149,6 +149,16 @@ export function simpleTable(p,b,locked){
     if(event.isComposing||locked)return
     const d=event.shiftKey?-1:1,k=event.key
     if(event.shiftKey&&k==='F10'){stop(event);cellMenu(y,x,pos(el));return}
+    if((event.metaKey||event.ctrlKey)&&!event.altKey&&k.toLowerCase()==='a'){
+      const s=getSelection()
+      const full=!el.textContent||(s?.rangeCount&&s.toString().length>=el.textContent.length)
+      if(full){
+        stop(event)
+        start=[0,0]
+        selectCells(m-1,n-1)
+        return
+      }
+    }
     if(event.shiftKey&&k.startsWith('Arrow')){
       stop(event)
       if(!start)start=[y,x]

@@ -435,8 +435,13 @@ function pasteGrid(ctx, p, c, text) {
       if (prop.type === "number" && txt.trim() && v === "") return;
       setCell(S.doc, record, prop, v);
     };
-    if (area && data.length === 1 && data[0].length === 1) {
-      for (let y = area[2]; y <= area[3]; y++) for (let x = area[0]; x <= area[1]; x++) write(ctx.drawn[y], cols[x], data[0][0]);
+    const selCoords = selectionFor(ctx.b.id).allSelectedCells();
+    if (data.length === 1 && data[0].length === 1 && (selCoords.length > 1 || area)) {
+      if (selCoords.length > 1) {
+        for (const { row: y, col: x } of selCoords) write(ctx.drawn[y], cols[x], data[0][0]);
+      } else if (area) {
+        for (let y = area[2]; y <= area[3]; y++) for (let x = area[0]; x <= area[1]; x++) write(ctx.drawn[y], cols[x], data[0][0]);
+      }
       return;
     }
     while (!ctx.configLocked && cols.length < required) {
@@ -509,6 +514,13 @@ function keydown(e, ctx, p, c, el) {
       controllers.get(ctx.b.id)?.scrollToCell(target.id, c.id);
       activateCell(findCell(ctx.b.id, target.id, c.id), true, e.shiftKey);
     }
+    return;
+  }
+  if (e.key.toLowerCase() === "a" && (e.metaKey || e.ctrlKey) && !e.altKey && ctx.drawn.length && ctx.cols.length) {
+    stop(e);
+    selectionFor(ctx.b.id).selectAll(ctx.drawn.length, ctx.cols.length);
+    S.cell = { block: ctx.b.id, p: p.id, c: c.id, anchor: { p: ctx.drawn[0].id, c: ctx.cols[0].id } };
+    syncSelectionDOM(ctx);
     return;
   }
   if (e.key === "Escape") {
@@ -1201,6 +1213,7 @@ class VirtualTableController {
         };
         name.ondragend = () => {
           S.drag = null;
+          this.headCells.forEach((cellEl) => cellEl.classList.remove("before", "after"));
         };
         el.ondragover = (e) => {
           const d = S.drag;
@@ -1214,12 +1227,17 @@ class VirtualTableController {
         };
         el.ondrop = (e) => {
           const d = S.drag;
-          if (d?.type !== "dbcol" || d.block !== ctx.b.id) return;
+          const after = el.classList.contains("after");
+          this.headCells.forEach((cellEl) => cellEl.classList.remove("before", "after"));
+          if (d?.type !== "dbcol" || d.block !== ctx.b.id || d.col === c) return;
           stop(e);
           S.drag = null;
           viewChange(ctx, () => {
-            const order = cols.map((colItem) => colItem.id);
-            moveTo(order, d.col.id, c.id, el.classList.contains("after"));
+            const allIds = ctx.db.columns.map((colItem) => colItem.id);
+            const valid = new Set(allIds);
+            const order = (v.columnOrder || []).filter((id) => valid.has(id));
+            for (const id of allIds) if (!order.includes(id)) order.push(id);
+            moveTo(order, d.col.id, c.id, after);
             v.columnOrder = order;
           });
         };

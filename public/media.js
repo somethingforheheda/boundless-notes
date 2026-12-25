@@ -295,26 +295,64 @@ function lightbox(media, index = 0, kind, origin = null) {
       stop(e);
       zoomBy(e.deltaY < 0 ? 0.15 : -0.15);
     };
+    const endPan = () => {
+      content.onpointermove = null;
+      content.onpointerup = null;
+      content.onpointercancel = null;
+      content.onlostpointercapture = null;
+    };
     content.onpointerdown = (e) => {
       if (e.button !== 0) return;
       const x = e.clientX - dx, y = e.clientY - dy;
-      content.setPointerCapture(e.pointerId);
+      content.setPointerCapture?.(e.pointerId);
       content.onpointermove = (ev) => {
         dx = ev.clientX - x;
         dy = ev.clientY - y;
         draw();
       };
-      content.onpointerup = () => content.onpointermove = null;
+      content.onpointerup = endPan;
+      content.onpointercancel = endPan;
+      content.onlostpointercapture = endPan;
     };
   }
+  const onKey = (e) => {
+    if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (type === "image") {
+      if (["+", "=", "-"].includes(e.key)) {
+        stop(e);
+        zoomBy(e.key === "-" ? -0.25 : 0.25);
+        return;
+      }
+      if (e.key === "0") {
+        stop(e);
+        zoom = 1;
+        dx = dy = 0;
+        rotation = 0;
+        draw();
+        return;
+      }
+      if (e.key === "r" || e.key === "R") {
+        stop(e);
+        rotation += 90;
+        draw();
+        return;
+      }
+    }
+    if (items.length > 1 && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+      stop(e);
+      navigate(e.key === "ArrowLeft" ? -1 : 1);
+    }
+  };
   const stage = div("lightbox-stage", content);
   stage.onclick = (e) => {
     if (e.target === stage) closeModal();
   };
+  const counter = items.length > 1 ? span("meta", `${index + 1} / ${items.length}`) : null;
   const box = modal([
     div(
       "lightbox-bar",
       span("truncate", m.name),
+      counter,
       grow(),
       imageTools,
       ib(m.url ? "external" : "download", L("\u6253\u5F00\u539F\u6587\u4EF6", "Open original"), () => saveMedia(m).catch(fail)),
@@ -322,12 +360,9 @@ function lightbox(media, index = 0, kind, origin = null) {
     ),
     stage,
     items.length > 1 ? [ib("left", L("\u4E0A\u4E00\u4E2A", "Previous"), () => navigate(-1), "prev"), ib("right", L("\u4E0B\u4E00\u4E2A", "Next"), () => navigate(1), "next")] : null
-  ], { cls: "lightbox", width: innerWidth, focus: false, title: m.name });
+  ], { cls: "lightbox", width: innerWidth, focus: false, title: m.name, close: () => document.removeEventListener("keydown", onKey) });
+  document.addEventListener("keydown", onKey);
   if (type === "image") zoomImage(box, content, origin);
-  box.onkeydown = (e) => {
-    if (type === "image" && ["+", "=", "-"].includes(e.key)) zoomBy(e.key === "-" ? -0.25 : 0.25);
-    if (items.length > 1 && ["ArrowLeft", "ArrowRight"].includes(e.key)) navigate(e.key === "ArrowLeft" ? -1 : 1);
-  };
 }
 function fileList(media, changeList) {
   const files = media || [];

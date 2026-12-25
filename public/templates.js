@@ -300,7 +300,7 @@ function templateGallery(targetPage = null) {
       let created;
       change(L("\u4ECE\u6A21\u677F\u65B0\u5EFA \xB7 ", "New from template \xB7 ") + L(tpl.name, tpl.nameEn), () => {
         created = applyTemplate(S.doc, null, tpl.id);
-      }, true, null);
+      }, false, null);
       if (created) {
         S.navigate(created);
         toast(L("\u5DF2\u4ECE\u6A21\u677F\u521B\u5EFA\u300C" + title(created) + "\u300D", 'Created "' + title(created) + '" from template'));

@@ -23,7 +23,7 @@ function operators(c){
   if(['number','formula','rollup'].includes(c.type)||dates.includes(c.type))keys=['eq','neq','gt','gte','lt','lte']
   if(dates.includes(c.type))keys.push('last7','next7','thisWeek','thisMonth','lastMonth')
   if(['status','select'].includes(c.type))keys=['eq','neq']
-  if(['multi','relation'].includes(c.type))keys=['contains','excludes']
+  if(['multi','relation','person'].includes(c.type))keys=['contains','excludes']
   if(c.type==='file')keys=[]
   return [...keys,'empty','notEmpty']
 }
@@ -45,6 +45,23 @@ function colPicker(ctx: any, r: any, run: any, allow: any = () => true, caption:
   draw()
   pop(r,[label(caption),div('pad',q),results],{width:242,focus:q,align:'right'})
 }
+function personName(id: string){
+  return S.team?.info?.people?.find((u: any)=>u.id===id)?.name||globalThis.boundlessName?.(id)||id
+}
+function personChoices(selected: any = null){
+  const list=(S.team?.info?.people||[]).filter((u: any)=>!u.disabled&&u.kind!=='anonymous')
+  const extras=Array.isArray(selected)?selected:selected?[selected]:[]
+  const seen=new Set(list.map((u: any)=>u.id))
+  const out=[...list]
+  for(const id of extras){
+    if(id&&!seen.has(id)){
+      seen.add(id)
+      const found=(S.team?.info?.people||[]).find((u: any)=>u.id===id)
+      out.push(found||{id,name:personName(id)})
+    }
+  }
+  return out
+}
 function ruleEditor(db: any, f: any, redraw: any, onChange?: any){
   const c=column(db,f.col)||db.columns[0]
   const fields=select(columnOptions(db),c.id,id=>{
@@ -58,7 +75,10 @@ function ruleEditor(db: any, f: any, redraw: any, onChange?: any){
   const blank=['',L('选择值…','Choose…'),{placeholder:true}]
   if(!noValue.has(f.op)){
     if(tagTypes.includes(c.type))control=select([blank,...c.options.map(o=>[o.name,o.name,{color:o.color}])],f.value,set,'input',{label:c.name})
-    else if(c.type==='relation'){
+    else if(c.type==='person'&&S.team?.info?.people){
+      const people=personChoices(f.value)
+      control=select([blank,...people.map(u=>[u.id,u.name,{icon:'person'}])],f.value,set,'input',{label:c.name,search:L('搜索成员…','Find a person…')})
+    }else if(c.type==='relation'){
       const db=S.doc.dbs[c.target]
       control=select([blank,...(db?.order||[]).map(id=>S.doc.pages[id]).filter(p=>!trashed(S.doc,p)).map(p=>[p.id,title(p),{icon:'page'}])],f.value,set,'input',{label:c.name,search:L('搜索记录…','Find a page…')})
     }else if(dates.includes(c.type)){
@@ -126,13 +146,14 @@ function ruleText(db,f){
   if(!c)return filterLeaves(f.filters||[f]).length+L(' 个条件',' rules')
   const op=f.filters?f.filters[0].op:f.op
   const names=choiceValues(f).map(v=>{
+    if(c.type==='person')return personName(v)
     if(c.type==='relation')return title(S.doc.pages[v])
     if(dates.includes(c.type))return ({today:L('今天','Today'),yesterday:L('昨天','Yesterday'),tomorrow:L('明天','Tomorrow')})[v]||v
     return v
   })
   if(noValue.has(op))return c.name+' '+opText(op,c)
   const desc=names.join(L('、',', '))
-  return c.name+(op==='eq'||op==='contains'&&tagTypes.includes(c.type)?' · ':' '+opText(op,c)+' ')+desc
+  return c.name+(op==='eq'||op==='contains'&&(tagTypes.includes(c.type)||c.type==='person')?' · ':' '+opText(op,c)+' ')+desc
 }
 function filterChoices(ctx,target){
   if(ctx.configLocked)return
@@ -241,7 +262,8 @@ function quickFilter(ctx: any, target: any, c: any, index?: any){
   const [original]=state.filters.splice(i,1)
   const draft=clone(original?.filters?.[0]||original||{col:c.id,op:operators(c)[0],value:''})
   const values=new Set(original?choiceValues(original):[])
-  const isChoice=tagTypes.includes(c.type)
+  const isPersonChoice=c.type==='person'&&!!S.team?.info?.people
+  const isChoice=tagTypes.includes(c.type)||isPersonChoice
   const unary=operators(c).every(op=>noValue.has(op))
   const next=rule=>{
     const filters=state.filters.slice()
@@ -262,22 +284,35 @@ function quickFilter(ctx: any, target: any, c: any, index?: any){
   }
   function choices(){
     const list=div('menu-scroll quick-choices')
-    search=input('',L('搜索一个或多个选项…','Search for one or more options…'),drawChoices)
+    search=input('',isPersonChoice?L('搜索成员…','Search people…'):L('搜索一个或多个选项…','Search for one or more options…'),drawChoices)
     function drawChoices(){
       const text=search.value.trim().toLowerCase()
-      const items=c.options.filter(o=>o.name.toLowerCase().includes(text)).map(o=>{
-        const b=btn(null,[span('quick-tick',icon('check',13)),tag(o.name,o.color,c.type==='status')],()=>{
-          if(values.has(o.name))values.delete(o.name)
-          else values.add(o.name)
+      const items=isPersonChoice
+        ?personChoices([...values]).filter(u=>u.name.toLowerCase().includes(text)).map(u=>{
+          const b=btn(null,[span('quick-tick',icon('check',13)),icon('person',15),span('truncate',u.name)],()=>{
+            if(values.has(u.id))values.delete(u.id)
+            else values.add(u.id)
+            b.setAttribute('aria-checked',String(values.has(u.id)))
+            live()
+          },'item quick-choice')
+          b.setAttribute('role','checkbox')
+          b.setAttribute('aria-label',u.name)
+          b.setAttribute('aria-checked',String(values.has(u.id)))
+          return b
+        })
+        :c.options.filter(o=>o.name.toLowerCase().includes(text)).map(o=>{
+          const b=btn(null,[span('quick-tick',icon('check',13)),tag(o.name,o.color,c.type==='status')],()=>{
+            if(values.has(o.name))values.delete(o.name)
+            else values.add(o.name)
+            b.setAttribute('aria-checked',String(values.has(o.name)))
+            live()
+          },'item quick-choice')
+          b.setAttribute('role','checkbox')
+          b.setAttribute('aria-label',o.name)
           b.setAttribute('aria-checked',String(values.has(o.name)))
-          live()
-        },'item quick-choice')
-        b.setAttribute('role','checkbox')
-        b.setAttribute('aria-label',o.name)
-        b.setAttribute('aria-checked',String(values.has(o.name)))
-        return b
-      })
-      list.replaceChildren(...(items.length?items:[note(L('没有匹配的选项','No matching options'))]))
+          return b
+        })
+      list.replaceChildren(...(items.length?items:[note(isPersonChoice?L('没有匹配的成员','No matching people'):L('没有匹配的选项','No matching options'))]))
       if(text)items[0]?.classList.add('current')
       box?.reposition()
     }
@@ -415,27 +450,35 @@ function groups(ctx: any, target: any, callback?: any){
 }
 function properties(ctx: any, target: any, mode: any = 'visibility'){
   const r=pos(target),{db,v}=ctx
-  const edit=mode==='edit',again=()=>properties(ctx,r,mode)
-  function toggleCol(c){
-    viewChange(ctx,()=>v.hidden=v.hidden.includes(c.id)?v.hidden.filter(id=>id!==c.id):[...v.hidden,c.id]);again()
-  }
+  const edit=mode==='edit'
   const cols=edit?db.columns:[...visibleCols(db,v),...db.columns.filter(c=>v.hidden.includes(c.id)&&c.type!=='title')]
   const list=div('menu-scroll')
   const search=input('',L('搜索属性…','Find properties…'),draw)
+  function updateInPlace(fn: () => void){
+    const scrollTop=list.scrollTop
+    viewChange(ctx,fn)
+    draw()
+    list.scrollTop=scrollTop
+  }
+  function toggleCol(c){
+    updateInPlace(()=>{v.hidden=v.hidden.includes(c.id)?v.hidden.filter(id=>id!==c.id):[...v.hidden,c.id]})
+  }
   function draw(){
+    const q=search.value.trim().toLowerCase()
     list.replaceChildren()
-    for(const c of cols.filter(c=>c.name.toLowerCase().includes(search.value.toLowerCase()))){
+    for(const c of cols.filter(c=>c.name.toLowerCase().includes(q))){
       const hidden=v.hidden.includes(c.id),fixed=!edit&&c.type==='title'
       const button=item(typeIcon(c),c.name,()=>edit?propertySettings(ctx,c,r):!fixed&&toggleCol(c),
         edit?icon('right',14):fixed?icon('lock',14):icon(hidden?'hidden':'eye',16))
       if(hidden&&!edit)button.classList.add('dim-text')
       list.append(button)
     }
+    if(!list.childElementCount)list.append(note(L('没有匹配的属性','No matching properties')))
   }
   draw()
   pop(r,[head(edit?L('编辑属性','Edit properties'):L('属性可见性','Property visibility'),()=>settings(ctx,r)),
-    div('pad',search),!edit?div('row',btn(null,L('全部显示','Show all'),()=>{viewChange(ctx,()=>v.hidden=[]);again()},'btn small subtle'),grow(),
-    btn(null,L('全部隐藏','Hide all'),()=>{viewChange(ctx,()=>v.hidden=db.columns.filter(c=>c.type!=='title').map(c=>c.id));again()},'btn small subtle')):null,
+    div('pad',search),!edit?div('row',btn(null,L('全部显示','Show all'),()=>updateInPlace(()=>{v.hidden=[]}),'btn small subtle'),grow(),
+    btn(null,L('全部隐藏','Hide all'),()=>updateInPlace(()=>{v.hidden=db.columns.filter(c=>c.type!=='title').map(c=>c.id)}),'btn small subtle')):null,
     list,line(),item('plus',L('新建属性','New property'),()=>chooseColumnType(ctx,r))],{width:278,align:'right',focus:search})
 }
 function layoutOptions(ctx){

@@ -61,6 +61,8 @@ const labels: Record<string, [string, string]> = {
 }
 const memberItems = new Set(['add', 'database', 'private', 'spaces'])
 const available = (key: string) => S.team.info.canCreate || !memberItems.has(key)
+const unlimitedSections = new Set(['private', 'shared', 'favorite', 'spaces'])
+export const defaultSectionLimit = (key: string) => (unlimitedSections.has(key) ? 0 : 10)
 const limitOptions = [5, 10, 15, 20, 0]
 const limitText = (n: number) => n ? n + ' 项' : '全部'
 let draft: Tab[] | undefined
@@ -291,7 +293,7 @@ function sectionMenu(target: HTMLElement, tab: Tab, key: string) {
   const options = tab.options[key] || {}
   const set = (next: Options) => edit(tab => { tab.options[key] = { ...options, ...next } })
   const checked = (on: boolean) => on ? icon('check', 15) : null
-  const limit = options.limit ?? 10
+  const limit = options.limit ?? defaultSectionLimit(key)
   const count = submenu('hash', '显示', () =>
     limitOptions.map(n => item(null, limitText(n), () => set({ limit: n }), checked(limit === n))))
   count.insertBefore(span('meta', limit ? String(limit) : '全部'), count.lastChild)
@@ -614,7 +616,7 @@ function showSection(tab: Tab, key: string, nav: Navigation) {
   const data = sectionData(key, nav, options)
   if (!data) return
   const { name, open, add } = data
-  const limit = options.limit ?? 10
+  const limit = options.limit ?? defaultSectionLimit(key)
   const fold = tab.id === 'home' ? key : tab.id + ':' + key
   const closed = pref.sections[fold] || false
   const toggle = btn(null, [span('truncate', name), icon(closed ? 'right' : 'down', 13)], () => {
@@ -654,9 +656,14 @@ function showSection(tab: Tab, key: string, nav: Navigation) {
     }
   } else for (const row of data.entries!.slice(0, limit || count)) body.append(row())
   node.append(body)
-  if (limit && count > limit) node.append(btn('more', '查看全部 ' + count + ' 项', open || (() => {
-    edit(tab => { tab.options[key] = { ...options, limit: 0 } })
-  }), 'nav-btn dim-text', '', 15))
+  if (limit && count > limit) {
+    const expandInline = unlimitedSections.has(key)
+    node.append(btn('more', (expandInline ? '展开全部 ' : '查看全部 ') + count + ' 项',
+      expandInline
+        ? () => { edit(tab => { tab.options[key] = { ...options, limit: 0 } }) }
+        : (open || (() => { edit(tab => { tab.options[key] = { ...options, limit: 0 } }) })),
+      'nav-btn dim-text', '', 15))
+  }
   return node
 }
 

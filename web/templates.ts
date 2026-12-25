@@ -294,7 +294,7 @@ export function templateGallery(targetPage: any = null){
       let created
       change(L('从模板新建 · ','New from template · ')+L(tpl.name,tpl.nameEn),()=>{
         created=applyTemplate(S.doc,null,tpl.id)
-      },true,null)
+      },false,null)
       if(created){
         S.navigate(created)
         toast(L('已从模板创建「'+title(created)+'」','Created "'+title(created)+'" from template'))

@@ -27,7 +27,7 @@ function operators(c) {
   if (["number", "formula", "rollup"].includes(c.type) || dates.includes(c.type)) keys = ["eq", "neq", "gt", "gte", "lt", "lte"];
   if (dates.includes(c.type)) keys.push("last7", "next7", "thisWeek", "thisMonth", "lastMonth");
   if (["status", "select"].includes(c.type)) keys = ["eq", "neq"];
-  if (["multi", "relation"].includes(c.type)) keys = ["contains", "excludes"];
+  if (["multi", "relation", "person"].includes(c.type)) keys = ["contains", "excludes"];
   if (c.type === "file") keys = [];
   return [...keys, "empty", "notEmpty"];
 }
@@ -51,6 +51,23 @@ function colPicker(ctx, r, run, allow = () => true, caption = L("\u9009\u62E9\u5
   draw();
   pop(r, [label(caption), div("pad", q), results], { width: 242, focus: q, align: "right" });
 }
+function personName(id) {
+  return S.team?.info?.people?.find((u) => u.id === id)?.name || globalThis.boundlessName?.(id) || id;
+}
+function personChoices(selected = null) {
+  const list = (S.team?.info?.people || []).filter((u) => !u.disabled && u.kind !== "anonymous");
+  const extras = Array.isArray(selected) ? selected : selected ? [selected] : [];
+  const seen = new Set(list.map((u) => u.id));
+  const out = [...list];
+  for (const id of extras) {
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      const found = (S.team?.info?.people || []).find((u) => u.id === id);
+      out.push(found || { id, name: personName(id) });
+    }
+  }
+  return out;
+}
 function ruleEditor(db, f, redraw, onChange) {
   const c = column(db, f.col) || db.columns[0];
   const fields = select(columnOptions(db), c.id, (id) => {
@@ -73,7 +90,10 @@ function ruleEditor(db, f, redraw, onChange) {
   const blank = ["", L("\u9009\u62E9\u503C\u2026", "Choose\u2026"), { placeholder: true }];
   if (!noValue.has(f.op)) {
     if (tagTypes.includes(c.type)) control = select([blank, ...c.options.map((o) => [o.name, o.name, { color: o.color }])], f.value, set, "input", { label: c.name });
-    else if (c.type === "relation") {
+    else if (c.type === "person" && S.team?.info?.people) {
+      const people = personChoices(f.value);
+      control = select([blank, ...people.map((u) => [u.id, u.name, { icon: "person" }])], f.value, set, "input", { label: c.name, search: L("\u641C\u7D22\u6210\u5458\u2026", "Find a person\u2026") });
+    } else if (c.type === "relation") {
       const db2 = S.doc.dbs[c.target];
       control = select([blank, ...(db2?.order || []).map((id) => S.doc.pages[id]).filter((p) => !trashed(S.doc, p)).map((p) => [p.id, title(p), { icon: "page" }])], f.value, set, "input", { label: c.name, search: L("\u641C\u7D22\u8BB0\u5F55\u2026", "Find a page\u2026") });
     } else if (dates.includes(c.type)) {
@@ -141,13 +161,14 @@ function ruleText(db, f) {
   if (!c) return filterLeaves(f.filters || [f]).length + L(" \u4E2A\u6761\u4EF6", " rules");
   const op = f.filters ? f.filters[0].op : f.op;
   const names = choiceValues(f).map((v) => {
+    if (c.type === "person") return personName(v);
     if (c.type === "relation") return title(S.doc.pages[v]);
     if (dates.includes(c.type)) return { today: L("\u4ECA\u5929", "Today"), yesterday: L("\u6628\u5929", "Yesterday"), tomorrow: L("\u660E\u5929", "Tomorrow") }[v] || v;
     return v;
   });
   if (noValue.has(op)) return c.name + " " + opText(op, c);
   const desc = names.join(L("\u3001", ", "));
-  return c.name + (op === "eq" || op === "contains" && tagTypes.includes(c.type) ? " \xB7 " : " " + opText(op, c) + " ") + desc;
+  return c.name + (op === "eq" || op === "contains" && (tagTypes.includes(c.type) || c.type === "person") ? " \xB7 " : " " + opText(op, c) + " ") + desc;
 }
 function filterChoices(ctx, target) {
   if (ctx.configLocked) return;
@@ -272,7 +293,8 @@ function quickFilter(ctx, target, c, index) {
   const [original] = state.filters.splice(i, 1);
   const draft = clone(original?.filters?.[0] || original || { col: c.id, op: operators(c)[0], value: "" });
   const values = new Set(original ? choiceValues(original) : []);
-  const isChoice = tagTypes.includes(c.type);
+  const isPersonChoice = c.type === "person" && !!S.team?.info?.people;
+  const isChoice = tagTypes.includes(c.type) || isPersonChoice;
   const unary = operators(c).every((op2) => noValue.has(op2));
   const next = (rule2) => {
     const filters2 = state.filters.slice();
@@ -293,10 +315,21 @@ function quickFilter(ctx, target, c, index) {
   }
   function choices() {
     const list = div("menu-scroll quick-choices");
-    search = input("", L("\u641C\u7D22\u4E00\u4E2A\u6216\u591A\u4E2A\u9009\u9879\u2026", "Search for one or more options\u2026"), drawChoices);
+    search = input("", isPersonChoice ? L("\u641C\u7D22\u6210\u5458\u2026", "Search people\u2026") : L("\u641C\u7D22\u4E00\u4E2A\u6216\u591A\u4E2A\u9009\u9879\u2026", "Search for one or more options\u2026"), drawChoices);
     function drawChoices() {
       const text = search.value.trim().toLowerCase();
-      const items = c.options.filter((o) => o.name.toLowerCase().includes(text)).map((o) => {
+      const items = isPersonChoice ? personChoices([...values]).filter((u) => u.name.toLowerCase().includes(text)).map((u) => {
+        const b = btn(null, [span("quick-tick", icon("check", 13)), icon("person", 15), span("truncate", u.name)], () => {
+          if (values.has(u.id)) values.delete(u.id);
+          else values.add(u.id);
+          b.setAttribute("aria-checked", String(values.has(u.id)));
+          live();
+        }, "item quick-choice");
+        b.setAttribute("role", "checkbox");
+        b.setAttribute("aria-label", u.name);
+        b.setAttribute("aria-checked", String(values.has(u.id)));
+        return b;
+      }) : c.options.filter((o) => o.name.toLowerCase().includes(text)).map((o) => {
         const b = btn(null, [span("quick-tick", icon("check", 13)), tag(o.name, o.color, c.type === "status")], () => {
           if (values.has(o.name)) values.delete(o.name);
           else values.add(o.name);
@@ -308,7 +341,7 @@ function quickFilter(ctx, target, c, index) {
         b.setAttribute("aria-checked", String(values.has(o.name)));
         return b;
       });
-      list.replaceChildren(...items.length ? items : [note(L("\u6CA1\u6709\u5339\u914D\u7684\u9009\u9879", "No matching options"))]);
+      list.replaceChildren(...items.length ? items : [note(isPersonChoice ? L("\u6CA1\u6709\u5339\u914D\u7684\u6210\u5458", "No matching people") : L("\u6CA1\u6709\u5339\u914D\u7684\u9009\u9879", "No matching options"))]);
       if (text) items[0]?.classList.add("current");
       box?.reposition();
     }
@@ -512,17 +545,25 @@ function groups(ctx, target, callback) {
 }
 function properties(ctx, target, mode = "visibility") {
   const r = pos(target), { db, v } = ctx;
-  const edit = mode === "edit", again = () => properties(ctx, r, mode);
-  function toggleCol(c) {
-    viewChange(ctx, () => v.hidden = v.hidden.includes(c.id) ? v.hidden.filter((id) => id !== c.id) : [...v.hidden, c.id]);
-    again();
-  }
+  const edit = mode === "edit";
   const cols = edit ? db.columns : [...visibleCols(db, v), ...db.columns.filter((c) => v.hidden.includes(c.id) && c.type !== "title")];
   const list = div("menu-scroll");
   const search = input("", L("\u641C\u7D22\u5C5E\u6027\u2026", "Find properties\u2026"), draw);
+  function updateInPlace(fn) {
+    const scrollTop = list.scrollTop;
+    viewChange(ctx, fn);
+    draw();
+    list.scrollTop = scrollTop;
+  }
+  function toggleCol(c) {
+    updateInPlace(() => {
+      v.hidden = v.hidden.includes(c.id) ? v.hidden.filter((id) => id !== c.id) : [...v.hidden, c.id];
+    });
+  }
   function draw() {
+    const q = search.value.trim().toLowerCase();
     list.replaceChildren();
-    for (const c of cols.filter((c2) => c2.name.toLowerCase().includes(search.value.toLowerCase()))) {
+    for (const c of cols.filter((c2) => c2.name.toLowerCase().includes(q))) {
       const hidden = v.hidden.includes(c.id), fixed = !edit && c.type === "title";
       const button = item(
         typeIcon(c),
@@ -533,6 +574,7 @@ function properties(ctx, target, mode = "visibility") {
       if (hidden && !edit) button.classList.add("dim-text");
       list.append(button);
     }
+    if (!list.childElementCount) list.append(note(L("\u6CA1\u6709\u5339\u914D\u7684\u5C5E\u6027", "No matching properties")));
   }
   draw();
   pop(r, [
@@ -540,15 +582,13 @@ function properties(ctx, target, mode = "visibility") {
     div("pad", search),
     !edit ? div(
       "row",
-      btn(null, L("\u5168\u90E8\u663E\u793A", "Show all"), () => {
-        viewChange(ctx, () => v.hidden = []);
-        again();
-      }, "btn small subtle"),
+      btn(null, L("\u5168\u90E8\u663E\u793A", "Show all"), () => updateInPlace(() => {
+        v.hidden = [];
+      }), "btn small subtle"),
       grow(),
-      btn(null, L("\u5168\u90E8\u9690\u85CF", "Hide all"), () => {
-        viewChange(ctx, () => v.hidden = db.columns.filter((c) => c.type !== "title").map((c) => c.id));
-        again();
-      }, "btn small subtle")
+      btn(null, L("\u5168\u90E8\u9690\u85CF", "Hide all"), () => updateInPlace(() => {
+        v.hidden = db.columns.filter((c) => c.type !== "title").map((c) => c.id);
+      }), "btn small subtle")
     ) : null,
     list,
     line(),

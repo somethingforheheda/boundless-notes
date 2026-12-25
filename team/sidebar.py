@@ -5,6 +5,7 @@ from .core import dump, ident, load, need, now, text
 
 SHORTCUTS = {"add", "database", "chat", "history", "meeting", "agent", "library", "home", "remind", "favorites", "templates"}
 SECTIONS = {"recent", "favorite", "shared", "private", "spaces", "chats", "agents", "upcoming", "meetings"}
+UNLIMITED_SECTIONS = {"private", "shared", "favorite", "spaces"}
 
 
 def upcoming(scope):
@@ -65,7 +66,7 @@ def save_layout(scope, msg):
         need(isinstance(options, dict), "版块设置无效", 422)
         for key, value in options.items():
             need(key in entry["sections"] and isinstance(value, dict), "版块设置无效", 422)
-            limit = value.get("limit", 10)
+            limit = value.get("limit", 0 if key in UNLIMITED_SECTIONS else 10)
             order = value.get("sort", "default")
             source = value.get("source", "all")
             need(type(limit) is int and limit in (0, 5, 10, 15, 20), "显示数量无效", 422)

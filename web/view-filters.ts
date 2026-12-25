@@ -19,7 +19,7 @@ export function singleProperty(db,rule){
   const first=rule.filters[0]
   if(!rule.quick||!first||!rule.filters.every(r=>!r.filters&&r.col===first.col&&r.op===first.op))return null
   const c=column(db,first.col)
-  if(!c||!tagTypes.includes(c.type))return null
+  if(!c||(!tagTypes.includes(c.type)&&c.type!=='person'))return null
   if(rule.logic==='or'?!includes.includes(first.op):!excludes.includes(first.op))return null
   return c
 }

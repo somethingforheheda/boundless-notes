@@ -1174,3 +1174,41 @@ test('Wave 5: reminders presets/cancel, relation bulk-edit safety, multi-block t
   assert.match(editorTs, /turnIntoPage/)
   assert.match(editorTs, /data-ref=/)
 })
+
+test('Wave 6: unlimited private/shared/favorite/spaces sidebar defaults, person filter, lightbox keys, grid select-all & safe AI image links', async () => {
+  const { readFileSync } = await import('node:fs')
+  const sidebarTs = readFileSync('client/sidebar.ts', 'utf8')
+  assert.match(sidebarTs, /unlimitedSections = new Set\(\['private', 'shared', 'favorite', 'spaces'\]\)/)
+  assert.match(sidebarTs, /defaultSectionLimit/)
+  assert.match(sidebarTs, /展开全部 /)
+
+  const tplTs = readFileSync('web/templates.ts', 'utf8')
+  assert.match(tplTs, /created=applyTemplate\(S\.doc,null,tpl\.id\)\n\s+\},false,null\)/)
+
+  const viewsTs = readFileSync('web/views.ts', 'utf8')
+  assert.match(viewsTs, /\['multi','relation','person'\]/)
+  assert.match(viewsTs, /function personChoices/)
+  assert.match(viewsTs, /function personName/)
+  assert.match(viewsTs, /const isPersonChoice=c\.type==='person'&&!!S\.team\?\.info\?\.people/)
+  assert.match(viewsTs, /function updateInPlace/)
+
+  const mediaTs = readFileSync('web/media.ts', 'utf8')
+  assert.match(mediaTs, /document\.addEventListener\('keydown',onKey\)/)
+  assert.match(mediaTs, /document\.removeEventListener\('keydown',onKey\)/)
+  assert.match(mediaTs, /onpointercancel=endPan/)
+  assert.match(mediaTs, /onlostpointercapture=endPan/)
+  assert.match(mediaTs, /\$\{index\+1\} \/ \$\{items\.length\}/)
+
+  const dbTs = readFileSync('web/database.ts', 'utf8')
+  assert.match(dbTs, /selectionFor\(ctx\.b\.id\)\.allSelectedCells\(\)/)
+  assert.match(dbTs, /selectionFor\(ctx\.b\.id\)\.selectAll\(ctx\.drawn\.length,ctx\.cols\.length\)/)
+  assert.match(dbTs, /this\.headCells\.forEach\(cellEl=>cellEl\.classList\.remove\('before','after'\)\)/)
+  assert.match(dbTs, /const allIds=ctx\.db\.columns\.map\(colItem=>colItem\.id\)/)
+
+  const simpleTs = readFileSync('web/simple.ts', 'utf8')
+  assert.match(simpleTs, /k\.toLowerCase\(\)==='a'/)
+  assert.match(simpleTs, /selectCells\(m-1,n-1\)/)
+
+  const answerTs = readFileSync('client/answer.ts', 'utf8')
+  assert.match(answerTs, /candidate\.protocol === 'http:' \|\| candidate\.protocol === 'https:'/)
+})
