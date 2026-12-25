@@ -31,6 +31,17 @@
   .board .record-card.drop-before::after{top:-5px}
   .board .record-card.drop-after::after{bottom:-5px}
   .group-label>.ic:first-child{transform-origin:center}
+  :is(button,[role=button])>.i-down{transition:transform 195ms var(--settle),color 120ms ease;transform-origin:center}
+  :is(button,[role=button])[aria-expanded=true]>.i-down{transform:rotate(-180deg)}
+  :is(.icon-btn,.btn,.pill)[aria-expanded=true]:not(.picker,.filter-chip){color:var(--fg)}
+  .btn.primary:not(:disabled):hover{box-shadow:0 2px 9px color-mix(in srgb,var(--blue) 34%,transparent),inset 0 1px 0 #ffffff24}
+  .btn.primary:not(:disabled):active{box-shadow:0 0 0 transparent}
+  .btn.danger-fill:not(:disabled):hover{box-shadow:0 2px 9px color-mix(in srgb,#d84b45 34%,transparent),inset 0 1px 0 #ffffff20}
+  .btn.danger-fill:not(:disabled):active{box-shadow:0 0 0 transparent}
+  :is(.btn.border,.btn.bl-share):not(:disabled):hover{border-color:color-mix(in srgb,var(--text) 24%,transparent)}
+  .icon-btn:not(:disabled):hover>.ic{transform:scale(1.06)}
+  .icon-btn>.ic{transition:transform 165ms var(--settle),color 120ms ease}
+  .icon-btn:not(:disabled):active>.ic{transform:scale(.92);transition:transform 65ms ease-out}
   .upload-progress{animation:motion-rise .22s var(--settle)}
   #tooltip:not([hidden]){animation:motion-rise .13s var(--settle)}
   .lightbox-stage img{transition:transform .22s var(--settle)}
@@ -43,6 +54,7 @@
   :root:not([data-still]) .record-card:hover{box-shadow:0 0 0 1px var(--border2),0 5px 14px #0002}
   :root:not([data-still]) .record-card:hover .card-preview img{scale:1.025}
 }
+.copied-ok,.copied-ok>.ic{color:#2eb67d!important}
 .leaving,.leaving *{pointer-events:none!important}
 .surface-moving:is(#main,.peek-panel){overflow:clip;background:var(--bg)}
 .surface-moving.modal{overflow-anchor:none}

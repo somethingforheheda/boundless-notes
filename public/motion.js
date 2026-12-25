@@ -88,7 +88,32 @@ function spring(initial, paint, rate = 29) {
 function pulse(el, star = false) {
   if (!el || !moving()) return;
   if (el.matches(".tick")) el.classList.toggle("tick-acted", el.checked);
-  animateUI(el, star ? [{ transform: "scale(.78) rotate(-12deg)" }, { transform: "scale(1.12) rotate(4deg)", offset: 0.45 }, { transform: "none" }] : [{ scale: ".89" }, { scale: "1.055", offset: 0.54 }, { scale: "1" }], star ? 310 : 220);
+  animateUI(el, star ? [{ transform: "scale(.74) rotate(-14deg)" }, { transform: "scale(1.18) rotate(5deg)", offset: 0.46 }, { transform: "none" }] : [{ scale: ".89" }, { scale: "1.055", offset: 0.54 }, { scale: "1" }], star ? 310 : 220);
+}
+const copiedTimers = /* @__PURE__ */ new WeakMap();
+function flashCopied(el, ms = 1350) {
+  if (!el || !el.isConnected) return;
+  const prev = copiedTimers.get(el);
+  if (prev) {
+    clearTimeout(prev.t);
+    prev.restore();
+  }
+  const svg = el.querySelector(".ic");
+  if (!svg) return;
+  const size = Number(svg.getAttribute("width")) || 17;
+  const check = icon("check", size);
+  el.classList.add("copied-ok");
+  svg.replaceWith(check);
+  if (moving()) animateUI(check, [{ transform: "scale(.55) rotate(-14deg)", opacity: 0.3 }, { transform: "scale(1.14) rotate(3deg)", opacity: 1, offset: 0.52 }, { transform: "none", opacity: 1 }], 240);
+  const restore = () => {
+    copiedTimers.delete(el);
+    el.classList.remove("copied-ok");
+    if (check.isConnected) {
+      check.replaceWith(svg);
+      if (moving()) animateUI(svg, [{ transform: "scale(.82)", opacity: 0.45 }, { transform: "none", opacity: 1 }], 170);
+    }
+  };
+  copiedTimers.set(el, { t: setTimeout(restore, ms), restore });
 }
 function reveal(el, x = 0, y = 5, duration = 205) {
   animateUI(el, [{ opacity: 0.55, translate: x + "px " + y + "px" }, { opacity: 1, offset: 0.45 }, { opacity: 1, translate: "0 0" }], duration);
@@ -958,4 +983,4 @@ function setupBack(canGo, go) {
     else if (distance) animateUI(scroll, [{ translate: distance + "px 0" }, { translate: "0 0" }], 215);
   });
 }
-export {animateUI, bindSheet, cancelRetired, databaseAfter, databaseBefore, dragAxis, editorMove, editorPositions, initMotion, markEdge, menuIn, modalIn, morphSurface, motionPreference, moving, peekIn, peekOut, positions, pulse, reorder, retire, reveal, setupBack, setupSideMotion, slideSidebar, spring, springStep, surfaceEase, surfaceFrames, surfaceState, tableEdit, touchMove, viewAfter, viewBefore, zoomImage}
+export {animateUI, bindSheet, cancelRetired, databaseAfter, databaseBefore, dragAxis, editorMove, editorPositions, flashCopied, initMotion, markEdge, menuIn, modalIn, morphSurface, motionPreference, moving, peekIn, peekOut, positions, pulse, reorder, retire, reveal, setupBack, setupSideMotion, slideSidebar, spring, springStep, surfaceEase, surfaceFrames, surfaceState, tableEdit, touchMove, viewAfter, viewBefore, zoomImage}

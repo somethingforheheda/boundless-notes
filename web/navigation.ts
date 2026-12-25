@@ -5,7 +5,7 @@ import {workspaceName,pages,ancestors,children,trashed,trashPage,restorePage,res
 import {$,$$,h,div,span,btn,ib,grow,line,icon,pageIcon,tag,tip,toggle,field,input,select,item,label,note,L,pref,preferences,pop,submenu,closeFlyout,dismiss,toast,fail,modal,modalHead,closeModal,confirmAction,promptText,copyText,dragResize,prettyTime,stop,pos,append,focusSoon} from './ui.js'
 import {plain} from './rich.js'
 
-import {setupSideMotion,slideSidebar,pulse,positions,reorder,motionPreference,reveal,animateUI} from './motion.js'
+import {setupSideMotion,slideSidebar,pulse,flashCopied,positions,reorder,motionPreference,reveal,animateUI} from './motion.js'
 const small=()=>matchMedia('(max-width:760px)').matches
 const recent=()=>pref.recent.map(id=>S.doc.pages[id]).filter(p=>p&&!p.template&&!trashed(S.doc,p))
 export const recordVisit=recentTracker(pref,
@@ -16,11 +16,19 @@ export const recordVisit=recentTracker(pref,
   })
 const fav=p=>S.doc.favorites.includes(p?.id)
 function favorite(p){
+  const adding=!fav(p)
   change(title(p),()=>{
-    if(fav(p))S.doc.favorites=S.doc.favorites.filter(x=>x!==p.id)
+    if(!adding)S.doc.favorites=S.doc.favorites.filter(x=>x!==p.id)
     else S.doc.favorites.push(p.id)
   },'nav',null)
-  pulse($(S.peekId===p.id?'#peek .favorite-action .ic':'#bar .favorite-action .ic'),true)
+  const btnEl=$(S.peekId===p.id?'#peek .favorite-action':'#bar .favorite-action')
+  const svg=btnEl?.querySelector('.ic')
+  if(adding){
+    pulse(svg,true)
+    if(btnEl)animateUI(btnEl,[{boxShadow:'0 0 0 0 rgba(232,185,49,.45)'},{boxShadow:'0 0 0 7px rgba(232,185,49,0)'}],340,'ease-out')
+  }else if(svg){
+    animateUI(svg,[{transform:'scale(.84)'},{transform:'scale(1)'}],180)
+  }
 }
 function newNote(parent=null,database=false,kind='',initialTitle=''){
   if(S.team&&!S.team.canNew(parent))return
@@ -585,7 +593,7 @@ export function topActions(p){
   if(!p)return []
   if(S.team)return S.team.bar(p,(t)=>pageMenu(p,t),()=>favorite(p))
   return [p.locked?ib('lock',L('解锁页面','Unlock page'),()=>change(title(p),()=>p.locked=false,true,p)):null,
-    ib('comment',L('评论','Comments'),()=>S.comments(p),'desktop'),ib('link',L('复制链接','Copy link'),()=>copyText(pageURL(p))),
+    ib('comment',L('评论','Comments'),()=>S.comments(p),'desktop'),ib('link',L('复制链接','Copy link'),(_e,t)=>{copyText(pageURL(p));flashCopied(t)}),
     ib('star',fav(p)?L('取消收藏','Unfavorite'):L('收藏','Favorite'),()=>favorite(p),'favorite-action'+(fav(p)?' fav':''),19),
     ib('more',L('更多操作','Actions'),(e,b)=>pageMenu(p,b),'',19)]
 }

@@ -2,6 +2,7 @@ import { Sync } from './sync'
 import { paintMath } from './equations'
 import { privateCopy, describePageScope } from './changes'
 import { S, title, editing, pageURL, locationFor, change } from '../public/state.js'
+import { flashCopied } from '../public/motion.js'
 import {
   h,
   div,
@@ -325,7 +326,7 @@ class Team extends Sync {
       )
     }
     elements.push(ib('comment', '评论', () => comments(p)))
-    elements.push(ib('link', '复制链接', () => copyText(pageURL(p)), 'desktop'))
+    elements.push(ib('link', '复制链接', (_e: Event, t: HTMLElement) => { copyText(pageURL(p)); flashCopied(t) }, 'desktop'))
     if (!this.public)
       elements.push(
         ib(
