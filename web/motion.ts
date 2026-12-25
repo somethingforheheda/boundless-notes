@@ -182,6 +182,14 @@ export function databaseAfter(scroll,state){
     }
     plans.push(()=>animateUI(el,[first,last],385,surfaceEase))
   }
+  if(!expand){
+    const doc=scroll.querySelector('.doc')
+    if(doc){
+      const hdr=doc.querySelector('.page-header')
+      const peers=[hdr,...doc.querySelectorAll('.block')].filter(el=>el&&el!==parts.root.closest('.block'))
+      peers.slice(0,18).forEach(el=>plans.push(()=>animateUI(el,[{opacity:0},{opacity:0,offset:.34},{opacity:1}],355,surfaceEase)))
+    }
+  }
   plans.forEach(run=>run())
   return true
 }
@@ -554,7 +562,7 @@ function resetPeekStyle(panel: any, overlay: any){
   panel.style.transform='';panel.style.opacity=''
   overlay.style.opacity='';overlay.style.backgroundColor=''
 }
-export function peekIn(overlay: any, center: any, id: any, close: any, before?: any){
+export function peekIn(overlay: any, center: any, id: any, close: any, before?: any, dir: any = 1){
   const panel=overlay.querySelector('.peek-panel')
   const prior=peekSurface
   const first=!prior||prior.closing
@@ -576,7 +584,7 @@ export function peekIn(overlay: any, center: any, id: any, close: any, before?: 
     morphSurface(panel,before,385)
     const veil=getComputedStyle(overlay).getPropertyValue('--veil')
     animateUI(overlay,[{backgroundColor:center?'transparent':veil},{backgroundColor:center?veil:'transparent'}],320,surfaceEase)
-  }else if(prior.id!==id)reveal(panel.querySelector('.peek-scroll'),0,9,215)
+  }else if(prior.id!==id)reveal(panel.querySelector('.peek-scroll'),0,dir<0?-10:10,215)
   const handle=panel.querySelector('.peek-bar')
   const edge=document.createElement('div')
   edge.className='peek-edge';panel.append(edge)

@@ -95,12 +95,17 @@ function openRow(p,opts: any = {}){
   renderPeek()
   if(opts.focus)queueMicrotask(()=>caret($('#peek .page-title'),'all'))
 }
+let peekDir=1
+function peekCandidates(p){
+  const ctx=S.context(S.peekFrom)
+  return {ctx,candidates:ctx?.rows||S.doc.dbs[p.db]?.order.map(id=>S.doc.pages[id]).filter(x=>x&&!x.trash)||[]}
+}
 function stepPeek(n){
-  const p=S.doc.pages[S.peekId],ctx=S.context(S.peekFrom)
+  const p=S.doc.pages[S.peekId]
   if(!p)return
-  const candidates=ctx?.rows||S.doc.dbs[p.db]?.order.map(id=>S.doc.pages[id]).filter(x=>x&&!x.trash)||[]
+  const {ctx,candidates}=peekCandidates(p)
   const i=candidates.indexOf(p)
-  if(i>=0&&candidates[i+n])openRow(candidates[i+n],{ctx,mode:S.peekMode})
+  if(i>=0&&candidates[i+n]){peekDir=n;openRow(candidates[i+n],{ctx,mode:S.peekMode})}
 }
 function renderPeek(){
   const root=$('#peek'),p=S.doc.pages[S.peekId]
@@ -122,11 +127,16 @@ function renderPeek(){
     }
     morphSurface($('#main'),before,410)
   }
+  const {candidates}=peekCandidates(p),idx=candidates.indexOf(p)
+  const prevBtn=ib('up',L('上一条','Previous page'),()=>stepPeek(-1),'desktop peek-prev',16)
+  const nextBtn=ib('down',L('下一条','Next page'),()=>stepPeek(1),'desktop peek-next',16)
+  prevBtn.disabled=idx<=0
+  nextBtn.disabled=idx<0||idx>=candidates.length-1
   const bar=div('peek-bar',
-    ib(center?'x':'expand',tip(L('关闭','Close'),'Esc'),closePeek),
-    ib('maximize',L('整页打开','Open as full page'),expand),
-    ib(center?'panelRight':'panel',L('切换预览方式','Change peek mode'),()=>{S.peekMode=center?'side':'center';renderPeek()}),
-    ib('up',L('上一条','Previous page'),()=>stepPeek(-1),'desktop',16),ib('down',L('下一条','Next page'),()=>stepPeek(1),'desktop',16),
+    ib(center?'x':'expand',tip(L('关闭','Close'),'Esc'),closePeek,center?'peek-close-x':'peek-close'),
+    ib('maximize',L('整页打开','Open as full page'),expand,'peek-expand'),
+    ib(center?'panelRight':'panel',L('切换预览方式','Change peek mode'),()=>{S.peekMode=center?'side':'center';renderPeek()},'peek-mode'),
+    prevBtn,nextBtn,
     grow(),topActions(p))
   const resize=div('peek-resize')
   resize.onpointerdown=e=>{
@@ -138,7 +148,8 @@ function renderPeek(){
   onBackdrop(overlay,closePeek)
   root.replaceChildren(overlay)
   if(prevTop)$('#peek .peek-scroll').scrollTop=prevTop
-  peekIn(overlay,center,p.id,closePeek,prior)
+  const dir=peekDir;peekDir=1
+  peekIn(overlay,center,p.id,closePeek,prior,dir)
 }
 let titleObserver
 function followTitle(scroll){

@@ -179,6 +179,10 @@
   .chart-ctl[aria-expanded=true]{border-color:color-mix(in srgb,var(--line-blue) 45%,var(--border2));background:var(--hover)}
   .card-prop .tag{transition:transform 160ms var(--release),filter 120ms ease}
   .card-prop:hover .tag{transform:scale(1.04)}
+  .peek-prev:not(:disabled):hover>.ic{transform:translateY(-1.5px)}
+  .peek-next:not(:disabled):hover>.ic{transform:translateY(1.5px)}
+  .peek-close:not(:disabled):hover>.ic{transform:translateX(1.5px)}
+  :is(.peek-expand,.expand-action):not(:disabled):hover>.ic{transform:scale(1.12)}
   .format-bar,.block-toolbar{animation:motion-rise .15s var(--settle)}
 }
 
