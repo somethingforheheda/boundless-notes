@@ -417,7 +417,7 @@ function chartControl(ic, text, tooltip, role, fn) {
 }
 function openChartTypeMenu(ctx, target) {
   const cur = ctx.v.chart || "bar";
-  pop(pos(target), [
+  pop(target, [
     label(L("\u56FE\u8868\u7C7B\u578B", "Chart type")),
     ...chartTypes.map(([id, zh, en]) => item("chart", L(zh, en), () => viewChange(ctx, () => {
       ctx.v.chart = id;
@@ -427,7 +427,7 @@ function openChartTypeMenu(ctx, target) {
 function openChartMeasureMenu(ctx, target) {
   const { db, v } = ctx;
   const numeric = db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type));
-  pop(pos(target), [
+  pop(target, [
     label(L("\u7EDF\u8BA1\u503C", "Measure")),
     item("hash", L("\u8BB0\u5F55\u6570", "Count"), () => viewChange(ctx, () => {
       v.chartValue = "";

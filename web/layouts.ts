@@ -356,14 +356,14 @@ function chartControl(ic: any, text: any, tooltip: any, role: string, fn: any){
 }
 function openChartTypeMenu(ctx: any, target: any){
   const cur=ctx.v.chart||'bar'
-  pop(pos(target),[label(L('图表类型','Chart type')),
+  pop(target,[label(L('图表类型','Chart type')),
     ...chartTypes.map(([id,zh,en])=>item('chart',L(zh,en),()=>viewChange(ctx,()=>{ctx.v.chart=id}),cur===id?icon('check',15):null))
   ],{width:198,align:'right'})
 }
 function openChartMeasureMenu(ctx: any, target: any){
   const {db,v}=ctx
   const numeric=db.columns.filter(c=>['number','formula','rollup'].includes(c.type))
-  pop(pos(target),[label(L('统计值','Measure')),
+  pop(target,[label(L('统计值','Measure')),
     item('hash',L('记录数','Count'),()=>viewChange(ctx,()=>{v.chartValue=''}),!v.chartValue?icon('check',15):null),
     ...numeric.map(c=>item('hash',L('求和 · ','Sum · ')+c.name,()=>viewChange(ctx,()=>{v.chartValue=c.id}),v.chartValue===c.id?icon('check',15):null)),
     line(),

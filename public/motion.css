@@ -81,8 +81,11 @@
 @keyframes motion-rise{from{translate:0 5px;opacity:0}to{translate:0 0;opacity:1}}
 @keyframes side-act-in{from{opacity:0;translate:4px 0}to{opacity:1;translate:0 0}}
 @keyframes side-ico-in{from{opacity:.35;scale:.82}to{opacity:1;scale:1}}
+@keyframes open-row-in{from{opacity:0;translate:5px 0;scale:.94}to{opacity:1;translate:0 0;scale:1}}
 @media(hover:hover) and (prefers-reduced-motion:no-preference){
-  :root:not([data-still]) .record-card:hover{box-shadow:0 0 0 1px var(--border2),0 5px 14px #0002}
+  :root:not([data-still]) .record-card{transition:background-color 120ms ease,box-shadow 170ms var(--settle),translate 185ms var(--settle),scale 240ms var(--release)}
+  :root:not([data-still]) .record-card:hover{box-shadow:0 0 0 1px var(--border2),0 5px 14px #0002;translate:0 -1px}
+  :root:not([data-still]) .record-card:active{translate:0 0}
   :root:not([data-still]) .record-card:hover .card-preview img{scale:1.025}
 }
 .copied-ok,.copied-ok>.ic{color:#2eb67d!important}
@@ -166,6 +169,16 @@
   .database:not(:hover) .add-view:not(:focus):not([aria-expanded=true]):not(.view-tab:only-of-type+.add-view){translate:-4px 0}
   .db-title-row:not(:hover) .db-name-more:not(:focus):not([aria-expanded=true]){translate:-4px 0}
   .filter-chip.filter-rule{animation:motion-rise 155ms var(--settle)}
+  .type-title:hover .open-row,.type-title:focus-within .open-row{animation:open-row-in 145ms var(--settle)}
+  .open-row:hover{box-shadow:0 2px 6px #0002;border-color:color-mix(in srgb,var(--text) 22%,transparent)}
+  .record-card:hover .card-actions,.record-list:hover .card-actions,.record-card:focus-within .card-actions{animation:side-act-in 145ms var(--settle)}
+  .row-tools{transition:opacity 140ms ease,translate 155ms var(--settle)}
+  .db-row:not(:hover) .row-tools:not(:focus-within){translate:-3px 0}
+  :is(.card-add,.btn.add-row)>.ic{transition:transform 170ms var(--release),color 120ms ease}
+  :is(.card-add,.btn.add-row):hover>.ic{transform:scale(1.14);color:var(--fg)}
+  .chart-ctl[aria-expanded=true]{border-color:color-mix(in srgb,var(--line-blue) 45%,var(--border2));background:var(--hover)}
+  .card-prop .tag{transition:transform 160ms var(--release),filter 120ms ease}
+  .card-prop:hover .tag{transform:scale(1.04)}
   .format-bar,.block-toolbar{animation:motion-rise .15s var(--settle)}
 }
 
