@@ -1,5 +1,5 @@
 import {S,change,title,undo} from './state.js'
-import {block,blockTrees,blockRemoval,trashPage,trashDatabase,clamp} from './model.js'
+import {block,blockTrees,blockRemoval,normalizeColumnGroups,trashPage,trashDatabase,clamp} from './model.js'
 import {$,$$,div,span,btn,ib,line,icon,stop,toast,hasPop,isModal,dismiss,L,copyText,confirmAction,pop} from './ui.js'
 import {caret,plain,textHTML,cleanHTML,saveRange,restoreRange,colorList} from './rich.js'
 import {toMarkdown} from './transfer.js'
@@ -59,6 +59,7 @@ export function removeBlocks(p,roots,focus=false){
       for(const page of detached)page.parent=null
       for(const b of dbs)trashDatabase(S.doc,p,b)
       p.blocks=p.blocks.filter(b=>!chosen.has(b))
+      normalizeColumnGroups(p.blocks)
       if(!p.blocks.length)p.blocks.push(block())
     },true,p)
     const prev=p.blocks[Math.max(0,index-1)]

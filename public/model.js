@@ -197,6 +197,96 @@ function movePage(doc, p, to, before = null) {
   }
   return true;
 }
+function canMergeBlocks(a, b, richTypes) {
+  if (!a || !b) return false;
+  if (!richTypes.includes(a.type) || !richTypes.includes(b.type)) return false;
+  if (a.type === "code" !== (b.type === "code")) return false;
+  if ((a.columns || "") !== (b.columns || "")) return false;
+  if (a.columns && (a.side || 0) !== (b.side || 0)) return false;
+  return true;
+}
+function normalizeColumnGroups(blocks) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const b of blocks) {
+    if (b?.columns) {
+      let list = groups.get(b.columns);
+      if (!list) {
+        list = [];
+        groups.set(b.columns, list);
+      }
+      list.push(b);
+    }
+  }
+  for (const list of groups.values()) {
+    const sides = [...new Set(list.map((x) => x.side || 0))].sort((a, b) => a - b);
+    if (sides.length <= 1) {
+      for (const x of list) {
+        delete x.columns;
+        delete x.side;
+        delete x.columnRatio;
+      }
+    } else if (sides.some((s, i) => s !== i)) {
+      const remap = new Map(sides.map((s, i) => [s, i]));
+      for (const x of list) x.side = remap.get(x.side || 0) ?? 0;
+    }
+  }
+}
+function shiftBlockSubtree(blocks, index, direction) {
+  if (index < 0 || index >= blocks.length) return false;
+  const b = blocks[index], baseDepth = b.depth || 0;
+  let end = index + 1;
+  while (end < blocks.length && (blocks[end].depth || 0) > baseDepth) end++;
+  const run = blocks.slice(index, end);
+  const sameSlot = (x) => !!x && (x.columns || "") === (b.columns || "") && (!b.columns || (x.side || 0) === (b.side || 0));
+  if (direction === 1) {
+    const nextIdx = index + run.length;
+    if (nextIdx >= blocks.length || !sameSlot(blocks[nextIdx])) return false;
+    const nextDepth = blocks[nextIdx].depth || 0;
+    let nextEnd = nextIdx + 1;
+    while (nextEnd < blocks.length && (blocks[nextEnd].depth || 0) > nextDepth && sameSlot(blocks[nextEnd])) nextEnd++;
+    const jump = nextEnd - nextIdx;
+    blocks.splice(index, run.length);
+    blocks.splice(index + jump, 0, ...run);
+    return true;
+  }
+  if (index <= 0 || !sameSlot(blocks[index - 1])) return false;
+  let prevStart = index - 1;
+  while (prevStart > 0 && (blocks[prevStart].depth || 0) > baseDepth && sameSlot(blocks[prevStart - 1])) prevStart--;
+  if (!sameSlot(blocks[prevStart])) return false;
+  blocks.splice(index, run.length);
+  blocks.splice(prevStart, 0, ...run);
+  return true;
+}
+function splicePastedBlocks(target, before, after, parsed, richTypes) {
+  if (!parsed.length) return [];
+  const inlineMergeable = (x) => richTypes.includes(x.type) && x.type !== "code";
+  const out = [...parsed];
+  let keptPrefix = false;
+  if (inlineMergeable(out[0])) {
+    out[0].html = before + (out[0].html || "");
+    if (out[0].type === "text" && target.type !== "text") out[0].type = target.type;
+    out[0].id = target.id;
+  } else if (before) {
+    out.unshift({ ...target, html: before });
+    keptPrefix = true;
+  } else {
+    out[0].id = target.id;
+  }
+  if (after) {
+    const last = out[out.length - 1];
+    if (inlineMergeable(last)) last.html = (last.html || "") + after;
+    else out.push(block("text", after));
+  }
+  for (let i = 0; i < out.length; i++) {
+    const x = out[i];
+    if (!(keptPrefix && i === 0)) x.depth = clamp((x.depth || 0) + (target.depth || 0), 0, 8);
+    if (target.columns) {
+      x.columns = target.columns;
+      x.side = target.side;
+    }
+  }
+  return out;
+}
 function blockTrees(blocks, roots) {
   const selected = new Set(roots);
   let depth = null;
@@ -746,4 +836,4 @@ function validateDoc(doc) {
   }
   return doc;
 }
-export {activeFilters, allViews, ancestors, block, blockRemoval, blockTrees, calculate, calculateColumn, cell, children, clamp, clone, col, colors, column, consumeCellEdits, copyPage, createDB, dayKey, dayRange, delimited, display, empty, escapeText, filterLeaves, getCachedColumnAggregate, groupBy, groupByNested, has, importedCaption, inferType, insertColumn, invalidateDB, layouts, matches, movePage, moveTo, needsTableRefresh, newPage, newView, pages, parseCell, parseDelimited, plusDays, pruneFilters, purgeDatabase, purgePage, query, readOnly, recordTree, removeColumn, renameOption, restoreDatabase, restorePage, row, safeURL, same, seedForView, setCachedColumnAggregate, setCell, setRecordParent, sourceBlock, stringify, tagTypes, trashDatabase, trashPage, trashed, types, uid, unaryFilters, validateDoc, value, visibleCols, workspace, workspaceName}
+export {activeFilters, allViews, ancestors, block, blockRemoval, blockTrees, calculate, calculateColumn, canMergeBlocks, cell, children, clamp, clone, col, colors, column, consumeCellEdits, copyPage, createDB, dayKey, dayRange, delimited, display, empty, escapeText, filterLeaves, getCachedColumnAggregate, groupBy, groupByNested, has, importedCaption, inferType, insertColumn, invalidateDB, layouts, matches, movePage, moveTo, needsTableRefresh, newPage, newView, normalizeColumnGroups, pages, parseCell, parseDelimited, plusDays, pruneFilters, purgeDatabase, purgePage, query, readOnly, recordTree, removeColumn, renameOption, restoreDatabase, restorePage, row, safeURL, same, seedForView, setCachedColumnAggregate, setCell, setRecordParent, shiftBlockSubtree, sourceBlock, splicePastedBlocks, stringify, tagTypes, trashDatabase, trashPage, trashed, types, uid, unaryFilters, validateDoc, value, visibleCols, workspace, workspaceName}

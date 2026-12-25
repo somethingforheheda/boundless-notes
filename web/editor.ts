@@ -1,5 +1,5 @@
 import {S,change,typing,title,page,editing,locationFor,pageURL,locked} from './state.js'
-import {workspaceName,newPage,block,blockTrees,pages,children,ancestors,trashed,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
+import {workspaceName,newPage,block,blockTrees,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,pages,children,ancestors,trashed,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
 import {$,$$,h,div,span,grow,append,btn,ib,icon,input,field,select,toggle,label,item,line,note,checkbox,pageIcon,pop,submenu,closeFlyout,hasPop,dismiss,pos,modal,modalHead,closeModal,confirmAction,promptText,copyText,toast,fail,tip,L,pref,preferences,stop,focusSoon,prettyTime} from './ui.js'
 import {cleanHTML,fillRich,plain,textHTML,saveRange,restoreRange,insertRich,wrapRange,splitAt,caret,offsetOf,parseMarkdown,colorList,linkPrompt,setupRich} from './rich.js'
 import {simpleTable,simpleData} from './simple.js'
@@ -531,10 +531,10 @@ function blockKey(e,p,b,el){
     }
     if(e.shiftKey&&['ArrowUp','ArrowDown'].includes(key)){
       stop(e)
-      const run=subtree(p,b),target=key==='ArrowUp'?index-1:index+run.length
-      if(target<0||target>=p.blocks.length)return
-      change(title(p),()=>{p.blocks.splice(index,run.length);p.blocks.splice(key==='ArrowUp'?index-1:index+1,0,...run)},true,p)
-      focusBlock(p,b,offset);return
+      let moved=false
+      change(title(p),()=>{moved=shiftBlockSubtree(p.blocks,index,key==='ArrowUp'?-1:1)},true,p)
+      if(moved)focusBlock(p,b,offset)
+      return
     }
   }
   if(mod&&e.altKey&&/^Digit[0-9]$/.test(e.code)){
@@ -545,9 +545,9 @@ function blockKey(e,p,b,el){
     return
   }
   if(key===' '&&b.type==='text'&&collapsed&&offset===text.length){
-    const kind=({'#':'h1','##':'h2','###':'h3','-':'bullet','*':'bullet','+':'bullet','1.':'number','1)':'number','[]':'todo','[ ]':'todo','[x]':'todo','>':'toggle','"':'quote','|':'quote','！':'callout','!':'callout'})[text]
+    const kind=({'#':'h1','##':'h2','###':'h3','-':'bullet','*':'bullet','+':'bullet','1.':'number','1)':'number','[]':'todo','[ ]':'todo','[x]':'todo','[X]':'todo','>':'toggle','"':'quote','|':'quote','！':'callout','!':'callout'})[text]
     if(typeof kind==='string'){
-      stop(e);change(title(p),()=>{b.type=kind;b.html='';if(kind==='todo')b.checked=text==='[x]'},true,p);focusBlock(p,b);return
+      stop(e);change(title(p),()=>{b.type=kind;b.html='';if(kind==='todo')b.checked=text==='[x]'||text==='[X]';if(kind==='callout'&&!b.emoji)b.emoji='💡'},true,p);focusBlock(p,b);return
     }
   }
   if(key==='Tab'){
@@ -582,18 +582,26 @@ function blockKey(e,p,b,el){
     if(b.type!=='text'){asType(p,b,'text');return}
     if(b.depth){indentBlocks(p,b,-1);return}
     const prev=p.blocks[index-1]
-    if(prev&&richTypes.includes(prev.type)&&element(p,prev)){
+    if(prev&&canMergeBlocks(prev,b,richTypes)&&element(p,prev)){
       const old=plain(prev.html).length
-      change(title(p),()=>{prev.html+=b.html;p.blocks.splice(index,1)},true,p)
+      change(title(p),()=>{prev.html+=b.html;p.blocks.splice(index,1);normalizeColumnGroups(p.blocks)},true,p)
       focusBlock(p,prev,old)
-    }else if(prev&&!text){removeBlock(p,b)}
+    }else if(prev&&!text&&(!b.columns||p.blocks.some(x=>x!==b&&x.columns===b.columns&&(x.side||0)===(b.side||0)))){removeBlock(p,b)}
     else if(!prev)caret($('[data-doc="'+p.id+'"] .page-title'))
     return
   }
   if(key==='Delete'&&collapsed&&offset===text.length&&!mod){
     const next=p.blocks[index+1]
-    if(next&&richTypes.includes(next.type)&&element(p,next)){
-      stop(e);change(title(p),()=>{b.html+=next.html;p.blocks.splice(index+1,1)},true,p)
+    if(next&&canMergeBlocks(b,next,richTypes)&&element(p,next)){
+      stop(e)
+      change(title(p),()=>{
+        if(next.type==='toggle'&&next.closed){
+          for(const child of subtree(p,next).slice(1))child.depth=Math.max(0,(child.depth||0)-1)
+        }
+        b.html+=next.html
+        p.blocks.splice(index+1,1)
+        normalizeColumnGroups(p.blocks)
+      },true,p)
       focusBlock(p,b,offset)
     }
     return
@@ -652,18 +660,12 @@ function pasteBlock(e,p,b,el){
     return
   }
   const [before,after]=splitAt(el)
-  const blocks=parseMarkdown(text)
-  if(!blocks.length)return
-  blocks[0].html=before+blocks[0].html
-  if(blocks[0].type==='text'&&b.type!=='text')blocks[0].type=b.type
-  blocks[0].id=b.id
-  if(after)blocks.at(-1).html+=after
-  for(const x of blocks){
-    x.depth=clamp((x.depth||0)+(b.depth||0),0,8)
-    if(b.columns){x.columns=b.columns;x.side=b.side}
-  }
+  const parsed=parseMarkdown(text)
+  if(!parsed.length)return
+  const blocks=splicePastedBlocks(b,before,after,parsed,richTypes)
   change(title(p),()=>p.blocks.splice(p.blocks.indexOf(b),1,...blocks),true,p)
-  focusBlock(p,blocks.at(-1),plain(blocks.at(-1).html).length-plain(after).length)
+  const last=blocks.at(-1)
+  focusBlock(p,last,richTypes.includes(last.type)?Math.max(0,plain(last.html).length-plain(after).length):0)
 }
 function editable(p,b,first=false){
   const placeholder=placeholders[b.type]?L(...placeholders[b.type]):L('输入「/」使用命令','Type ‘/’ for commands')
@@ -744,6 +746,7 @@ function dragBlock(p,b,el,grip){
         else{delete x.columns;delete x.side}
       }
       p.blocks.splice(p.blocks.indexOf(b)+Number(side?side==='right':!before),0,...items)
+      normalizeColumnGroups(p.blocks)
     },true,p)
   }
 }

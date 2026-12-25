@@ -5,7 +5,7 @@ import {compileFormula} from '../public/formula.js'
 import {mergeChanges,collectMedia} from '../public/storage.js'
 import {cell,query,col,column,renameOption,removeColumn,groupBy,calculate,parseCell,delimited,parseDelimited,
   newView,visibleCols,validateDoc,clone,value,movePage,trashPage,trashDatabase,purgePage,purgeDatabase,restorePage,trashed,copyPage,dayKey,
-  safeURL,newPage,createDB,workspace,workspaceName,row,setCell} from '../public/model.js'
+  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks} from '../public/model.js'
 function fixture(){
   const d=validateDoc(exampleWorkspace()),p=d.pages.library,b=p.blocks[1],db=d.dbs[b.db],v=b.views[0]
   return {d,p,b,db,v,first:d.pages[db.order[0]]}
@@ -220,7 +220,7 @@ test('branding keeps existing workspace data and custom names intact',()=>{
 })
 
 test('delete trees include every hidden descendant once and stop at the next sibling',async()=>{
-  const {blockTrees,blockRemoval}=await import('../public/model.js')
+  const {blockTrees,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,blockRemoval}=await import('../public/model.js')
   const blocks: any[]=[{type:'text'},{type:'toggle',closed:true,depth:1},{type:'toggle',depth:2},
     {type:'text',depth:3},{type:'page',page:'child',depth:2},{type:'database',db:'db',depth:2},
     {type:'text',depth:1},{type:'text'}]
@@ -273,4 +273,67 @@ test('purgeDatabase removes trashed database, its rows and linked blocks',()=>{
   assert.equal(doc.pages[r1.id],undefined)
   assert.equal(doc.pages[r2.id],undefined)
   assert.equal(doc.pages[other.id].blocks.length,0)
+})
+
+test('Iter 1 (Wave 8): shiftBlockSubtree jumps whole sibling subtrees without splitting children', () => {
+  const blocks: any[] = [
+    { id: 'A', depth: 0 },
+    { id: 'B', depth: 0 },
+    { id: 'B1', depth: 1 },
+    { id: 'B2', depth: 1 },
+    { id: 'C', depth: 0 },
+  ]
+  assert.equal(shiftBlockSubtree(blocks, 0, 1), true)
+  assert.deepEqual(blocks.map(x => x.id), ['B', 'B1', 'B2', 'A', 'C'])
+  assert.equal(shiftBlockSubtree(blocks, 4, -1), true)
+  assert.deepEqual(blocks.map(x => x.id), ['B', 'B1', 'B2', 'C', 'A'])
+  assert.equal(shiftBlockSubtree(blocks, 3, -1), true)
+  assert.deepEqual(blocks.map(x => x.id), ['C', 'B', 'B1', 'B2', 'A'])
+  // Cannot jump across different column sides
+  const cols: any[] = [
+    { id: 'L', depth: 0, columns: 'g1', side: 0 },
+    { id: 'R', depth: 0, columns: 'g1', side: 1 },
+  ]
+  assert.equal(shiftBlockSubtree(cols, 0, 1), false)
+  assert.equal(shiftBlockSubtree(cols, 1, -1), false)
+})
+
+test('Iter 1 (Wave 8): canMergeBlocks blocks cross-column & code/rich merges; normalizeColumnGroups unwraps 1-column remnants', () => {
+  const rich = ['text', 'h1', 'bullet', 'code']
+  assert.equal(canMergeBlocks({ type: 'text', columns: 'g', side: 0 }, { type: 'text', columns: 'g', side: 1 }, rich), false)
+  assert.equal(canMergeBlocks({ type: 'text', columns: 'g', side: 0 }, { type: 'text', columns: 'g', side: 0 }, rich), true)
+  assert.equal(canMergeBlocks({ type: 'code' }, { type: 'text' }, rich), false)
+  assert.equal(canMergeBlocks({ type: 'code' }, { type: 'code' }, rich), true)
+
+  const blocks: any[] = [
+    { id: 'a', columns: 'g1', side: 0, columnRatio: 50 },
+    { id: 'b', columns: 'g2', side: 0 },
+    { id: 'c', columns: 'g2', side: 2 },
+  ]
+  normalizeColumnGroups(blocks)
+  assert.equal(blocks[0].columns, undefined)
+  assert.equal(blocks[0].side, undefined)
+  assert.equal(blocks[1].columns, 'g2')
+  assert.equal(blocks[1].side, 0)
+  assert.equal(blocks[2].side, 1)
+})
+
+test('Iter 1 (Wave 8): splicePastedBlocks preserves text before divider/table/code and after table/divider', () => {
+  const rich = ['text', 'h1', 'bullet', 'code']
+  const target = { id: 'b0', type: 'text', html: '', depth: 1, columns: 'g1', side: 1 }
+  const parsed = [
+    { id: 'p1', type: 'divider', html: '', depth: 0 },
+    { id: 'p2', type: 'table', cells: [['A']], html: '', depth: 0 },
+  ]
+  const out = splicePastedBlocks(target, 'Hello ', ' world', parsed, rich)
+  assert.equal(out.length, 4)
+  assert.equal(out[0].id, 'b0')
+  assert.equal(out[0].html, 'Hello ')
+  assert.equal(out[0].depth, 1)
+  assert.equal(out[1].type, 'divider')
+  assert.equal(out[2].type, 'table')
+  assert.equal(out[3].type, 'text')
+  assert.equal(out[3].html, ' world')
+  assert.equal(out[3].columns, 'g1')
+  assert.equal(out[3].side, 1)
 })

@@ -1,6 +1,6 @@
 // Auto-generated from web/editor.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, typing, title, editing, locationFor, pageURL} from './state.js'
-import {workspaceName, newPage, block, blockTrees, pages, ancestors, trashed, copyPage, newView, createDB, col, layouts, sourceBlock, dayKey, uid, clone, clamp, safeURL, colors} from './model.js'
+import {workspaceName, newPage, block, blockTrees, canMergeBlocks, normalizeColumnGroups, shiftBlockSubtree, splicePastedBlocks, pages, ancestors, trashed, copyPage, newView, createDB, col, layouts, sourceBlock, dayKey, uid, clone, clamp, safeURL, colors} from './model.js'
 import {$, $$, h, div, span, grow, append, btn, ib, icon, input, toggle, label, item, line, note, checkbox, pageIcon, pop, submenu, closeFlyout, hasPop, dismiss, pos, modal, modalHead, closeModal, promptText, copyText, toast, tip, L, pref, preferences, stop, prettyTime} from './ui.js'
 import {cleanHTML, fillRich, plain, textHTML, saveRange, restoreRange, insertRich, wrapRange, splitAt, caret, offsetOf, parseMarkdown, colorList, linkPrompt, setupRich} from './rich.js'
 import {simpleTable, simpleData} from './simple.js'
@@ -623,13 +623,11 @@ function blockKey(e, p, b, el) {
     }
     if (e.shiftKey && ["ArrowUp", "ArrowDown"].includes(key)) {
       stop(e);
-      const run = subtree(p, b), target = key === "ArrowUp" ? index - 1 : index + run.length;
-      if (target < 0 || target >= p.blocks.length) return;
+      let moved = false;
       change(title(p), () => {
-        p.blocks.splice(index, run.length);
-        p.blocks.splice(key === "ArrowUp" ? index - 1 : index + 1, 0, ...run);
+        moved = shiftBlockSubtree(p.blocks, index, key === "ArrowUp" ? -1 : 1);
       }, true, p);
-      focusBlock(p, b, offset);
+      if (moved) focusBlock(p, b, offset);
       return;
     }
   }
@@ -641,13 +639,14 @@ function blockKey(e, p, b, el) {
     return;
   }
   if (key === " " && b.type === "text" && collapsed && offset === text.length) {
-    const kind = { "#": "h1", "##": "h2", "###": "h3", "-": "bullet", "*": "bullet", "+": "bullet", "1.": "number", "1)": "number", "[]": "todo", "[ ]": "todo", "[x]": "todo", ">": "toggle", '"': "quote", "|": "quote", "\uFF01": "callout", "!": "callout" }[text];
+    const kind = { "#": "h1", "##": "h2", "###": "h3", "-": "bullet", "*": "bullet", "+": "bullet", "1.": "number", "1)": "number", "[]": "todo", "[ ]": "todo", "[x]": "todo", "[X]": "todo", ">": "toggle", '"': "quote", "|": "quote", "\uFF01": "callout", "!": "callout" }[text];
     if (typeof kind === "string") {
       stop(e);
       change(title(p), () => {
         b.type = kind;
         b.html = "";
-        if (kind === "todo") b.checked = text === "[x]";
+        if (kind === "todo") b.checked = text === "[x]" || text === "[X]";
+        if (kind === "callout" && !b.emoji) b.emoji = "\u{1F4A1}";
       }, true, p);
       focusBlock(p, b);
       return;
@@ -701,25 +700,30 @@ function blockKey(e, p, b, el) {
       return;
     }
     const prev = p.blocks[index - 1];
-    if (prev && richTypes.includes(prev.type) && element(p, prev)) {
+    if (prev && canMergeBlocks(prev, b, richTypes) && element(p, prev)) {
       const old = plain(prev.html).length;
       change(title(p), () => {
         prev.html += b.html;
         p.blocks.splice(index, 1);
+        normalizeColumnGroups(p.blocks);
       }, true, p);
       focusBlock(p, prev, old);
-    } else if (prev && !text) {
+    } else if (prev && !text && (!b.columns || p.blocks.some((x) => x !== b && x.columns === b.columns && (x.side || 0) === (b.side || 0)))) {
       removeBlock(p, b);
     } else if (!prev) caret($('[data-doc="' + p.id + '"] .page-title'));
     return;
   }
   if (key === "Delete" && collapsed && offset === text.length && !mod) {
     const next = p.blocks[index + 1];
-    if (next && richTypes.includes(next.type) && element(p, next)) {
+    if (next && canMergeBlocks(b, next, richTypes) && element(p, next)) {
       stop(e);
       change(title(p), () => {
+        if (next.type === "toggle" && next.closed) {
+          for (const child of subtree(p, next).slice(1)) child.depth = Math.max(0, (child.depth || 0) - 1);
+        }
         b.html += next.html;
         p.blocks.splice(index + 1, 1);
+        normalizeColumnGroups(p.blocks);
       }, true, p);
       focusBlock(p, b, offset);
     }
@@ -801,21 +805,12 @@ function pasteBlock(e, p, b, el) {
     return;
   }
   const [before, after] = splitAt(el);
-  const blocks = parseMarkdown(text);
-  if (!blocks.length) return;
-  blocks[0].html = before + blocks[0].html;
-  if (blocks[0].type === "text" && b.type !== "text") blocks[0].type = b.type;
-  blocks[0].id = b.id;
-  if (after) blocks.at(-1).html += after;
-  for (const x of blocks) {
-    x.depth = clamp((x.depth || 0) + (b.depth || 0), 0, 8);
-    if (b.columns) {
-      x.columns = b.columns;
-      x.side = b.side;
-    }
-  }
+  const parsed = parseMarkdown(text);
+  if (!parsed.length) return;
+  const blocks = splicePastedBlocks(b, before, after, parsed, richTypes);
   change(title(p), () => p.blocks.splice(p.blocks.indexOf(b), 1, ...blocks), true, p);
-  focusBlock(p, blocks.at(-1), plain(blocks.at(-1).html).length - plain(after).length);
+  const last = blocks.at(-1);
+  focusBlock(p, last, richTypes.includes(last.type) ? Math.max(0, plain(last.html).length - plain(after).length) : 0);
 }
 function editable(p, b, first = false) {
   const placeholder = placeholders[b.type] ? L(...placeholders[b.type]) : L("\u8F93\u5165\u300C/\u300D\u4F7F\u7528\u547D\u4EE4", "Type \u2018/\u2019 for commands");
@@ -940,6 +935,7 @@ function dragBlock(p, b, el, grip) {
         }
       }
       p.blocks.splice(p.blocks.indexOf(b) + Number(side ? side === "right" : !before), 0, ...items);
+      normalizeColumnGroups(p.blocks);
     }, true, p);
   };
 }
