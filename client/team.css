@@ -782,12 +782,27 @@
   border: 1px solid #1515151a;
   box-shadow: var(--shadow);
   transition:
-    box-shadow 0.16s,
-    scale 0.16s;
+    box-shadow 200ms var(--settle),
+    translate 210ms var(--release),
+    scale 230ms var(--release);
+}
+.bl-floating-ai > .ic,
+.bl-floating-ai .bl-agent-face {
+  transition: transform 230ms var(--release);
 }
 .bl-floating-ai:hover {
-  scale: 1.05;
-  box-shadow: var(--big-shadow);
+  scale: 1.07;
+  translate: 0 -2px;
+  box-shadow: 0 8px 22px #00000038, 0 0 0 3px color-mix(in srgb, var(--line-blue) 22%, transparent);
+}
+.bl-floating-ai:hover > .ic,
+.bl-floating-ai:hover .bl-agent-face {
+  transform: rotate(-5deg) scale(1.04);
+}
+.bl-floating-ai:active {
+  scale: 0.92;
+  translate: 0 0;
+  transition: scale 65ms ease-out, translate 65ms ease-out;
 }
 #workspace:has(.full-vscroll .db-vfooter.has-calc) > .bl-floating-ai {
   bottom: calc(48px + env(safe-area-inset-bottom));

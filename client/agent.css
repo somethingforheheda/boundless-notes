@@ -1505,6 +1505,12 @@ body.resizing.bl-ai-resizing-height * {
   box-shadow:
     0 7px 16px #00000013,
     0 1px 2px #00000005;
+  transition: transform 220ms var(--release), box-shadow 180ms var(--settle), scale 220ms var(--release);
+}
+.bl-hello .bl-chat-mark:hover {
+  transform: translateY(-1.5px) rotate(-4deg);
+  scale: 1.05;
+  box-shadow: 0 10px 22px #00000024, 0 0 0 3px color-mix(in srgb, var(--line-blue) 18%, transparent);
 }
 .bl-hello .bl-agent-face {
   width: 47px;
@@ -1551,9 +1557,14 @@ body.resizing.bl-ai-resizing-height * {
 .bl-hello .bl-hello-action .ic {
   color: var(--text);
   stroke-width: 1.7;
+  transition: transform 175ms var(--release), color 130ms ease;
 }
 .bl-hello-action:enabled:hover {
   background: var(--hover);
+}
+.bl-hello-action:enabled:hover .ic {
+  transform: translateX(2px) scale(1.08);
+  color: var(--line-blue);
 }
 .bl-fresh {
   font-size: 12px;
@@ -1701,9 +1712,28 @@ body.resizing.bl-ai-resizing-height * {
   color: #fff;
   opacity: 1;
   flex: none;
+  transition: opacity 150ms ease, scale 220ms var(--release), box-shadow 170ms var(--settle), background-color 120ms ease;
 }
 .bl-askbox .bl-compose-actions .bl-submit:disabled {
-  opacity: 0.76;
+  opacity: 0.42;
+  scale: 0.94;
+}
+.bl-askbox .bl-compose-actions .bl-submit:not(:disabled):hover {
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--line-blue) 42%, transparent);
+  scale: 1.05;
+}
+.bl-askbox .bl-compose-actions .bl-submit:not(:disabled):hover > .ic {
+  transform: translateY(-1.5px);
+}
+.bl-askbox .bl-compose-actions .bl-stop {
+  animation: side-ico-in 175ms var(--release);
+}
+.bl-askbox .bl-compose-actions .bl-stop:hover {
+  background: color-mix(in srgb, #d84b45 18%, var(--hover));
+  color: #f06a64;
+}
+.bl-pane:not(.bl-floating):not(.bl-chat-page) .bl-chat-collapse:hover > .ic {
+  transform: translateX(2px);
 }
 .bl-pane:not(.bl-chat-page) .bl-compose-actions .bl-submit {
   width: 29px;
