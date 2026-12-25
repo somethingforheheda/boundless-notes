@@ -204,27 +204,49 @@ function tagsPicker(ctx, rows, c, target, initial = "") {
 function relationPicker(ctx, rows, c, target) {
   const r = pos(target), dest = S.doc.dbs[c.target];
   if (!dest) return toast(L("\u8BF7\u5728\u5C5E\u6027\u8BBE\u7F6E\u4E2D\u9009\u62E9\u76EE\u6807\u6570\u636E\u5E93\u3002", "Choose a database in property settings."));
-  const list = div("menu-scroll"), query = input("", L("\u641C\u7D22\u6216\u65B0\u5EFA\u9875\u9762\u2026", "Search or create page\u2026"), draw);
+  const canCreateInDest = !dest.locked && !S.doc.pages[dest.page]?.locked && (!S.team || (S.team.info?.dbRoles?.[dest.id] ?? 5) >= 3);
+  const list = div("menu-scroll"), query = input("", L("\u641C\u7D22\u6216\u65B0\u5EFA\u9875\u9762\u2026", "Search or create page\u2026"), draw, { onkeydown: (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      stop(e);
+      ($(".current", list) || $(".item", list))?.click();
+    }
+  } });
   function draw() {
     const selected = cell(S.doc, rows[0], c);
+    const term = query.value.trim();
     list.replaceChildren(label(dest.title || title(S.doc.pages[dest.page])));
     for (const id of dest.order) {
       const p = S.doc.pages[id];
-      if (trashed(S.doc, p) || !title(p).toLowerCase().includes(query.value.toLowerCase())) continue;
+      if (trashed(S.doc, p) || !title(p).toLowerCase().includes(term.toLowerCase())) continue;
       list.append(item(pageIcon(p), title(p), () => {
         const next = selected.includes(id) ? selected.filter((x) => x !== id) : c.single ? [id] : [...selected, id];
         commit(ctx, rows, c, next);
         if (c.single) dismiss();
-        else draw();
+        else {
+          query.value = "";
+          draw();
+          query.focus();
+        }
       }, selected.includes(id) ? icon("check", 15) : null, "keep"));
     }
-    if (query.value.trim() && !dest.locked && !S.doc.pages[dest.page]?.locked) list.append(item("plus", L("\u65B0\u5EFA ", "Create ") + query.value.trim(), () => {
+    if (term && canCreateInDest) list.append(item("plus", L("\u65B0\u5EFA ", "Create ") + term, () => {
       viewChange(ctx, () => {
-        const p = row(S.doc, dest, query.value.trim());
-        for (const target2 of rows) setCell(S.doc, target2, c, c.single ? [p.id] : [...selected, p.id]);
+        const p = row(S.doc, dest, term);
+        for (const rec of rows) {
+          if (rec.locked) continue;
+          const existing = cell(S.doc, rec, c) || [];
+          setCell(S.doc, rec, c, c.single ? [p.id] : [.../* @__PURE__ */ new Set([...existing, p.id])]);
+        }
       });
-    }));
+      if (c.single) dismiss();
+      else {
+        query.value = "";
+        draw();
+        query.focus();
+      }
+    }, null, "keep"));
     if (selected.length) list.append(item("x", L("\u6E05\u9664\u5173\u8054", "Clear relations"), () => commit(ctx, rows, c, [])));
+    $(".item", list)?.classList.add("current");
   }
   draw();
   pop(r, [div("pad", query), list], { over: true, width: 310, focus: query, active: true, sheet: true });
@@ -252,7 +274,12 @@ function datePicker(ctx, rows, c, target) {
   const dates = div("date-inputs"), cal = div("date-grid"), header = div("date-head");
   function update() {
     dates.replaceChildren();
-    const props = { type: timed ? "datetime-local" : "date" };
+    const props = { type: timed ? "datetime-local" : "date", onkeydown: (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        stop(e);
+        dismiss();
+      }
+    } };
     const a = input(start, "", (v) => {
       start = v;
       modified = true;

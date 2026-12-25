@@ -1,5 +1,5 @@
 import {S,change,typing,title,page,editing,locationFor,pageURL,locked} from './state.js'
-import {workspaceName,newPage,block,pages,children,ancestors,trashed,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
+import {workspaceName,newPage,block,blockTrees,pages,children,ancestors,trashed,copyPage,movePage,newView,createDB,col,layouts,sourceBlock,dayKey,plusDays,uid,clone,escapeText,clamp,safeURL,moveTo,colors} from './model.js'
 import {$,$$,h,div,span,grow,append,btn,ib,icon,input,field,select,toggle,label,item,line,note,checkbox,pageIcon,pop,submenu,closeFlyout,hasPop,dismiss,pos,modal,modalHead,closeModal,confirmAction,promptText,copyText,toast,fail,tip,L,pref,preferences,stop,focusSoon,prettyTime} from './ui.js'
 import {cleanHTML,fillRich,plain,textHTML,saveRange,restoreRange,insertRich,wrapRange,splitAt,caret,offsetOf,parseMarkdown,colorList,linkPrompt,setupRich} from './rich.js'
 import {simpleTable,simpleData} from './simple.js'
@@ -41,7 +41,8 @@ const blockTypes={
   code:['code','代码','Code','插入等宽代码块','code'],
   link:['arrowUpRight','链接到页面','Link to page','引用工作区中的页面','link to page'],
   toc:['list','目录','Table of contents','自动收集当前页标题','toc'],
-  columns:['panel','两栏','2 columns','并排排版','columns 分栏'],
+  columns:['panel','两栏','2 columns','并排排版','columns 2col 两栏 分栏'],
+  columns3:['panel','三栏','3 columns','三列并排排版','columns3 3col 三栏 分栏'],
   date:['calendar','今天的日期','Today','插入今天的日期','today 今天'],
 }
 const richTypes=['text','h1','h2','h3','todo','bullet','number','toggle','quote','callout','code']
@@ -109,42 +110,105 @@ function duplicateBlock(p,b){
   },true,p)
   focusBlock(p,copy)
 }
-function moveBlock(p,b){
-  if(!blockEditable(p,b))return
+function moveBlocks(p,roots){
+  const list=roots.filter(b=>blockEditable(p,b))
+  if(!list.length)return
+  const run=blockTrees(p.blocks,list)
   const canMoveTo=dest=>dest&&S.doc.pages[dest.id]===dest&&!dest.locked&&!dest.database&&dest.id!==p.id&&
     (!S.team||S.team.canEdit(dest))&&!ancestors(S.doc,dest.id).some(x=>
-      subtree(p,b).some(y=>y.type==='page'&&y.page===x.id||y.type==='database'&&!y.linked&&y.db===x.db))
+      run.some(y=>y.type==='page'&&y.page===x.id||y.type==='database'&&!y.linked&&y.db===x.db))
   S.pickPage(L('移动到','Move to'),dest=>{
-    if(!blockEditable(p,b)||!canMoveTo(dest))return
+    const liveRoots=roots.filter(b=>blockEditable(p,b))
+    if(!liveRoots.length||!canMoveTo(dest))return
+    const liveRun=blockTrees(p.blocks,liveRoots),picked=new Set(liveRun)
+    S.releaseBlocks?.()
     change(title(dest),()=>{
-      const run=subtree(p,b)
-      p.blocks.splice(p.blocks.indexOf(b),run.length)
+      p.blocks=p.blocks.filter(x=>!picked.has(x))
       if(!p.blocks.length)p.blocks.push(block())
-      for(const x of run){
+      for(const x of liveRun){
+        delete x.columns;delete x.side
         if(x.type==='page'&&S.doc.pages[x.page])S.doc.pages[x.page].parent=dest.id
         if(x.type==='database'&&!x.linked){
           const db=S.doc.dbs[x.db]
-          for(const id of [...db.order,...db.templates])if(S.doc.pages[id]?.parent===db.page)S.doc.pages[id].parent=dest.id
-          db.page=dest.id
+          if(db){
+            for(const id of [...db.order,...db.templates])if(S.doc.pages[id]?.parent===db.page)S.doc.pages[id].parent=dest.id
+            db.page=dest.id
+          }
         }
       }
-      dest.blocks.push(...run);p.updated=Date.now()
+      dest.blocks.push(...liveRun);p.updated=Date.now()
     },true,dest)
+    toast(L('已移动到「','Moved to “')+title(dest)+L('」','”'),L('打开','Open'),()=>S.navigate(dest))
   },canMoveTo)
+}
+function moveBlock(p,b){moveBlocks(p,[b])}
+function turnIntoPage(p,b){
+  if(!blockEditable(p,b)||!richTypes.includes(b.type))return
+  if(S.team&&!S.team.canNew(p))return
+  const run=subtree(p,b)
+  const baseDepth=b.depth||0
+  const child=newPage(plain(b.html).trim(),p.id)
+  if(pref.defaultFull)child.full=true
+  if(pref.defaultSmall)child.small=true
+  const nested=run.slice(1)
+  change(L('转换为子页面','Turn into page'),()=>{
+    S.doc.pages[child.id]=child
+    if(nested.length){
+      child.blocks=nested.map(x=>{
+        const copy={...x,depth:Math.max(0,(x.depth||0)-baseDepth-1)}
+        delete copy.columns;delete copy.side
+        if(copy.type==='page'&&S.doc.pages[copy.page])S.doc.pages[copy.page].parent=child.id
+        if(copy.type==='database'&&!copy.linked&&S.doc.dbs[copy.db]){
+          const db=S.doc.dbs[copy.db]
+          for(const id of [...db.order,...db.templates])if(S.doc.pages[id]?.parent===db.page)S.doc.pages[id].parent=child.id
+          db.page=child.id
+        }
+        return copy
+      })
+    }
+    const linkBlock=block('page','',{page:child.id,depth:baseDepth,...(b.columns?{columns:b.columns,side:b.side}:{})})
+    p.blocks.splice(p.blocks.indexOf(b),run.length,linkBlock)
+    if(!pref.open.includes(p.id)){pref.open.push(p.id);preferences()}
+  },true,p)
+  toast(L('已转换为子页面','Turned into page'),L('打开','Open'),()=>S.navigate(child,{focus:true}))
 }
 function asType(p,b,type){
   if(!richTypes.includes(type)||b.type===type||!blockEditable(p,b))return
   change(title(p),()=>{b.type=type;if(type==='todo')b.checked=false;if(type==='callout')b.emoji=b.emoji||'💡'},true,p)
   focusBlock(p,b)
 }
+function turnBlocksType(p,items,type){
+  if(!richTypes.includes(type))return
+  const targets=items.filter(b=>blockEditable(p,b)&&richTypes.includes(b.type)&&b.type!==type)
+  if(!targets.length)return
+  change(title(p),()=>{
+    for(const b of targets){
+      b.type=type
+      if(type==='todo')b.checked=false
+      if(type==='callout')b.emoji=b.emoji||'💡'
+    }
+  },true,p)
+}
 function typeActions(p,b){
-  return richTypes.map(type=>{
-    const [ic,zh,en]=blockTypes[type]
-    return item(ic,L(zh,en),()=>asType(p,b,type),b.type===type?icon('check',16):null)
-  })
+  return [
+    ...richTypes.map(type=>{
+      const [ic,zh,en]=blockTypes[type]
+      return item(ic,L(zh,en),()=>asType(p,b,type),b.type===type?icon('check',16):null)
+    }),
+    ...(!S.team||!S.team.public?[line(),item('addPage',L('子页面','Page'),()=>turnIntoPage(p,b),'⌘ ⌥ 9')]:[]),
+  ]
 }
 function convert(p,b,target){
-  pop(target,[label(L('转换为','Turn into')),typeActions(p,b)],{width:212})
+  pop(target,[label(L('转换为','Turn into')),typeActions(p,b)],{width:228})
+}
+function convertBlocks(p,items,target){
+  const rich=items.filter(b=>richTypes.includes(b.type))
+  if(!rich.length)return
+  const uniform=rich.every(b=>b.type===rich[0].type)?rich[0].type:''
+  pop(target,[label(L('批量转换为','Turn into')),...richTypes.map(type=>{
+    const [ic,zh,en]=blockTypes[type]
+    return item(ic,L(zh,en),()=>turnBlocksType(p,items,type),uniform===type?icon('check',16):null)
+  })],{width:218,above:true,sheet:true})
 }
 function blockMenu(p,b,target,options: any = {}){
   const editable=blockEditable(p,b)
@@ -172,7 +236,7 @@ function blockMenu(p,b,target,options: any = {}){
     !p.database?item('checkSquare',L('选择内容块','Select block'),()=>S.selectBlocks(p,b)):null,
     S.store.private?item('id',L('复制内容块 ID','Copy block ID'),()=>copyText(b.id)):null,
     editable&&b.columns?item('text',L('取消分栏','Remove columns'),()=>{
-      if(blockEditable(p,b))change(title(p),()=>{for(const x of p.blocks)if(x.columns===b.columns)delete x.columns},true,p)
+      if(blockEditable(p,b))change(title(p),()=>{for(const x of p.blocks)if(x.columns===b.columns){delete x.columns;delete x.side}},true,p)
     }):null,
   ].filter(Boolean)
   const groups=[presentation,editingActions,collaboration,ai].filter(items=>items.length)
@@ -294,13 +358,14 @@ function insertKind(p,b,type,opts: any = {}){
     },false,p)
     S.navigate(child,{focus:true});return
   }
-  if(type==='columns'){
-    const group=uid(),left=block('text','',{columns:group,side:0}),right=block('text','',{columns:group,side:1})
+  if(type==='columns'||type==='columns3'){
+    const count=type==='columns3'?3:2
+    const group=uid(),created=Array.from({length:count},(_,side)=>block('text','',{columns:group,side}))
     change(title(p),()=>{
       const replace=opts.replace||!b.html&&b.type==='text'&&!opts.below
-      p.blocks.splice(p.blocks.indexOf(b)+Number(!replace),Number(replace),left,right)
+      p.blocks.splice(p.blocks.indexOf(b)+Number(!replace),Number(replace),...created)
     },true,p)
-    focusBlock(p,left);return
+    focusBlock(p,created[0]);return
   }
   if(type==='bookmark'&&!opts.url){
     return promptText(L('添加网页书签','Add web bookmark'),'',value=>{
@@ -474,7 +539,10 @@ function blockKey(e,p,b,el){
   }
   if(mod&&e.altKey&&/^Digit[0-9]$/.test(e.code)){
     const type=['text','h1','h2','h3','todo','bullet','number','toggle','code','page'][Number(e.code.at(-1))]
-    if(type!=='page'){stop(e);asType(p,b,type);return}
+    stop(e)
+    if(type==='page')turnIntoPage(p,b)
+    else asType(p,b,type)
+    return
   }
   if(key===' '&&b.type==='text'&&collapsed&&offset===text.length){
     const kind=({'#':'h1','##':'h2','###':'h3','-':'bullet','*':'bullet','+':'bullet','1.':'number','1)':'number','[]':'todo','[ ]':'todo','[x]':'todo','>':'toggle','"':'quote','|':'quote','！':'callout','!':'callout'})[text]
@@ -738,14 +806,18 @@ export function renderBlocks(p){
     const el=renderBlock(p,b,i,counters[depth]);if(!el)return
     if(b.columns){
       if(group!==b.columns){
-        group=b.columns;columns=div('columns',div('column'),div('column'))
-        if(Number.isFinite(b.columnRatio)){
+        group=b.columns
+        let maxSide=1
+        for(let j=i;j<p.blocks.length&&p.blocks[j].columns===group;j++)maxSide=Math.max(maxSide,p.blocks[j].side||0)
+        const count=Math.min(3,Math.max(2,maxSide+1))
+        columns=div('columns'+(count===3?' columns-3':''),...Array.from({length:count},()=>div('column')))
+        if(count===2&&Number.isFinite(b.columnRatio)){
           const ratio=Math.min(80,Math.max(20,b.columnRatio))
           columns.style.gridTemplateColumns='minmax(0,'+ratio+'fr) minmax(0,'+(100-ratio)+'fr)'
         }
         root.append(columns)
       }
-      columns.children[b.side===1?1:0].append(el)
+      columns.children[clamp(b.side||0,0,columns.children.length-1)].append(el)
     }else{group=null;columns=null;root.append(el)}
   })
   return root
@@ -842,7 +914,7 @@ export function coverView(p,mini=false){
 function backlinks(p){
   return pages(S.doc).filter(other=>{
     if(other.id===p.id)return false
-    if(other.blocks.some(b=>b.page===p.id||b.html?.includes('#/'+p.id)))return true
+    if(other.blocks.some(b=>b.page===p.id||b.html?.includes('#/'+p.id)||b.html?.includes('data-ref="'+p.id+'"')))return true
     return S.doc.dbs[other.db]?.columns.some(c=>c.type==='relation'&&other.props[c.id]?.includes(p.id))
   })
 }
@@ -955,7 +1027,7 @@ export function documentView(p,peek=false){
 export function setupEditor(){
   setupRich()
   setupSelection()
-  Object.assign(S,{convert,blockMenu,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions,templates:templateGallery})
+  Object.assign(S,{convert,convertBlocks,turnBlocksType,moveBlocks,blockMenu,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions,templates:templateGallery})
   document.addEventListener('paste',e=>{
     if(e.defaultPrevented||(e.target as any).closest('input,textarea,[contenteditable],#dialog,#pop,.db-cell')||!e.clipboardData?.files?.length)return
     const p=editing()

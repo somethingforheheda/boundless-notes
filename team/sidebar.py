@@ -11,7 +11,7 @@ def upcoming(scope):
     if scope.u.public:
         return []
     rows = scope.db.execute(
-        """SELECT pid, due, msg FROM inbox
+        """SELECT id, pid, due, msg FROM inbox
            WHERE user=? AND kind='reminder' AND archived=0 AND due>? ORDER BY due LIMIT 100""",
         (scope.u.id, now()),
     )

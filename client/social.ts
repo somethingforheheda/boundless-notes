@@ -164,15 +164,40 @@ export async function inbox() {
 export function reminder(p: Page) {
   const due = h('input', { class: 'input', type: 'datetime-local' }),
     text = elText('', '提醒内容', 3)
-  const d = new Date(Date.now() + 3600000)
-  due.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  const toLocal = (dt: Date) => new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  const setDate = (dt: Date) => {
+    due.value = toLocal(dt)
+  }
+  setDate(new Date(Date.now() + 3600000))
+  const atHour = (daysAhead: number, hour: number) => {
+    const dt = new Date()
+    dt.setDate(dt.getDate() + daysAhead)
+    dt.setHours(hour, 0, 0, 0)
+    if (dt.getTime() <= Date.now()) dt.setDate(dt.getDate() + 1)
+    return dt
+  }
+  const nextMonday = () => {
+    const dt = new Date()
+    const diff = ((8 - dt.getDay()) % 7) || 7
+    dt.setDate(dt.getDate() + diff)
+    dt.setHours(9, 0, 0, 0)
+    return dt
+  }
+  const presets = div(
+    'cluster',
+    btn(null, '1 小时后', () => setDate(new Date(Date.now() + 3600000)), 'btn small border'),
+    btn(null, '今天 18:00', () => setDate(atHour(0, 18)), 'btn small border'),
+    btn(null, '明天 9:00', () => setDate(atHour(1, 9)), 'btn small border'),
+    btn(null, '下周一 9:00', () => setDate(nextMonday()), 'btn small border'),
+  )
   box(
     '提醒我',
-    [due, text, sub('到时会出现在收件箱中。')],
+    [presets, due, text, sub('到时会出现在收件箱中，也可在侧边栏「日程」查看或取消。')],
     action('设置提醒', async () => {
       if (!(Date.parse(due.value) > Date.now())) throw Error('请选择将来的时间')
       await send('reminder', { page: p.id, due: Date.parse(due.value), text: text.value || title(p) })
       closeModal()
+      await refresh()
       toast('提醒已设置')
     }),
   )

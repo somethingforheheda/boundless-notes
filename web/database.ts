@@ -100,14 +100,18 @@ function updateSelected(ctx){
   bar.replaceChildren()
   if(!picked.length)return
   const available=picked.filter(x=>!x.locked)
+  const editPropBtn=btn('pen',L('编辑属性','Edit property'),(e,t)=>{
+    const r=pos(t)
+    if(!available.length)return toast(L('所选记录已锁定','Selected records are locked'))
+    pop(r,[label(L('为选中的行设置属性','Set a property for selected rows')),ctx.db.columns.filter(c=>!readOnly.includes(c.type)&&c.type!=='title'&&!S.team?.columnLocked(ctx,c)).map(c=>item(typeIcon(c),c.name,()=>editCell(ctx,available,c,r)))])
+  },'btn small')
+  editPropBtn.disabled=!available.length
+  const copyBtn=ib('code',L('复制表格内容','Copy cells'),()=>copyText(delimited(picked.map(rec=>ctx.cols.map(c=>display(S.doc,rec,c))),'	')),'',16)
+  const trashBtn=!S.team?.public?ib('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,available),'',16):null
+  if(trashBtn)trashBtn.disabled=!available.length
   bar.append(div('bulk-bar',span('bulk-count',L('已选 ','')+picked.length+L(' 条',' selected')),
-    btn('pen',L('编辑属性','Edit property'),(e,t)=>{
-      const r=pos(t)
-      if(!available.length)return
-      pop(r,[label(L('为选中的行设置属性','Set a property for selected rows')),ctx.db.columns.filter(c=>!readOnly.includes(c.type)&&c.type!=='title'&&!S.team?.columnLocked(ctx,c)).map(c=>item(typeIcon(c),c.name,()=>editCell(ctx,available,c,r)))])
-    },'btn small'),ib('duplicate',L('复制所选行','Duplicate selected'),()=>duplicateRows(ctx,picked),'',16),
-    !S.team?.public?ib('trash',L('移到回收站','Move to trash'),()=>removeRows(ctx,available),'',16):null,
-    ib('x',L('取消选择','Deselect'),()=>{set.clear();updateSelected(ctx)},'',16)))
+    editPropBtn,copyBtn,ib('duplicate',L('复制所选行','Duplicate selected'),()=>duplicateRows(ctx,picked),'',16),
+    trashBtn,ib('x',L('取消选择','Deselect'),()=>{set.clear();updateSelected(ctx)},'',16)))
 }
 function duplicateRows(ctx,rows){
   if(ctx.locked)return

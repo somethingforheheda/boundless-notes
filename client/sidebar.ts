@@ -9,7 +9,7 @@ import {
 import { send, type Block, type Data, type Page, type Space } from './net'
 import { clean, write } from './widgets'
 import { members, share, makePrivate } from './members'
-import { inbox, reminder, unread } from './social'
+import { inbox, reminder, unread, refresh as refreshSocial } from './social'
 import { cfg } from './ai-config'
 import './sidebar.css'
 
@@ -536,8 +536,30 @@ function sectionData(key: string, nav: Navigation, options: Options): Section | 
     case 'upcoming':
       section.add = setReminder
       section.entries = (state.upcoming || []).filter((a: Data) => a.due > Date.now() && !trashed(S.doc, S.doc.pages[a.pid]))
-        .map((a: Data) => () => btn('clock', div('bl-agenda-copy', div('truncate', a.msg || title(S.doc.pages[a.pid])),
-          div('truncate', prettyTime(a.due, true))), () => S.navigate(S.doc.pages[a.pid]), 'nav-btn bl-agenda-row'))
+        .map((a: Data) => () => {
+          const cancel = async () => {
+            if (!a.id) return
+            try {
+              await send('inbox', { id: a.id, archive: true })
+              await refreshSocial()
+              toast('已取消提醒')
+            } catch (err) {
+              fail(err)
+            }
+          }
+          const openBtn = btn('clock', div('bl-agenda-copy', div('truncate', a.msg || title(S.doc.pages[a.pid])),
+            div('truncate', prettyTime(a.due, true))), () => S.navigate(S.doc.pages[a.pid]), 'nav-btn bl-agenda-row')
+          const wrap = div('bl-agenda-item', openBtn,
+            a.id ? ib('x', '取消提醒', () => void cancel(), 'tiny bl-agenda-cancel', 14) : null)
+          wrap.oncontextmenu = (e: MouseEvent) => {
+            stop(e)
+            pop(e, [
+              item('arrowUpRight', '打开页面', () => S.navigate(S.doc.pages[a.pid])),
+              a.id ? item('trash', '取消提醒', () => void cancel(), null, 'danger') : null,
+            ], { width: 170 })
+          }
+          return wrap
+        })
       section.empty = '在当前页面添加提醒'
       break
     case 'meetings':

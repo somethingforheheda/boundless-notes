@@ -86,6 +86,7 @@
 .bookmark-title{font-size:15px;font-weight:520}.toc{display:flex;flex-direction:column;gap:3px;font-size:14px;padding:6px 0;color:var(--muted)}
 .toc-row{text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:3px;padding:3px 6px;border-radius:4px}
 .columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:50px;align-items:start}
+.columns.columns-3{grid-template-columns:repeat(3,minmax(0,1fr));gap:32px}
 .column{min-width:0;padding-bottom:14px}
 .column .b-database,.b-database .b-database{width:auto!important}
 .column-layout .b-callout.bg-mark{border-radius:10px;margin-inline:0}

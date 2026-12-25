@@ -123,8 +123,26 @@
 .bl-side-utility .bl-customize {
   color: var(--muted);
 }
+.bl-agenda-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
 .bl-agenda-row {
+  flex: 1;
+  min-width: 0;
   height: 44px;
+  padding-right: 28px;
+}
+.bl-agenda-cancel {
+  position: absolute;
+  right: 4px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.bl-agenda-item:hover .bl-agenda-cancel,
+.bl-agenda-item:focus-within .bl-agenda-cancel {
+  opacity: 1;
 }
 .bl-agenda-copy {
   min-width: 0;

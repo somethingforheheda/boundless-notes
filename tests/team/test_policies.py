@@ -1,6 +1,7 @@
 """Functional isolation checks using disposable sample data."""
 
 import hashlib
+import time
 
 from conftest import add, commit, post, public
 
@@ -702,3 +703,18 @@ def test_notification_preferences_and_archive_read(server):
         dict(id="home", name="主页", shortcuts=["add", "templates"], sections=["recent"], options={})
     ])
     assert "templates" in saved["tabs"][0]["shortcuts"]
+
+
+def test_upcoming_reminder_returns_id_and_can_be_cancelled(server):
+    _app, owner, _ = server
+    snap = post(owner, "sync")
+    pid = snap["doc"]["home"]
+    future = int(time.time() * 1000) + 3600_000
+    post(owner, "reminder", page=pid, due=future, text="验收提醒事项")
+    feed1 = post(owner, "feed")
+    items = [x for x in feed1["upcoming"] if x["msg"] == "验收提醒事项"]
+    assert len(items) == 1
+    assert items[0].get("id"), "upcoming reminder must expose id for cancellation"
+    post(owner, "inbox", id=items[0]["id"], archive=True)
+    feed2 = post(owner, "feed")
+    assert not [x for x in feed2["upcoming"] if x.get("id") == items[0]["id"]]

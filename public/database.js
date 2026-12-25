@@ -104,16 +104,22 @@ function updateSelected(ctx) {
   bar.replaceChildren();
   if (!picked.length) return;
   const available = picked.filter((x) => !x.locked);
+  const editPropBtn = btn("pen", L("\u7F16\u8F91\u5C5E\u6027", "Edit property"), (e, t) => {
+    const r = pos(t);
+    if (!available.length) return toast(L("\u6240\u9009\u8BB0\u5F55\u5DF2\u9501\u5B9A", "Selected records are locked"));
+    pop(r, [label(L("\u4E3A\u9009\u4E2D\u7684\u884C\u8BBE\u7F6E\u5C5E\u6027", "Set a property for selected rows")), ctx.db.columns.filter((c) => !readOnly.includes(c.type) && c.type !== "title" && !S.team?.columnLocked(ctx, c)).map((c) => item(typeIcon(c), c.name, () => editCell(ctx, available, c, r)))]);
+  }, "btn small");
+  editPropBtn.disabled = !available.length;
+  const copyBtn = ib("code", L("\u590D\u5236\u8868\u683C\u5185\u5BB9", "Copy cells"), () => copyText(delimited(picked.map((rec) => ctx.cols.map((c) => display(S.doc, rec, c))), "	")), "", 16);
+  const trashBtn = !S.team?.public ? ib("trash", L("\u79FB\u5230\u56DE\u6536\u7AD9", "Move to trash"), () => removeRows(ctx, available), "", 16) : null;
+  if (trashBtn) trashBtn.disabled = !available.length;
   bar.append(div(
     "bulk-bar",
     span("bulk-count", L("\u5DF2\u9009 ", "") + picked.length + L(" \u6761", " selected")),
-    btn("pen", L("\u7F16\u8F91\u5C5E\u6027", "Edit property"), (e, t) => {
-      const r = pos(t);
-      if (!available.length) return;
-      pop(r, [label(L("\u4E3A\u9009\u4E2D\u7684\u884C\u8BBE\u7F6E\u5C5E\u6027", "Set a property for selected rows")), ctx.db.columns.filter((c) => !readOnly.includes(c.type) && c.type !== "title" && !S.team?.columnLocked(ctx, c)).map((c) => item(typeIcon(c), c.name, () => editCell(ctx, available, c, r)))]);
-    }, "btn small"),
+    editPropBtn,
+    copyBtn,
     ib("duplicate", L("\u590D\u5236\u6240\u9009\u884C", "Duplicate selected"), () => duplicateRows(ctx, picked), "", 16),
-    !S.team?.public ? ib("trash", L("\u79FB\u5230\u56DE\u6536\u7AD9", "Move to trash"), () => removeRows(ctx, available), "", 16) : null,
+    trashBtn,
     ib("x", L("\u53D6\u6D88\u9009\u62E9", "Deselect"), () => {
       set.clear();
       updateSelected(ctx);

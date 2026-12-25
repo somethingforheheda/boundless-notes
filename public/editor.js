@@ -1,7 +1,7 @@
 // Auto-generated from web/editor.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, typing, title, editing, locationFor, pageURL} from './state.js'
-import {workspaceName, newPage, block, pages, ancestors, trashed, copyPage, newView, createDB, col, layouts, sourceBlock, dayKey, uid, clone, clamp, safeURL, colors} from './model.js'
-import {$, $$, h, div, span, grow, append, btn, ib, icon, input, toggle, label, item, line, note, checkbox, pageIcon, pop, submenu, closeFlyout, hasPop, dismiss, pos, modal, modalHead, closeModal, promptText, copyText, tip, L, pref, preferences, stop, prettyTime} from './ui.js'
+import {workspaceName, newPage, block, blockTrees, pages, ancestors, trashed, copyPage, newView, createDB, col, layouts, sourceBlock, dayKey, uid, clone, clamp, safeURL, colors} from './model.js'
+import {$, $$, h, div, span, grow, append, btn, ib, icon, input, toggle, label, item, line, note, checkbox, pageIcon, pop, submenu, closeFlyout, hasPop, dismiss, pos, modal, modalHead, closeModal, promptText, copyText, toast, tip, L, pref, preferences, stop, prettyTime} from './ui.js'
 import {cleanHTML, fillRich, plain, textHTML, saveRange, restoreRange, insertRich, wrapRange, splitAt, caret, offsetOf, parseMarkdown, colorList, linkPrompt, setupRich} from './rich.js'
 import {simpleTable, simpleData} from './simple.js'
 import {parseDelimited} from './model.js'
@@ -41,7 +41,8 @@ const blockTypes = {
   code: ["code", "\u4EE3\u7801", "Code", "\u63D2\u5165\u7B49\u5BBD\u4EE3\u7801\u5757", "code"],
   link: ["arrowUpRight", "\u94FE\u63A5\u5230\u9875\u9762", "Link to page", "\u5F15\u7528\u5DE5\u4F5C\u533A\u4E2D\u7684\u9875\u9762", "link to page"],
   toc: ["list", "\u76EE\u5F55", "Table of contents", "\u81EA\u52A8\u6536\u96C6\u5F53\u524D\u9875\u6807\u9898", "toc"],
-  columns: ["panel", "\u4E24\u680F", "2 columns", "\u5E76\u6392\u6392\u7248", "columns \u5206\u680F"],
+  columns: ["panel", "\u4E24\u680F", "2 columns", "\u5E76\u6392\u6392\u7248", "columns 2col \u4E24\u680F \u5206\u680F"],
+  columns3: ["panel", "\u4E09\u680F", "3 columns", "\u4E09\u5217\u5E76\u6392\u6392\u7248", "columns3 3col \u4E09\u680F \u5206\u680F"],
   date: ["calendar", "\u4ECA\u5929\u7684\u65E5\u671F", "Today", "\u63D2\u5165\u4ECA\u5929\u7684\u65E5\u671F", "today \u4ECA\u5929"]
 };
 const richTypes = ["text", "h1", "h2", "h3", "todo", "bullet", "number", "toggle", "quote", "callout", "code"];
@@ -114,27 +115,73 @@ function duplicateBlock(p, b) {
   }, true, p);
   focusBlock(p, copy);
 }
-function moveBlock(p, b) {
-  if (!blockEditable(p, b)) return;
-  const canMoveTo = (dest) => dest && S.doc.pages[dest.id] === dest && !dest.locked && !dest.database && dest.id !== p.id && (!S.team || S.team.canEdit(dest)) && !ancestors(S.doc, dest.id).some((x) => subtree(p, b).some((y) => y.type === "page" && y.page === x.id || y.type === "database" && !y.linked && y.db === x.db));
+function moveBlocks(p, roots) {
+  const list = roots.filter((b) => blockEditable(p, b));
+  if (!list.length) return;
+  const run = blockTrees(p.blocks, list);
+  const canMoveTo = (dest) => dest && S.doc.pages[dest.id] === dest && !dest.locked && !dest.database && dest.id !== p.id && (!S.team || S.team.canEdit(dest)) && !ancestors(S.doc, dest.id).some((x) => run.some((y) => y.type === "page" && y.page === x.id || y.type === "database" && !y.linked && y.db === x.db));
   S.pickPage(L("\u79FB\u52A8\u5230", "Move to"), (dest) => {
-    if (!blockEditable(p, b) || !canMoveTo(dest)) return;
+    const liveRoots = roots.filter((b) => blockEditable(p, b));
+    if (!liveRoots.length || !canMoveTo(dest)) return;
+    const liveRun = blockTrees(p.blocks, liveRoots), picked = new Set(liveRun);
+    S.releaseBlocks?.();
     change(title(dest), () => {
-      const run = subtree(p, b);
-      p.blocks.splice(p.blocks.indexOf(b), run.length);
+      p.blocks = p.blocks.filter((x) => !picked.has(x));
       if (!p.blocks.length) p.blocks.push(block());
-      for (const x of run) {
+      for (const x of liveRun) {
+        delete x.columns;
+        delete x.side;
         if (x.type === "page" && S.doc.pages[x.page]) S.doc.pages[x.page].parent = dest.id;
         if (x.type === "database" && !x.linked) {
           const db = S.doc.dbs[x.db];
-          for (const id of [...db.order, ...db.templates]) if (S.doc.pages[id]?.parent === db.page) S.doc.pages[id].parent = dest.id;
-          db.page = dest.id;
+          if (db) {
+            for (const id of [...db.order, ...db.templates]) if (S.doc.pages[id]?.parent === db.page) S.doc.pages[id].parent = dest.id;
+            db.page = dest.id;
+          }
         }
       }
-      dest.blocks.push(...run);
+      dest.blocks.push(...liveRun);
       p.updated = Date.now();
     }, true, dest);
+    toast(L("\u5DF2\u79FB\u52A8\u5230\u300C", "Moved to \u201C") + title(dest) + L("\u300D", "\u201D"), L("\u6253\u5F00", "Open"), () => S.navigate(dest));
   }, canMoveTo);
+}
+function moveBlock(p, b) {
+  moveBlocks(p, [b]);
+}
+function turnIntoPage(p, b) {
+  if (!blockEditable(p, b) || !richTypes.includes(b.type)) return;
+  if (S.team && !S.team.canNew(p)) return;
+  const run = subtree(p, b);
+  const baseDepth = b.depth || 0;
+  const child = newPage(plain(b.html).trim(), p.id);
+  if (pref.defaultFull) child.full = true;
+  if (pref.defaultSmall) child.small = true;
+  const nested = run.slice(1);
+  change(L("\u8F6C\u6362\u4E3A\u5B50\u9875\u9762", "Turn into page"), () => {
+    S.doc.pages[child.id] = child;
+    if (nested.length) {
+      child.blocks = nested.map((x) => {
+        const copy = { ...x, depth: Math.max(0, (x.depth || 0) - baseDepth - 1) };
+        delete copy.columns;
+        delete copy.side;
+        if (copy.type === "page" && S.doc.pages[copy.page]) S.doc.pages[copy.page].parent = child.id;
+        if (copy.type === "database" && !copy.linked && S.doc.dbs[copy.db]) {
+          const db = S.doc.dbs[copy.db];
+          for (const id of [...db.order, ...db.templates]) if (S.doc.pages[id]?.parent === db.page) S.doc.pages[id].parent = child.id;
+          db.page = child.id;
+        }
+        return copy;
+      });
+    }
+    const linkBlock = block("page", "", { page: child.id, depth: baseDepth, ...b.columns ? { columns: b.columns, side: b.side } : {} });
+    p.blocks.splice(p.blocks.indexOf(b), run.length, linkBlock);
+    if (!pref.open.includes(p.id)) {
+      pref.open.push(p.id);
+      preferences();
+    }
+  }, true, p);
+  toast(L("\u5DF2\u8F6C\u6362\u4E3A\u5B50\u9875\u9762", "Turned into page"), L("\u6253\u5F00", "Open"), () => S.navigate(child, { focus: true }));
 }
 function asType(p, b, type) {
   if (!richTypes.includes(type) || b.type === type || !blockEditable(p, b)) return;
@@ -145,14 +192,38 @@ function asType(p, b, type) {
   }, true, p);
   focusBlock(p, b);
 }
+function turnBlocksType(p, items, type) {
+  if (!richTypes.includes(type)) return;
+  const targets = items.filter((b) => blockEditable(p, b) && richTypes.includes(b.type) && b.type !== type);
+  if (!targets.length) return;
+  change(title(p), () => {
+    for (const b of targets) {
+      b.type = type;
+      if (type === "todo") b.checked = false;
+      if (type === "callout") b.emoji = b.emoji || "\u{1F4A1}";
+    }
+  }, true, p);
+}
 function typeActions(p, b) {
-  return richTypes.map((type) => {
-    const [ic, zh, en] = blockTypes[type];
-    return item(ic, L(zh, en), () => asType(p, b, type), b.type === type ? icon("check", 16) : null);
-  });
+  return [
+    ...richTypes.map((type) => {
+      const [ic, zh, en] = blockTypes[type];
+      return item(ic, L(zh, en), () => asType(p, b, type), b.type === type ? icon("check", 16) : null);
+    }),
+    ...!S.team || !S.team.public ? [line(), item("addPage", L("\u5B50\u9875\u9762", "Page"), () => turnIntoPage(p, b), "\u2318 \u2325 9")] : []
+  ];
 }
 function convert(p, b, target) {
-  pop(target, [label(L("\u8F6C\u6362\u4E3A", "Turn into")), typeActions(p, b)], { width: 212 });
+  pop(target, [label(L("\u8F6C\u6362\u4E3A", "Turn into")), typeActions(p, b)], { width: 228 });
+}
+function convertBlocks(p, items, target) {
+  const rich = items.filter((b) => richTypes.includes(b.type));
+  if (!rich.length) return;
+  const uniform = rich.every((b) => b.type === rich[0].type) ? rich[0].type : "";
+  pop(target, [label(L("\u6279\u91CF\u8F6C\u6362\u4E3A", "Turn into")), ...richTypes.map((type) => {
+    const [ic, zh, en] = blockTypes[type];
+    return item(ic, L(zh, en), () => turnBlocksType(p, items, type), uniform === type ? icon("check", 16) : null);
+  })], { width: 218, above: true, sheet: true });
 }
 function blockMenu(p, b, target, options = {}) {
   const editable2 = blockEditable(p, b);
@@ -186,7 +257,10 @@ function blockMenu(p, b, target, options = {}) {
     S.store.private ? item("id", L("\u590D\u5236\u5185\u5BB9\u5757 ID", "Copy block ID"), () => copyText(b.id)) : null,
     editable2 && b.columns ? item("text", L("\u53D6\u6D88\u5206\u680F", "Remove columns"), () => {
       if (blockEditable(p, b)) change(title(p), () => {
-        for (const x of p.blocks) if (x.columns === b.columns) delete x.columns;
+        for (const x of p.blocks) if (x.columns === b.columns) {
+          delete x.columns;
+          delete x.side;
+        }
       }, true, p);
     }) : null
   ].filter(Boolean);
@@ -326,13 +400,14 @@ function insertKind(p, b, type, opts = {}) {
     S.navigate(child, { focus: true });
     return;
   }
-  if (type === "columns") {
-    const group = uid(), left = block("text", "", { columns: group, side: 0 }), right = block("text", "", { columns: group, side: 1 });
+  if (type === "columns" || type === "columns3") {
+    const count = type === "columns3" ? 3 : 2;
+    const group = uid(), created = Array.from({ length: count }, (_, side) => block("text", "", { columns: group, side }));
     change(title(p), () => {
       const replace = opts.replace || !b.html && b.type === "text" && !opts.below;
-      p.blocks.splice(p.blocks.indexOf(b) + Number(!replace), Number(replace), left, right);
+      p.blocks.splice(p.blocks.indexOf(b) + Number(!replace), Number(replace), ...created);
     }, true, p);
-    focusBlock(p, left);
+    focusBlock(p, created[0]);
     return;
   }
   if (type === "bookmark" && !opts.url) {
@@ -560,11 +635,10 @@ function blockKey(e, p, b, el) {
   }
   if (mod && e.altKey && /^Digit[0-9]$/.test(e.code)) {
     const type = ["text", "h1", "h2", "h3", "todo", "bullet", "number", "toggle", "code", "page"][Number(e.code.at(-1))];
-    if (type !== "page") {
-      stop(e);
-      asType(p, b, type);
-      return;
-    }
+    stop(e);
+    if (type === "page") turnIntoPage(p, b);
+    else asType(p, b, type);
+    return;
   }
   if (key === " " && b.type === "text" && collapsed && offset === text.length) {
     const kind = { "#": "h1", "##": "h2", "###": "h3", "-": "bullet", "*": "bullet", "+": "bullet", "1.": "number", "1)": "number", "[]": "todo", "[ ]": "todo", "[x]": "todo", ">": "toggle", '"': "quote", "|": "quote", "\uFF01": "callout", "!": "callout" }[text];
@@ -944,14 +1018,17 @@ function renderBlocks(p) {
     if (b.columns) {
       if (group !== b.columns) {
         group = b.columns;
-        columns = div("columns", div("column"), div("column"));
-        if (Number.isFinite(b.columnRatio)) {
+        let maxSide = 1;
+        for (let j = i; j < p.blocks.length && p.blocks[j].columns === group; j++) maxSide = Math.max(maxSide, p.blocks[j].side || 0);
+        const count = Math.min(3, Math.max(2, maxSide + 1));
+        columns = div("columns" + (count === 3 ? " columns-3" : ""), ...Array.from({ length: count }, () => div("column")));
+        if (count === 2 && Number.isFinite(b.columnRatio)) {
           const ratio = Math.min(80, Math.max(20, b.columnRatio));
           columns.style.gridTemplateColumns = "minmax(0," + ratio + "fr) minmax(0," + (100 - ratio) + "fr)";
         }
         root.append(columns);
       }
-      columns.children[b.side === 1 ? 1 : 0].append(el);
+      columns.children[clamp(b.side || 0, 0, columns.children.length - 1)].append(el);
     } else {
       group = null;
       columns = null;
@@ -1133,7 +1210,7 @@ function coverView(p, mini = false) {
 function backlinks(p) {
   return pages(S.doc).filter((other) => {
     if (other.id === p.id) return false;
-    if (other.blocks.some((b) => b.page === p.id || b.html?.includes("#/" + p.id))) return true;
+    if (other.blocks.some((b) => b.page === p.id || b.html?.includes("#/" + p.id) || b.html?.includes('data-ref="' + p.id + '"'))) return true;
     return S.doc.dbs[other.db]?.columns.some((c) => c.type === "relation" && other.props[c.id]?.includes(p.id));
   });
 }
@@ -1297,7 +1374,7 @@ function documentView(p, peek = false) {
 function setupEditor() {
   setupRich();
   setupSelection();
-  Object.assign(S, { convert, blockMenu, insertKind, removeBlock, duplicateBlock, cloneBlocks, emoji, emojiPicker, comments, focusBlock, coverView, jumpTo, configureView, mobilePageActions, templates: templateGallery });
+  Object.assign(S, { convert, convertBlocks, turnBlocksType, moveBlocks, blockMenu, insertKind, removeBlock, duplicateBlock, cloneBlocks, emoji, emojiPicker, comments, focusBlock, coverView, jumpTo, configureView, mobilePageActions, templates: templateGallery });
   document.addEventListener("paste", (e) => {
     if (e.defaultPrevented || e.target.closest("input,textarea,[contenteditable],#dialog,#pop,.db-cell") || !e.clipboardData?.files?.length) return;
     const p = editing();

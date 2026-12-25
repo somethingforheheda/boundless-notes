@@ -134,6 +134,8 @@ export function selectBlocks(p,first,last=first,ids=null){
       },'btn small','在右侧询问这些区块',16),
       ib('bulb','就地编辑所选文字',()=>S.team.ai.multi(p,items)),
     ]:null,
+    p.locked||!items.some(b=>['text','h1','h2','h3','todo','bullet','number','toggle','quote','callout','code'].includes(b.type))?null:ib('refresh',L('转换为','Turn into'),(e,t)=>S.convertBlocks?.(p,items,t)),
+    p.locked?null:ib('corner',L('移动到','Move to'),()=>S.moveBlocks?.(p,items)),
     p.locked?null:ib('duplicate',L('创建副本','Duplicate'),()=>run(p,items,'duplicate')),
     ib('code',L('复制为 Markdown','Copy as Markdown'),()=>run(p,items,'copy')),
     p.locked?null:[ib('palette',L('颜色','Color'),(e,t)=>{
@@ -167,6 +169,10 @@ function editSelection(e){
   if(key==='Escape'){stop(e);release();return}
   if(key==='Enter'){stop(e);release();S.focusBlock(p,items[0]);return}
   if(mod&&key.toLowerCase()==='a'){stop(e);selectBlocks(p,p.blocks[0],p.blocks.at(-1));return}
+  if(mod&&e.altKey&&/^Digit[0-8]$/.test(e.code)&&!p.locked){
+    const type=['text','h1','h2','h3','todo','bullet','number','toggle','code'][Number(e.code.at(-1))]
+    stop(e);S.turnBlocksType?.(p,items,type);return
+  }
   if(mod&&key.toLowerCase()==='d'){stop(e);run(p,items,'duplicate');return}
   if(mod&&key.toLowerCase()==='z'){release();return}
   if(['Delete','Backspace'].includes(key)){stop(e);run(p,items,'delete');return}

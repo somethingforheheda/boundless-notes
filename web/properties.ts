@@ -173,26 +173,36 @@ function tagsPicker(ctx,rows,c,target,initial=''){
 function relationPicker(ctx,rows,c,target){
   const r=pos(target),dest=S.doc.dbs[c.target]
   if(!dest)return toast(L('请在属性设置中选择目标数据库。','Choose a database in property settings.'))
-  const list=div('menu-scroll'),query=input('',L('搜索或新建页面…','Search or create page…'),draw)
+  const canCreateInDest=!dest.locked&&!S.doc.pages[dest.page]?.locked&&(!S.team||(S.team.info?.dbRoles?.[dest.id]??5)>=3)
+  const list=div('menu-scroll'),query=input('',L('搜索或新建页面…','Search or create page…'),draw,{onkeydown:e=>{
+    if(e.key==='Enter'&&!e.isComposing){stop(e);($('.current',list)||$('.item',list))?.click()}
+  }})
   function draw(){
     const selected=cell(S.doc,rows[0],c)
+    const term=query.value.trim()
     list.replaceChildren(label(dest.title||title(S.doc.pages[dest.page])))
     for(const id of dest.order){
       const p=S.doc.pages[id]
-      if(trashed(S.doc,p)||!title(p).toLowerCase().includes(query.value.toLowerCase()))continue
+      if(trashed(S.doc,p)||!title(p).toLowerCase().includes(term.toLowerCase()))continue
       list.append(item(pageIcon(p),title(p),()=>{
         const next=selected.includes(id)?selected.filter(x=>x!==id):c.single?[id]:[...selected,id]
         commit(ctx,rows,c,next)
-        if(c.single)dismiss();else draw()
+        if(c.single)dismiss();else{query.value='';draw();query.focus()}
       },selected.includes(id)?icon('check',15):null,'keep'))
     }
-    if(query.value.trim()&&!dest.locked&&!S.doc.pages[dest.page]?.locked)list.append(item('plus',L('新建 ','Create ')+query.value.trim(),()=>{
+    if(term&&canCreateInDest)list.append(item('plus',L('新建 ','Create ')+term,()=>{
       viewChange(ctx,()=>{
-        const p=row(S.doc,dest,query.value.trim())
-        for(const target of rows)setCell(S.doc,target,c,c.single?[p.id]:[...selected,p.id])
+        const p=row(S.doc,dest,term)
+        for(const rec of rows){
+          if(rec.locked)continue
+          const existing=cell(S.doc,rec,c)||[]
+          setCell(S.doc,rec,c,c.single?[p.id]:[...new Set([...existing,p.id])])
+        }
       })
-    }))
+      if(c.single)dismiss();else{query.value='';draw();query.focus()}
+    },null,'keep'))
     if(selected.length)list.append(item('x',L('清除关联','Clear relations'),()=>commit(ctx,rows,c,[])))
+    $('.item',list)?.classList.add('current')
   }
   draw();pop(r,[div('pad',query),list],{over:true,width:310,focus:query,active:true,sheet:true})
 }
@@ -218,7 +228,7 @@ function datePicker(ctx,rows,c,target){
   const dates=div('date-inputs'),cal=div('date-grid'),header=div('date-head')
   function update(){
     dates.replaceChildren()
-    const props={type:timed?'datetime-local':'date'}
+    const props={type:timed?'datetime-local':'date',onkeydown:e=>{if(e.key==='Enter'&&!e.isComposing){stop(e);dismiss()}}}
     const a=input(start,'',v=>{start=v;modified=true;draw()},props)
     a.onfocus=()=>endpoint=0;dates.append(a)
     if(range){
