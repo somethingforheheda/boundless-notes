@@ -889,6 +889,7 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
       subtitle: '将 Markdown、CSV、Notion 压缩包或备份导入工作空间',
       glyph: 'upload',
       keywords: '导入 notion markdown csv zip 备份 import',
+      visible: () => !!t.info.canCreate,
     },
     {
       id: 'AI 与模型',
@@ -960,6 +961,7 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
   })
 
   function drawNav() {
+    for (const e of entries) if (e.isProfile) e.title = t.info.user.name
     const q = searchInput.value.trim().toLowerCase()
     const visible = q
       ? entries.filter(

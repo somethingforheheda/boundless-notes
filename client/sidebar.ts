@@ -110,18 +110,24 @@ async function save(tabs: Tab[]) {
   try {
     while (pending) {
       const next: Tab[] = pending
-      const base = draft ? version : S.team.info.sidebar?.version || 0
+      const base = draft ? Math.max(version, S.team.info.sidebar?.version || 0) : S.team.info.sidebar?.version || 0
       const saved = await send<Layout>('sidebar-save', { version: base, tabs: next })
       S.team.info.sidebar = saved
+      version = saved.version
       if (next === pending) pending = undefined
       if (next === draft) {
         draft = undefined
         dirty = false
       }
     }
-  } catch (error) {
+  } catch (error: any) {
     pending = undefined
     redraw = true
+    if (error?.status === 409) {
+      void S.team.refresh().then(() => {
+        version = Math.max(version, S.team.info.sidebar?.version || 0)
+      })
+    }
     fail(error)
   } finally {
     saving = false
@@ -291,7 +297,7 @@ function positionMenu(group: Group, key: string, tab: Tab) {
 }
 function sectionMenu(target: HTMLElement, tab: Tab, key: string) {
   const options = tab.options[key] || {}
-  const set = (next: Options) => edit(tab => { tab.options[key] = { ...options, ...next } })
+  const set = (next: Options) => edit(t => { t.options[key] = { ...(t.options[key] || {}), ...next } })
   const checked = (on: boolean) => on ? icon('check', 15) : null
   const limit = options.limit ?? defaultSectionLimit(key)
   const count = submenu('hash', '显示', () =>
@@ -328,8 +334,9 @@ function grip(group: Group, key: string, name: string, tab: Tab) {
     let dest: HTMLElement | undefined
     const clear = () => {
       dest?.classList.remove('drop-before', 'drop-after')
+      dest = undefined
       row.classList.remove('bl-dragging')
-      handle.onpointermove = handle.onpointerup = handle.onlostpointercapture = null
+      handle.onpointermove = handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = null
     }
     handle.setPointerCapture(event.pointerId)
     handle.onpointermove = e => {
@@ -340,10 +347,12 @@ function grip(group: Group, key: string, name: string, tab: Tab) {
       dest = target && target.parentElement === list && target !== row ? target : undefined
       if (dest) dest.classList.add(tab[group].indexOf(dest.dataset.sortKey!) < tab[group].indexOf(key) ? 'drop-before' : 'drop-after')
     }
+    handle.onpointercancel = clear
     handle.onlostpointercapture = clear
     handle.onpointerup = () => {
+      const targetDest = dest
       clear()
-      if (dest) move(group, key, tab[group].indexOf(dest.dataset.sortKey!))
+      if (targetDest) move(group, key, tab[group].indexOf(targetDest.dataset.sortKey!))
     }
   }
   return handle

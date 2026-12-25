@@ -438,6 +438,13 @@ def details(s, site=None):
 def dispatch(site, r, m):
     cmd = m.get("action")
     need(isinstance(cmd, str), "无效操作", 422)
+    if cmd == "workspace-delete":
+        need(site.manager is not None)
+        with site.db() as db:
+            u = who(db, r)
+            need(not u.sid.startswith("api:") and not u.public)
+            wid, folder = site.manager.prepare_delete(site, db, u, m.get("confirm", ""))
+        return site.manager.finalize_delete(u, wid, folder)
     with site.db(cmd not in READ) as db:
         u = who(db, r)
         need(not u.sid.startswith("api:"))
@@ -468,9 +475,8 @@ def dispatch(site, r, m):
             return site.manager.delete(site, db, u, m.get("confirm", ""))
         if cmd == "portrait-save":
             res = save_portrait(db, u, m)
-            if site.manager is not None:
-                site.manager.sync_user_account(site, db, u, portrait_sync=True)
-            return dict(res, _profile=u.id)
+            synced = site.manager.sync_user_account(site, db, u, portrait_sync=True) if site.manager is not None else []
+            return dict(res, _profile=u.id, _synced=synced)
         if cmd == "portrait-photo":
             return read_photo(s, m)
         if cmd == "notify-prefs":
@@ -513,7 +519,7 @@ def dispatch(site, r, m):
                     snap.update(details(s, site))
                 return snap
             if site.workspace_id and site.manager and "name" in m.get("delta", {}):
-                site.manager.sync_name(site, m["delta"]["name"])
+                site.manager.sync_name(site, text(m["delta"]["name"], 100))
             site.trigger(db, u, cmd, m)
             updated = Scope(db, u)
             result = snapshot(updated, m.get("since", 0), m.get("access", 0)) | {"commit": result["rev"]}
@@ -550,9 +556,10 @@ def dispatch(site, r, m):
             return response
         if cmd in ADMIN:
             res = manage(db, u, "join" if cmd == "join-space" else cmd, m)
-            if cmd == "profile" and site.manager is not None:
+            if cmd == "profile":
                 new_name = db.execute("SELECT name FROM users WHERE id=?", (u.id,)).fetchone()[0]
-                site.manager.sync_user_account(site, db, u, name=new_name)
+                synced = site.manager.sync_user_account(site, db, u, name=new_name) if site.manager is not None else []
+                return dict(res, _synced=synced)
             return res
         if cmd == "members":
             return dict(
@@ -681,8 +688,7 @@ async def auth(site, r, m):
                 need(who(db, r).id == u.id)
                 db.execute("UPDATE users SET salt=?,verifier=?,scheme=? WHERE id=?", (*creds, u.id))
                 db.execute("DELETE FROM sessions WHERE user=?", (u.id,))
-                if site.manager is not None:
-                    site.manager.sync_user_account(site, db, u, creds=creds)
+                synced_pw = site.manager.sync_user_account(site, db, u, creds=creds) if site.manager is not None else []
                 session = issue(db, u.id, device)
         else:
             if cmd == "setup":
@@ -698,6 +704,10 @@ async def auth(site, r, m):
                     seed(db, u)
                 session = issue(db, key, device)
     site.live.broadcast()
+    if cmd == "password":
+        for target_site, _ in synced_pw:
+            if getattr(target_site, "live", None):
+                target_site.live.broadcast()
     res = JSONResponse({"ok": True})
     set_session(res, site, "", session, workspace_id(r))
     return res
@@ -853,15 +863,25 @@ async def api(r):
             res.delete_cookie(cookie(site, cookie_scope(ws, "")), path=cookie_path(ws, ""))
         site.live.broadcast()
         return res
+    synced_targets = data.pop("_synced", None) if isinstance(data, dict) else None
     if cmd not in READ and cmd not in ("mcp-connections","mcp-options","oauth-info","sidebar-save") and not data.get("duplicate"):
         if cmd == "portrait-save":
             site.live.refresh_portrait(data.pop("_profile"), data["portrait"])
+            for target_site, tid in synced_targets or ():
+                if getattr(target_site, "live", None):
+                    target_site.live.refresh_portrait(tid, data["portrait"])
         elif cmd in SOCIAL:
             site.live.broadcast("discussion")
             if cmd == "review" and msg.get("accept"):
                 site.live.broadcast()
         else:
             site.live.broadcast()
+            if cmd == "profile":
+                site.live.broadcast("portraits")
+                for target_site, _ in synced_targets or ():
+                    if getattr(target_site, "live", None):
+                        target_site.live.broadcast("portraits")
+                        target_site.live.broadcast()
             if cmd in ("workspace-create", "workspace-update", "workspace-delete") and site.primary is not site:
                 site.primary.live.broadcast()
     res = JSONResponse(data)

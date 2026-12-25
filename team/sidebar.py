@@ -1,5 +1,7 @@
 """Account-specific navigation. Pins refer only to pages the caller can see."""
 
+import copy
+
 from .core import dump, ident, load, need, now, text
 
 
@@ -22,6 +24,7 @@ def upcoming(scope):
 def visible_layout(scope, layout):
     if not layout:
         return None
+    layout = copy.deepcopy(layout)
 
     def visible(key):
         if not key.startswith(("page:", "view:")):

@@ -216,6 +216,8 @@ class WorkspaceManager:
         )
         self._wire(child, wid)
 
+        raw_prefs = load(creator["prefs"]) if creator["prefs"] else {}
+        portable_prefs = {k: raw_prefs[k] for k in ("portrait", "notify") if k in raw_prefs}
         with child.db(True) as cdb:
             cdb.execute(
                 "INSERT INTO users(id,username,name,kind,salt,verifier,scheme,disabled,prefs) VALUES(?,?,?,?,?,?,?,0,?)",
@@ -227,7 +229,7 @@ class WorkspaceManager:
                     creator["salt"],
                     creator["verifier"],
                     creator["scheme"],
-                    creator["prefs"],
+                    dump(portable_prefs),
                 ),
             )
             if portrait:
@@ -237,7 +239,7 @@ class WorkspaceManager:
                 )
             cdb.execute("INSERT OR REPLACE INTO meta VALUES('name',?)", (clean_name,))
             cdb.execute("INSERT OR REPLACE INTO meta VALUES('icon',?)", (clean_icon,))
-            prefs = load(creator["prefs"])
+            prefs = portable_prefs
             owner_actor = Actor(
                 creator["id"],
                 creator["name"],
@@ -313,6 +315,7 @@ class WorkspaceManager:
             except Problem:
                 continue
 
+        synced: list[tuple[Site, str]] = []
         for target in targets:
             with target.db(True) as tdb:
                 t_user = _find_user_row(tdb, u.id, uname)
@@ -321,11 +324,13 @@ class WorkspaceManager:
                 tid = t_user["id"]
                 if name is not None:
                     tdb.execute("UPDATE users SET name=? WHERE id=?", (name, tid))
+                    access_changed(tdb)
                 if creds is not None:
                     tdb.execute(
                         "UPDATE users SET salt=?,verifier=?,scheme=? WHERE id=?",
                         (*creds, tid),
                     )
+                    tdb.execute("DELETE FROM sessions WHERE user=?", (tid,))
                 if notify_prefs is not None or portrait_sync:
                     tprefs = load(t_user["prefs"]) if t_user["prefs"] else {}
                     if notify_prefs is not None:
@@ -343,12 +348,15 @@ class WorkspaceManager:
                         else:
                             tdb.execute("DELETE FROM portrait_images WHERE user=?", (tid,))
                     tdb.execute("UPDATE users SET prefs=? WHERE id=?", (dump(tprefs), tid))
+                synced.append((target, tid))
+        return synced
 
     def sync_name(self, site: Site, new_name: str):
         if not site.workspace_id:
             return
         with self.primary.db(True) as pdb:
             pdb.execute("UPDATE workspaces SET name=? WHERE id=?", (new_name, site.workspace_id))
+            access_changed(pdb)
 
     def update(self, site: Site, db, u: Actor, name=None, icon=None) -> dict:
         need(not u.public and u.admin, "仅管理员可修改工作空间设置", 403)
@@ -374,7 +382,7 @@ class WorkspaceManager:
             "icon": next_icon,
         }
 
-    def delete(self, site: Site, db, u: Actor, confirm_name: str) -> dict:
+    def prepare_delete(self, site: Site, db, u: Actor, confirm_name: str):
         wid = site.workspace_id
         need(bool(wid), "默认工作空间不可删除", 400)
         need(not u.public and u.kind == "owner", "仅工作空间所有者可删除工作空间", 403)
@@ -387,11 +395,18 @@ class WorkspaceManager:
         folder = (self.primary.root / "workspaces" / wid).resolve()
         parent = (self.primary.root / "workspaces").resolve()
         need(folder.parent == parent and not folder.is_symlink(), "无效的工作空间路径", 400)
+        return wid, folder
 
+    def finalize_delete(self, u: Actor, wid: str, folder) -> dict:
         with self.lock:
             self.sites.pop(wid, None)
         with self.primary.db(True) as pdb:
             pdb.execute("DELETE FROM workspaces WHERE id=?", (wid,))
+            access_changed(pdb)
             audit(pdb, u, "workspace-delete", wid)
         shutil.rmtree(folder, ignore_errors=True)
         return {"ok": True, "redirect": "/"}
+
+    def delete(self, site: Site, db, u: Actor, confirm_name: str) -> dict:
+        wid, folder = self.prepare_delete(site, db, u, confirm_name)
+        return self.finalize_delete(u, wid, folder)

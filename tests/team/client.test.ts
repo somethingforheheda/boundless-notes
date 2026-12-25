@@ -1351,3 +1351,14 @@ test('Iter 6 (Wave 13): privateCopy remaps relation view filters/colors, strips 
   softUndo(after2, before2, { dbs: { d2: null } }, () => true)
   assert.equal(before2.dbs.d2.removed, undefined)
 })
+
+test('Iter 7 (Wave 14): sidebar handles 409 version recovery, pointercancel & fresh options; settings hides import for guests & refreshes profile title', async () => {
+  const { readFileSync } = await import('node:fs')
+  const sbTs = readFileSync('client/sidebar.ts', 'utf8')
+  assert.match(sbTs, /Math\.max\(version, S\.team\.info\.sidebar\?\.version \|\| 0\)/)
+  assert.match(sbTs, /handle\.onpointercancel = clear/)
+  assert.match(sbTs, /t\.options\[key\] = \{ \.\.\.\(t\.options\[key\] \|\| \{\}\), \.\.\.next \}/)
+  const setTs = readFileSync('client/settings.ts', 'utf8')
+  assert.match(setTs, /id: '导入'[\s\S]{0,260}visible: \(\) => !!t\.info\.canCreate/)
+  assert.match(setTs, /if \(e\.isProfile\) e\.title = t\.info\.user\.name/)
+})

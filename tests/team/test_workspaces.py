@@ -265,3 +265,69 @@ def test_workspace_update_bumps_access_and_deleted_workspace_returns_html_404_an
     assert "text/html" in page_resp.headers.get("content-type", "")
     assert "返回默认工作空间" in page_resp.text
     assert 'href="/"' in page_resp.text
+
+
+def test_iter7_workspace_create_isolates_prefs_password_revokes_child_sessions_and_delete_bumps_primary_access(tmp_path):
+    from team.core import dump, load
+    from team.sidebar import visible_layout
+
+    site = Site(tmp_path / "team", origin="http://testserver", lab=True)
+    app = app_for(site)
+    owner = TestClient(app, base_url="http://testserver")
+    _setup_owner(owner)
+
+    # Set primary favorites, sidebar layout, and notify prefs
+    psync = _api(owner, "sync").json()
+    home_id = psync["doc"]["home"]
+    _api(owner, "notify-prefs", {"prefs": {"mentions": False}})
+    _api(owner, "sidebar-save", {
+        "version": 0,
+        "tabs": [{"id": "home", "name": "主页", "shortcuts": ["add", f"page:{home_id}"], "sections": ["private"], "options": {}}],
+    })
+    with site.db(True) as pdb:
+        row = pdb.execute("SELECT id, prefs FROM users WHERE kind='owner'").fetchone()
+        prefs = load(row["prefs"])
+        prefs["favorites"] = [home_id]
+        prefs["home"] = home_id
+        pdb.execute("UPDATE users SET prefs=? WHERE id=?", (dump(prefs), row["id"]))
+
+    # Create a child workspace: portable prefs (notify) copy over, workspace-specific home/favorites/sidebar must NOT leak!
+    created = _api(owner, "workspace-create", {"name": "隔离空间", "icon": "🔒"}).json()
+    wid = created["id"]
+    prefix = f"/w/{wid}"
+    child = site.manager.resolve(wid)
+    with child.db() as cdb:
+        cprefs = load(cdb.execute("SELECT prefs FROM users WHERE kind='owner'").fetchone()[0])
+    assert "home" not in cprefs
+    assert "favorites" not in cprefs
+    assert "sidebar" not in cprefs
+    assert cprefs.get("notify", {}).get("mentions") is False
+
+    # Issue a direct child session, then change password in primary -> child sessions must be revoked!
+    child_client = TestClient(app, base_url="http://testserver")
+    login_child = _api(child_client, "login", {"username": "owner", "password": "password123456"}, prefix=prefix)
+    assert login_child.status_code == 200
+    with child.db() as cdb:
+        assert cdb.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] >= 1
+
+    pw_res = _api(owner, "password", {"old": "password123456", "password": "newpassword789012"})
+    assert pw_res.status_code == 200
+    with child.db() as cdb:
+        assert cdb.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+
+    # Delete child workspace -> primary access epoch bumps cleanly and directory is removed after db closes
+    p_before = _api(owner, "sync").json()["access"]
+    del_res = _api(owner, "workspace-delete", {"confirm": "隔离空间"}, prefix=prefix)
+    assert del_res.status_code == 200
+    p_after = _api(owner, "sync").json()["access"]
+    assert p_after > p_before
+    assert not (tmp_path / "team" / "workspaces" / wid).exists()
+
+    # visible_layout must not mutate caller dict
+    class FakeScope:
+        def role(self, pid): return 0
+        def hidden(self, pid): return False
+    orig = {"tabs": [{"id": "home", "shortcuts": ["add", "page:secret123"], "sections": ["private"], "options": {"private": {"limit": 0}}}]}
+    filtered = visible_layout(FakeScope(), orig)
+    assert "page:secret123" in orig["tabs"][0]["shortcuts"]
+    assert "page:secret123" not in filtered["tabs"][0]["shortcuts"]
