@@ -269,7 +269,7 @@ def seed(db, u):
     a = make_page(
         "欢迎使用无界笔记",
         icon="🧭",
-        markdown="在这里写下你的第一条笔记。\n\n## 和别人一起写\n点击右上角的「分享」，邀请协作者，或为这一页创建公开链接。\n\n## 试试 AI\n选中这段文字，使用 AI 校对、解释或重新组织内容。你可以在侧边栏的模型设置里添加自己的服务商。",
+        markdown="在这里写下你的第一条笔记。\n\n## 和别人一起写\n点击右上角的「分享」，邀请协作者，或为这一页创建公开链接。\n\n## 试试 AI\n选中这段文字，使用 AI 校对、解释或重新组织内容。你可以在「设置 → AI 与模型」里添加自己的服务商。",
     )
     rev = event(db, u.id, "创建个人空间")
     save_record(db, "pages", a["id"], a, rev, u.id)
@@ -553,7 +553,17 @@ def save(s, m, *, strict=False):
                     409,
                 )
                 if kind == "pages":
-                    need(s.pages[key]["owner"] == u.id and s.hidden(key), "请先放入回收站")
+                    dbid = s.pages[key]["dbid"]
+                    purging_parent_db = (
+                        bool(dbid)
+                        and dbid in changes.get("dbs", {})
+                        and changes["dbs"][dbid] is None
+                        and s.db_role(dbid) == FULL
+                    )
+                    need(
+                        (s.pages[key]["owner"] == u.id or purging_parent_db) and s.hidden(key),
+                        "请先放入回收站",
+                    )
                 else:
                     need(
                         s.db_role(key) == FULL

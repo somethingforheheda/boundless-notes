@@ -261,6 +261,9 @@ function applyTemplate(doc, targetPage, tplId) {
 }
 function templateGallery(targetPage = null) {
   const categories = ["\u5168\u90E8", ...new Set(TEMPLATES.map((t) => t.category))];
+  const catEn = Object.fromEntries(TEMPLATES.map((t) => [t.category, t.categoryEn]));
+  const canCreateNew = !S.team || S.team.canNew(null);
+  const canEditTarget = !targetPage || !S.team || S.team.canEdit(targetPage);
   let activeCat = "\u5168\u90E8";
   let activeId = TEMPLATES[0].id;
   let queryTerm = "";
@@ -274,13 +277,22 @@ function templateGallery(targetPage = null) {
   function useTemplate(inPlace) {
     const tpl = TEMPLATES.find((t) => t.id === activeId);
     if (!tpl) return;
-    closeModal();
     if (inPlace && targetPage) {
+      if (!canEditTarget) {
+        toast(L("\u5F53\u524D\u8D26\u53F7\u65E0\u7F16\u8F91\u6B64\u9875\u9762\u7684\u6743\u9650", "No permission to edit this page"));
+        return;
+      }
+      closeModal();
       change(L("\u5E94\u7528\u6A21\u677F \xB7 ", "Apply template \xB7 ") + L(tpl.name, tpl.nameEn), () => {
         applyTemplate(S.doc, targetPage, tpl.id);
       }, true, targetPage);
       toast(L("\u5DF2\u5E94\u7528\u6A21\u677F\u300C" + tpl.name + "\u300D", 'Applied template "' + tpl.nameEn + '"'));
     } else {
+      if (!canCreateNew) {
+        toast(L("\u5F53\u524D\u8D26\u53F7\u65E0\u65B0\u5EFA\u9875\u9762\u7684\u6743\u9650", "No permission to create new pages"));
+        return;
+      }
+      closeModal();
       let created;
       change(L("\u4ECE\u6A21\u677F\u65B0\u5EFA \xB7 ", "New from template \xB7 ") + L(tpl.name, tpl.nameEn), () => {
         created = applyTemplate(S.doc, null, tpl.id);
@@ -299,10 +311,14 @@ function templateGallery(targetPage = null) {
     const items = tpl.preview.map((line) => div("tpl-preview-line", line));
     const actions = [];
     if (targetPage) {
-      actions.push(btn("plus", L("\u521B\u5EFA\u4E3A\u65B0\u9875\u9762", "Create as new page"), () => useTemplate(false), "btn border"));
-      actions.push(btn("sparkles", L("\u5E94\u7528\u5230\u5F53\u524D\u9875\u9762", "Apply to current page"), () => useTemplate(true), "btn primary"));
+      if (canCreateNew) actions.push(btn("plus", L("\u521B\u5EFA\u4E3A\u65B0\u9875\u9762", "Create as new page"), () => useTemplate(false), "btn border"));
+      const applyBtn = btn("sparkles", L("\u5E94\u7528\u5230\u5F53\u524D\u9875\u9762", "Apply to current page"), () => useTemplate(true), "btn primary");
+      if (!canEditTarget) applyBtn.disabled = true;
+      actions.push(applyBtn);
     } else {
-      actions.push(btn("sparkles", L("\u4F7F\u7528\u6B64\u6A21\u677F", "Use template"), () => useTemplate(false), "btn primary"));
+      const useBtn = btn("sparkles", L("\u4F7F\u7528\u6B64\u6A21\u677F", "Use template"), () => useTemplate(false), "btn primary", canCreateNew ? "" : L("\u5F53\u524D\u8D26\u53F7\u65E0\u65B0\u5EFA\u9875\u9762\u6743\u9650", "No permission to create pages"));
+      if (!canCreateNew) useBtn.disabled = true;
+      actions.push(useBtn);
     }
     previewEl.replaceChildren(
       div(
@@ -330,7 +346,7 @@ function templateGallery(targetPage = null) {
   }
   function draw() {
     catBar.replaceChildren(...categories.map((cat) => {
-      const labelTxt = cat === "\u5168\u90E8" ? L("\u5168\u90E8", "All") : cat;
+      const labelTxt = cat === "\u5168\u90E8" ? L("\u5168\u90E8", "All") : L(cat, catEn[cat] || cat);
       return btn(null, labelTxt, () => {
         activeCat = cat;
         draw();

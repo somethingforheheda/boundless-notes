@@ -3,7 +3,7 @@ import {S, change, title} from './state.js'
 import {cell, value, display, col, column, readOnly, tagTypes, colors, empty, uid, stringify, types, parseCell, setCell, renameOption, removeColumn, allViews, dayRange, dayKey, plusDays, safeURL, clone, clamp, trashed, sourceBlock, row, pruneFilters, insertColumn, invalidateDB, same} from './model.js'
 import {filteredView} from './view-filters.js'
 import {compileFormula, analyzeFormula, functionCatalog, inspectFormulaCaret} from './formula.js'
-import {$, h, div, span, btn, ib, grow, icon, input, field, select, checkbox, pageIcon, tag, item, label, line, note, toggle, modal, modalHead, closeModal, pop, dismiss, pos, confirmAction, toast, copyText, L, stop, submenu} from './ui.js'
+import {$, h, div, span, btn, ib, grow, icon, input, field, select, checkbox, pageIcon, tag, item, label, line, note, toggle, modal, modalHead, closeModal, pop, dismiss, pos, confirmAction, toast, copyText, L, pref, stop, submenu} from './ui.js'
 import {mediaPicker, mediaKind, previewNode, fileList, lightbox, sendFiles} from './media.js'
 const typeName = (type) => L(...types[type]);
 const glyphs = ["page", "text", "star", "pin", "calendar", "clock", "status", "checkSquare", "person", "mail", "link", "clip", "hash", "table", "folder", "flag", "bulb", "sparkles"];
@@ -302,12 +302,13 @@ function datePicker(ctx, rows, c, target) {
       }, "tiny", 14),
       ib("right", L("\u4E0B\u4E2A\u6708", "Next month"), () => turn(1), "tiny", 15)
     );
-    cal.replaceChildren(...weekLabels().map((x) => span("weekday", x)), ...calendarGrid(month, (d, k, other) => {
+    const ws = pref.weekStart === 0 ? 0 : 1;
+    cal.replaceChildren(...weekLabels(ws).map((x) => span("weekday", x)), ...calendarGrid(month, (d, k, other) => {
       let cls = "day" + (other ? " muted-day" : "") + (k === dayKey() ? " today" : "");
       if (k === start.slice(0, 10) || range && k === end.slice(0, 10)) cls += " selected";
       else if (range && k > start.slice(0, 10) && k < end.slice(0, 10)) cls += " between";
       return btn(null, String(d.getDate()), () => pick(k), cls, k);
-    }));
+    }, ws));
   }
   const save = (reason) => {
     if (reason === "escape" || !modified) return;

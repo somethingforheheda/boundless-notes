@@ -2,7 +2,7 @@ import {S,change,typing,title,page,editing} from './state.js'
 import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn,invalidateDB,same} from './model.js'
 import {filteredView} from './view-filters.js'
 import {compileFormula,functionNames,analyzeFormula,functionCatalog,getFunctionMeta,inspectFormulaCaret} from './formula.js'
-import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,stop,focusSoon,prettyTime,submenu} from './ui.js'
+import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,pref,stop,focusSoon,prettyTime,submenu} from './ui.js'
 import {mediaPicker,mediaKind,previewNode,fileList,lightbox,sendFiles,saveMedia} from './media.js'
 
 export const typeName=type=>L(...types[type])
@@ -239,12 +239,13 @@ function datePicker(ctx,rows,c,target){
   function draw(){
     header.replaceChildren(span('grow',monthText(month)),ib('left',L('上个月','Previous month'),()=>turn(-1),'tiny',15),
       ib('bullet',L('本月','This month'),()=>{month=new Date();draw()},'tiny',14),ib('right',L('下个月','Next month'),()=>turn(1),'tiny',15))
-    cal.replaceChildren(...weekLabels().map(x=>span('weekday',x)),...calendarGrid(month,(d,k,other)=>{
+    const ws=pref.weekStart===0?0:1
+    cal.replaceChildren(...weekLabels(ws).map(x=>span('weekday',x)),...calendarGrid(month,(d,k,other)=>{
       let cls='day'+(other?' muted-day':'')+(k===dayKey()?' today':'')
       if(k===start.slice(0,10)||range&&k===end.slice(0,10))cls+=' selected'
       else if(range&&k>start.slice(0,10)&&k<end.slice(0,10))cls+=' between'
       return btn(null,String(d.getDate()),()=>pick(k),cls,k)
-    }))
+    },ws))
   }
   const save=reason=>{
     if(reason==='escape'||!modified)return

@@ -290,7 +290,9 @@ export async function comments(
       view.content.scrollTop = view.content.scrollHeight
     })
     message.onkeydown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey)) {
+      if (e.isComposing || e.key !== 'Enter') return
+      const sendKey = pref.enterNewline ? (e.ctrlKey || e.metaKey) : (!e.shiftKey || e.ctrlKey || e.metaKey)
+      if (sendKey) {
         e.preventDefault()
         post.click()
       }

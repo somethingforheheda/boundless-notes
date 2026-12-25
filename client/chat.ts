@@ -1669,7 +1669,9 @@ export async function chat(sel?: Selection, options: Data = {}) {
     if (ask.value === '/') skillsPop(ask)
   })
   ask.onkeydown = (e: KeyboardEvent) => {
-    if (!e.isComposing && e.key === 'Enter' && !e.shiftKey && !ctrl) {
+    if (e.isComposing || e.key !== 'Enter' || ctrl) return
+    const sendKey = pref.enterNewline ? (e.metaKey || e.ctrlKey) : !e.shiftKey
+    if (sendKey) {
       stop(e)
       void submit()
     }

@@ -10,14 +10,19 @@ const prefKey=()=>globalThis.boundlessPref||'inkstone-ui'
 let cached={},appearance={}
 try{cached=JSON.parse(localStorage.getItem(prefKey())||'{}')}catch{}
 try{appearance=JSON.parse(localStorage.getItem('boundless-appearance')||'{}')}catch{}
-export const pref: Record<string, any> = Object.assign({theme:'dark',lang:'zh',sidebar:270,collapsed:false,sections:{},open:['desk'],recent:['desk','tasks','jot','weekly','journal','guide','media','howtable'],views:{},width:720},cached,appearance)
+export const pref: Record<string, any> = Object.assign({theme:'dark',lang:'zh',sidebar:270,collapsed:false,sections:{},open:['desk'],recent:['desk','tasks','jot','weekly','journal','guide','media','howtable'],views:{},width:720,highContrast:false,weekStart:1,enterNewline:false,defaultFull:false,defaultSmall:false},cached,appearance)
 export const L=(...args: any[]): any => {const [zh, en] = args; return pref.lang==='zh'||en===undefined?zh:en}
 export function preferences(){
   try{
     localStorage.setItem(prefKey(),JSON.stringify(pref))
-    localStorage.setItem('boundless-appearance',JSON.stringify({theme:pref.theme,lang:pref.lang,reduceMotion:!!pref.reduceMotion}))
+    localStorage.setItem('boundless-appearance',JSON.stringify({
+      theme:pref.theme,lang:pref.lang,reduceMotion:!!pref.reduceMotion,
+      highContrast:!!pref.highContrast,weekStart:pref.weekStart===0?0:1,
+      enterNewline:!!pref.enterNewline,defaultFull:!!pref.defaultFull,defaultSmall:!!pref.defaultSmall
+    }))
   }catch{}
   document.documentElement.dataset.theme=pref.theme==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):pref.theme
+  document.documentElement.dataset.contrast=pref.highContrast?'high':'' 
   document.documentElement.lang=L('zh-CN','en')
   document.documentElement.style.setProperty('--sidebar',clamp(pref.sidebar,204,480)+'px')
   document.documentElement.style.setProperty('--peek',pref.width===720&&!pref.resizedPeek?'clamp(440px,50vw,1300px)':clamp(pref.width,380,1300)+'px')

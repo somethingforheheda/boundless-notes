@@ -128,3 +128,106 @@ def test_multi_workspace_create_isolate_rename_public_links_and_delete(tmp_path)
     assert deleted.json()["redirect"] == "/"
     assert _api(owner, "sync", prefix=prefix).status_code == 404
     assert len(_api(owner, "me").json()["workspaces"]) == 1
+
+
+def test_cross_workspace_profile_and_notify_sync(server):
+    app, owner, _ = server
+    res = _api(owner, "workspace-create", {"name": "同步测试空间", "icon": "🔄"})
+    assert res.status_code == 200, res.text
+    wid = res.json()["id"]
+    prefix = f"/w/{wid}"
+
+    # Update display name & notify-prefs in primary -> reflected in child workspace
+    assert _api(owner, "profile", {"name": "主空间新昵称"}).status_code == 200
+    assert _api(owner, "notify-prefs", {"prefs": {"mentions": False, "agents": False}}).status_code == 200
+    child_me = _api(owner, "me", prefix=prefix).json()
+    assert child_me["user"]["name"] == "主空间新昵称"
+    assert child_me["notifyPrefs"]["mentions"] is False
+    assert child_me["notifyPrefs"]["agents"] is False
+
+    # Update from child workspace -> reflected back in primary workspace
+    assert _api(owner, "profile", {"name": "子空间回写昵称"}, prefix=prefix).status_code == 200
+    assert _api(owner, "notify-prefs", {"prefs": {"mentions": True}}, prefix=prefix).status_code == 200
+    primary_me = _api(owner, "me").json()
+    assert primary_me["user"]["name"] == "子空间回写昵称"
+    assert primary_me["notifyPrefs"]["mentions"] is True
+    assert primary_me["notifyPrefs"]["agents"] is False
+
+
+def test_purge_trashed_database_with_teammate_rows(server):
+    from conftest import add, commit, post
+
+    app, owner, _ = server
+    teammate = add(app, owner, "row-author")
+    teammate_id = post(teammate, "sync")["user"]["id"]
+
+    state = post(owner, "sync")
+    host_id = state["doc"]["home"]
+    host = state["doc"]["pages"][host_id]
+    db_id = "db00112233445566"
+    blk_id = "blk0011223344556"
+    db_block = dict(
+        id=blk_id,
+        type="database",
+        db=db_id,
+        views=[dict(id="v00112233445566", name="表格", layout="table", filters=[], sorts=[], hidden=[], widths={}, wrap={}, calc={})],
+    )
+    host["blocks"].append(db_block)
+    db_obj = dict(
+        id=db_id,
+        title="协作任务表",
+        page=host_id,
+        seq=0,
+        order=[],
+        templates=[],
+        columns=[dict(id="title", type="title", name="名称", width=260, options=[])],
+    )
+    commit(owner, state, {host_id: host}, {db_id: db_obj})
+    post(owner, "grant", page=host_id, target=teammate_id, role=4)
+
+    # Teammate creates a row inside owner's database
+    t_state = post(teammate, "sync")
+    row_id = "row0011223344556"
+    row_page = dict(
+        id=row_id,
+        title="成员新建行",
+        parent=host_id,
+        db=db_id,
+        num=1,
+        props={},
+        blocks=[dict(id="rb0011223344556", type="text", html="")],
+        created=1,
+        updated=1,
+    )
+    t_db = t_state["doc"]["dbs"][db_id]
+    t_db["order"].append(row_id)
+    t_db["seq"] = 1
+    commit(teammate, t_state, {row_id: row_page}, {db_id: t_db})
+
+    # Owner trashes the database (soft-deleting DB and its rows)
+    o_state = post(owner, "sync")
+    o_host = o_state["doc"]["pages"][host_id]
+    o_host["blocks"] = [b for b in o_host["blocks"] if b["id"] != blk_id]
+    o_db = o_state["doc"]["dbs"][db_id]
+    o_db["trash"] = 123456
+    o_db["removed"] = dict(block=db_block, index=0, rows=[row_id])
+    o_row = o_state["doc"]["pages"][row_id]
+    o_row["trash"] = 123456
+    commit(owner, o_state, {host_id: o_host, row_id: o_row}, {db_id: o_db})
+
+    # Owner permanently purges the trashed DB + teammate's row in one commit -> must succeed!
+    p_state = post(owner, "sync")
+    res = post(
+        owner,
+        "commit",
+        since=p_state["rev"],
+        access=p_state["access"],
+        versions=dict(
+            pages={row_id: p_state["versions"]["pages"][row_id]},
+            dbs={db_id: p_state["versions"]["dbs"][db_id]},
+        ),
+        delta=dict(pages={row_id: None}, dbs={db_id: None}),
+        label="永久删除数据库",
+    )
+    assert db_id not in res["doc"]["dbs"]
+    assert row_id not in res["doc"]["pages"]

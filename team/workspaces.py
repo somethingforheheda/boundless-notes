@@ -7,7 +7,7 @@ import secrets
 import shutil
 from threading import Lock
 
-from .core import Actor, Problem, Site, audit, ident, load, need, now, text
+from .core import Actor, Problem, Site, audit, dump, ident, load, need, now, text
 from .workspace import seed
 
 
@@ -269,6 +269,80 @@ class WorkspaceManager:
             "icon": clean_icon,
             "url": f"/w/{wid}/",
         }
+
+    def sync_user_account(
+        self,
+        source_site: Site,
+        source_db,
+        u: Actor,
+        *,
+        name=None,
+        creds=None,
+        notify_prefs=None,
+        portrait_sync: bool = False,
+    ):
+        if u.public:
+            return
+        src_row = source_db.execute("SELECT username, prefs FROM users WHERE id=?", (u.id,)).fetchone()
+        if not src_row:
+            return
+        uname = src_row["username"] or ""
+        src_prefs = load(src_row["prefs"]) if src_row["prefs"] else {}
+        src_portrait = src_prefs.get("portrait", "") if portrait_sync else None
+        src_photo = None
+        if portrait_sync and src_portrait and str(src_portrait).startswith("photo:"):
+            src_photo = source_db.execute(
+                "SELECT version, png FROM portrait_images WHERE user=?", (u.id,)
+            ).fetchone()
+
+        if source_site is self.primary:
+            ws_rows = source_db.execute("SELECT id FROM workspaces").fetchall()
+        else:
+            with self.primary.db() as pdb:
+                ws_rows = pdb.execute("SELECT id FROM workspaces").fetchall()
+
+        targets: list[Site] = []
+        if source_site is not self.primary:
+            targets.append(self.primary)
+        for row in ws_rows:
+            wid = row["id"]
+            if wid == source_site.workspace_id:
+                continue
+            try:
+                targets.append(self.resolve(wid))
+            except Problem:
+                continue
+
+        for target in targets:
+            with target.db(True) as tdb:
+                t_user = _find_user_row(tdb, u.id, uname)
+                if not t_user:
+                    continue
+                tid = t_user["id"]
+                if name is not None:
+                    tdb.execute("UPDATE users SET name=? WHERE id=?", (name, tid))
+                if creds is not None:
+                    tdb.execute(
+                        "UPDATE users SET salt=?,verifier=?,scheme=? WHERE id=?",
+                        (*creds, tid),
+                    )
+                if notify_prefs is not None or portrait_sync:
+                    tprefs = load(t_user["prefs"]) if t_user["prefs"] else {}
+                    if notify_prefs is not None:
+                        tprefs["notify"] = dict(notify_prefs)
+                    if portrait_sync:
+                        if src_portrait:
+                            tprefs["portrait"] = src_portrait
+                        else:
+                            tprefs.pop("portrait", None)
+                        if src_photo:
+                            tdb.execute(
+                                "INSERT OR REPLACE INTO portrait_images(user,version,png) VALUES(?,?,?)",
+                                (tid, src_photo["version"], src_photo["png"]),
+                            )
+                        else:
+                            tdb.execute("DELETE FROM portrait_images WHERE user=?", (tid,))
+                    tdb.execute("UPDATE users SET prefs=? WHERE id=?", (dump(tprefs), tid))
 
     def sync_name(self, site: Site, new_name: str):
         if not site.workspace_id:

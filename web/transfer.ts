@@ -69,7 +69,7 @@ export function toMarkdown(p,options: any = {}){
       case 'bookmark':raw='['+b.name+']('+b.url+')';break
       case 'image':case 'video':case 'audio':case 'file':{
         const m=b.media
-        if(m)raw=(b.type==='image'?'!':'')+'['+(b.caption||m.name)+']('+(options.media?options.media(m):m.url||(S.store.private?location.origin+'/api/assets/'+m.asset:'attachment:'+m.asset))+')'
+        if(m)raw=(b.type==='image'?'!':'')+'['+(b.caption||m.name)+']('+(options.media?options.media(m):m.url||(S.store.private?location.origin+(globalThis.boundlessPath||'')+'/api/assets/'+m.asset:'attachment:'+m.asset))+')'
         break
       }
       case 'database':{
@@ -110,26 +110,44 @@ function htmlTable(rows){
   const body='<tbody>'+rows.slice(1).map(r=>'<tr>'+r.map(v=>'<td>'+escHTML(v)+'</td>').join('')+'</tr>').join('')+'</tbody>'
   return '<table>'+head+body+'</table>'
 }
-function pageHTMLSection(p,headingTag='h1'){
+function mediaHref(m: any){
+  if(!m)return ''
+  if(m.url)return safeURL(m.url)||m.url
+  if(m.asset&&S.store?.private)return location.origin+(globalThis.boundlessPath||'')+'/api/assets/'+m.asset
+  return ''
+}
+function pageHTMLSection(p: any, headingTag = 'h1', subIds: Set<string> = new Set()){
   const parts=['<'+headingTag+'>'+(p.icon?escHTML(p.icon)+' ':'')+escHTML(title(p))+'</'+headingTag+'>']
   if(p.db&&S.doc.dbs[p.db]){
     const props=(S.doc.dbs[p.db].columns||[]).slice(1)
       .map(c=>'<li><strong>'+escHTML(c.name)+'</strong>: '+escHTML(display(S.doc,p,c))+'</li>').join('')
     if(props)parts.push('<ul class="props">'+props+'</ul>')
   }
+  let numIdx=0
   for(const b of p.blocks||[]){
+    if(b.type!=='number')numIdx=0
     const html=cleanHTML(b.html||'')
     const indent=b.depth?' style="margin-left:'+(b.depth*20)+'px"':''
     switch(b.type){
       case 'h1':case 'h2':case 'h3':parts.push('<'+b.type+indent+'>'+html+'</'+b.type+'>');break
       case 'todo':parts.push('<div class="todo"'+indent+'><input type="checkbox" disabled'+(b.checked?' checked':'')+'> <span>'+html+'</span></div>');break
       case 'bullet':parts.push('<div class="bullet"'+indent+'>• '+html+'</div>');break
-      case 'number':parts.push('<div class="bullet"'+indent+'>◦ '+html+'</div>');break
+      case 'number':parts.push('<div class="bullet"'+indent+'>'+(++numIdx)+'. '+html+'</div>');break
+      case 'toggle':parts.push('<details open class="toggle"'+indent+'><summary>'+html+'</summary></details>');break
       case 'quote':parts.push('<blockquote'+indent+'>'+html+'</blockquote>');break
       case 'callout':parts.push('<div class="callout"'+indent+'>'+(b.emoji?'<span>'+escHTML(b.emoji)+'</span> ':'')+html+'</div>');break
       case 'divider':parts.push('<hr>');break
       case 'code':parts.push('<pre><code>'+escHTML(plain(b.html||''))+'</code></pre>');break
       case 'table':parts.push(htmlTable((b.cells||[]).map(r=>r.map(v=>plain(v||'')))));break
+      case 'page':case 'link':{
+        const dest=S.doc.pages[b.page]
+        if(dest&&!trashed(S.doc,dest)){
+          const href=subIds.has(dest.id)?'#sub-'+dest.id:pageURL(dest)
+          const label=(dest.icon?escHTML(dest.icon)+' ':'📄 ')+escHTML(title(dest))
+          parts.push('<p class="page-ref"'+indent+'><a href="'+escHTML(href)+'">'+label+'</a></p>')
+        }
+        break
+      }
       case 'database':{
         const db=S.doc.dbs[b.db]
         if(!db||db.trash||trashed(S.doc,S.doc.pages[db.page]))break
@@ -137,18 +155,33 @@ function pageHTMLSection(p,headingTag='h1'){
         parts.push('<h3>'+escHTML(ctx.db.title||L('数据库','Database'))+'</h3>'+htmlTable(matrix(ctx)))
         break
       }
-      case 'bookmark':parts.push('<p><a href="'+escHTML(safeURL(b.url)||'#')+'">'+escHTML(b.name||b.url)+'</a></p>');break
-      case 'image':if(b.media?.url)parts.push('<figure><img src="'+escHTML(b.media.url)+'" alt="'+escHTML(b.caption||b.media.name||'')+'"></figure>');break
+      case 'bookmark':parts.push('<p'+indent+'><a href="'+escHTML(safeURL(b.url)||'#')+'">'+escHTML(b.name||b.url)+'</a></p>');break
+      case 'image':{
+        const src=mediaHref(b.media)
+        if(src){
+          const cap=b.caption?('<figcaption>'+escHTML(b.caption)+'</figcaption>'):''
+          parts.push('<figure'+indent+'><img src="'+escHTML(src)+'" alt="'+escHTML(b.caption||b.media?.name||'')+'">'+cap+'</figure>')
+        }
+        break
+      }
+      case 'video':case 'audio':case 'file':{
+        const src=mediaHref(b.media)
+        const name=b.caption||b.media?.name||b.type
+        if(src)parts.push('<p class="attachment"'+indent+'>📎 <a href="'+escHTML(src)+'">'+escHTML(name)+'</a></p>')
+        else if(name)parts.push('<p class="attachment"'+indent+'>📎 '+escHTML(name)+'</p>')
+        break
+      }
       default:if(html)parts.push('<p'+indent+'>'+html+'</p>');break
     }
   }
   return parts.join('\n')
 }
-export function toHTML(p,includeSubpages=false){
+export function toHTML(p: any, includeSubpages = false){
   const subs=includeSubpages?collectSubpages(p):[]
-  const sections=['<article>'+pageHTMLSection(p,'h1')+'</article>',
-    ...subs.map(sub=>'<section class="subpage">'+pageHTMLSection(sub,'h2')+'</section>')]
-  const css=':root{color-scheme:light dark}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.7;color:#1f2328;background:#fff}@media(prefers-color-scheme:dark){body{color:#e6edf3;background:#191919}blockquote,.callout,pre{background:#242424}th,td{border-color:#333}}h1,h2,h3{line-height:1.3}blockquote{border-left:3px solid #888;margin:12px 0;padding:6px 14px;background:#f6f8fa}.callout{padding:12px 14px;border-radius:8px;background:#f6f8fa;margin:12px 0}pre{padding:12px 14px;border-radius:8px;overflow:auto;background:#f6f8fa}table{border-collapse:collapse;width:100%;margin:14px 0}th,td{border:1px solid #d0d7de;padding:7px 10px;text-align:left}img{max-width:100%;border-radius:8px}.subpage{margin-top:40px;padding-top:24px;border-top:1px solid #d0d7de}.todo{display:flex;gap:8px;align-items:center;margin:4px 0}'
+  const subIds=new Set<string>(subs.map((x: any)=>x.id))
+  const sections=['<article>'+pageHTMLSection(p,'h1',subIds)+'</article>',
+    ...subs.map((sub: any)=>'<section id="sub-'+escHTML(sub.id)+'" class="subpage">'+pageHTMLSection(sub,'h2',subIds)+'</section>')]
+  const css=':root{color-scheme:light dark}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.7;color:#1f2328;background:#fff}@media(prefers-color-scheme:dark){body{color:#e6edf3;background:#191919}blockquote,.callout,pre{background:#242424}th,td{border-color:#333}}h1,h2,h3{line-height:1.3}blockquote{border-left:3px solid #888;margin:12px 0;padding:6px 14px;background:#f6f8fa}.callout{padding:12px 14px;border-radius:8px;background:#f6f8fa;margin:12px 0}pre{padding:12px 14px;border-radius:8px;overflow:auto;background:#f6f8fa}table{border-collapse:collapse;width:100%;margin:14px 0}th,td{border:1px solid #d0d7de;padding:7px 10px;text-align:left}img{max-width:100%;border-radius:8px}figcaption{font-size:13px;color:#666;margin-top:4px}.subpage{margin-top:40px;padding-top:24px;border-top:1px solid #d0d7de}.todo{display:flex;gap:8px;align-items:center;margin:4px 0}.toggle{margin:6px 0}.page-ref a,.attachment a{color:#2f81f7;text-decoration:none}.page-ref a:hover,.attachment a:hover{text-decoration:underline}'
   return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+escHTML(title(p))+'</title><style>'+css+'</style></head><body>'+sections.join('\n')+'</body></html>'
 }
 function toMarkdownBundle(p,includeSubpages=false){
@@ -189,9 +222,13 @@ function exportMenu(p){
     if(supportsSubs){
       const subToggle=toggle(
         L('包含子页面','Include subpages')+(subs.length?L('（共 '+subs.length+' 页）',' ('+subs.length+')'):L('（当前无子页面）',' (none)')),
-        includeSubs,
-        v=>{includeSubs=v},
+        subs.length?includeSubs:false,
+        v=>{if(subs.length)includeSubs=v},
       )
+      if(!subs.length){
+        subToggle.disabled=true
+        subToggle.classList.add('unavailable')
+      }
       subWrap.replaceChildren(subToggle)
     }
   }
@@ -421,8 +458,19 @@ function importMenu(){
     item('archive',L('恢复 .ink 工作区备份','Restore .ink backup'),()=>choose('.ink',false,([file])=>importBackup(file))),
     note(L('恢复备份会替换整个工作区，导入前会再次确认。','Restore replaces the workspace after confirmation.')))],{width:440})
 }
+async function importKind(kind: string){
+  const choose=async(type: string, many: boolean, fn: any)=>{
+    try{const files=await pickFiles(type,many);if(files.length)await fn(files)}catch(e){fail(e)}
+  }
+  if(kind==='zip')return importExported(false)
+  if(kind==='folder')return importExported(true)
+  if(kind==='md')return choose('.md,.markdown,.txt',true,filesToNotes)
+  if(kind==='csv')return chooseCSV()
+  if(kind==='ink')return choose('.ink',false,([file]: File[])=>importBackup(file))
+  if(kind==='any')return choose('.md,.markdown,.txt,.csv,.tsv,.zip,.ink',true,handleDroppedFiles)
+}
 export function setupTransfer(){
-  Object.assign(S,{export:exportMenu,exportCSV,exportReadable,toHTML,importFiles:importMenu,mergeCSV:chooseCSV,copyMarkdown:p=>copyText(toMarkdown(p)),aiTools})
+  Object.assign(S,{export:exportMenu,exportCSV,exportReadable,toHTML,importFiles:importMenu,importDrop:handleDroppedFiles,importKind,mergeCSV:chooseCSV,copyMarkdown:p=>copyText(toMarkdown(p)),aiTools})
 }
 
 function aiTools(p){

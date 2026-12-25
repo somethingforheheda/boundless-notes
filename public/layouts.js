@@ -1,7 +1,7 @@
 // Auto-generated from web/layouts.ts by ops/web-build.ts. Do not edit directly.
 import {S, title} from './state.js'
 import {cell, column, empty, groupBy, dayKey, dayRange, plusDays, clamp, tagTypes, readOnly, setCell, parseCell, calculateColumn, colors, matches, moveTo, recordTree, safeURL, invalidateDB} from './model.js'
-import {$, h, div, span, grow, append, btn, ib, icon, item, checkbox, pageIcon, label, input, select, pop, pos, toast, L, stop} from './ui.js'
+import {$, h, div, span, grow, append, btn, ib, icon, item, checkbox, pageIcon, label, input, select, pop, pos, toast, L, pref, stop} from './ui.js'
 import {viewChange, cellContent, editCell, calendarGrid, weekLabels, monthText, labelFor, typeIcon, fileDrop, dateLabel, formatNumber} from './properties.js'
 import {mediaKind, previewNode, mediaPicker, fileList} from './media.js'
 import {plain} from './rich.js'
@@ -303,7 +303,7 @@ function calendar(ctx, timeline = false) {
     ib("right", L("\u4E0B\u4E00\u5468\u671F", "Next"), () => move(1), "tiny", 15)
   );
   root.append(controls);
-  const weekStart = v.sunday ? 0 : 1;
+  const weekStart = v.sunday != null ? v.sunday ? 0 : 1 : pref.weekStart === 0 ? 0 : 1;
   if (timeline) {
     const cfg = timelineScales[scaleKey] || timelineScales.month;
     const firstDate = new Date(date.getFullYear(), date.getMonth(), 1, 12);

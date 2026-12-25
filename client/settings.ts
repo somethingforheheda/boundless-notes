@@ -169,21 +169,55 @@ function preferencesPanel(refresh: TabRefresh): TabPanel {
     },
     '界面语言',
   )
-  const reduce = toggle('', !!pref.reduceMotion, (on: boolean) => {
+  const mkSwitch = (labelText: string, active: boolean, onToggle: (on: boolean) => void) => {
+    const sw = toggle('', active, onToggle)
+    sw.setAttribute('aria-label', labelText)
+    return sw
+  }
+  const highContrast = mkSwitch('高对比度', !!pref.highContrast, (on: boolean) => {
+    pref.highContrast = on
+    preferences()
+  })
+  const reduce = mkSwitch('减少动态效果', !!pref.reduceMotion, (on: boolean) => {
     pref.reduceMotion = on
     preferences()
     motionPreference(on)
+  })
+  const enterNewline = mkSwitch('使用 Enter 键开始新的一行', !!pref.enterNewline, (on: boolean) => {
+    pref.enterNewline = on
+    preferences()
+  })
+  const defaultFull = mkSwitch('新页面默认全宽', !!pref.defaultFull, (on: boolean) => {
+    pref.defaultFull = on
+    preferences()
+  })
+  const defaultSmall = mkSwitch('新页面默认小号文本', !!pref.defaultSmall, (on: boolean) => {
+    pref.defaultSmall = on
+    preferences()
+  })
+  const weekMonday = mkSwitch('每周开始于周一', (pref.weekStart ?? 1) === 1, (on: boolean) => {
+    pref.weekStart = on ? 1 : 0
+    preferences()
+    S.render()
   })
   return {
     content: [
       setSection(
         '外观',
         setRow('外观主题', '在此设备上选择无界笔记的外观，切换工作空间时自动保持一致。', theme),
+        setRow('高对比度', '提高文字与边框对比度，以提升弱光或强光环境下的清晰度。', highContrast),
         setRow('减少动态效果', '关闭面板滑动、弹层和重排过渡动画。', reduce),
       ),
       setSection(
-        '语言与交互',
+        '输入与编辑器',
+        setRow('使用 Enter 键开始新的一行', '适用于 AI 对话与页面评论。开启后按 ⌘ / Ctrl + Enter 发送。', enterNewline),
+        setRow('新页面默认全宽', '新建普通笔记页面时自动启用宽屏排版。', defaultFull),
+        setRow('新页面默认小号文本', '新建普通笔记页面时默认使用更紧凑的小号字体。', defaultSmall),
+      ),
+      setSection(
+        '语言与时间',
         setRow('界面语言', '选择编辑器基础界面的显示语言。', lang),
+        setRow('每周开始于周一', '影响数据库日历视图与日期选择器中的每周起始日。', weekMonday),
         setRow(
           '键盘快捷键',
           '查看搜索、排版、侧边栏和数据库常用快捷键（设置快捷键：⌘ / Ctrl + ,）。',
@@ -449,32 +483,86 @@ function sidebarPanel(): TabPanel {
 }
 
 function importPanel(): TabPanel {
-  const trigger = () => {
+  const runKind = (kind: string) => {
     closeModal()
-    S.importFiles(page())
+    if (S.importKind) void S.importKind(kind)
+    else S.importFiles(page())
   }
+  const dropzone = h(
+    'button',
+    {
+      type: 'button',
+      class: 'import-dropzone',
+      onclick: () => runKind('any'),
+      ondragenter: (e: DragEvent) => {
+        e.preventDefault()
+        dropzone.classList.add('drag-over')
+      },
+      ondragover: (e: DragEvent) => {
+        e.preventDefault()
+        dropzone.classList.add('drag-over')
+      },
+      ondragleave: (e: DragEvent) => {
+        if (e.target === dropzone) dropzone.classList.remove('drag-over')
+      },
+      ondrop: (e: DragEvent) => {
+        e.preventDefault()
+        dropzone.classList.remove('drag-over')
+        const files = e.dataTransfer?.files
+        if (files?.length) {
+          closeModal()
+          if (S.importDrop) void S.importDrop(files)
+          else S.importFiles(page())
+        }
+      },
+    },
+    div('import-dropzone-title', icon('upload', 18), span('', '拖拽文件到此处直接导入，或点击选择文件')),
+    div('meta', '自动识别 .md / .txt、.csv / .tsv、Notion .zip 与 .ink 备份'),
+  )
   return {
     content: [
       setSection(
-        '导入内容到当前工作空间',
+        '快速导入',
+        dropzone,
+      ),
+      setSection(
+        '按格式导入到当前工作空间',
         div(
           'bl-set-cards',
           h(
             'button',
-            { type: 'button', class: 'bl-set-card', onclick: trigger },
-            icon('upload', 20),
-            h('strong', '', 'Markdown 与 CSV'),
-            h('span', '', '支持批量选择 .md / .csv 文件或文件夹，自动保留标题、列表和表格结构。'),
+            { type: 'button', class: 'bl-set-card', onclick: () => runKind('zip') },
+            icon('archive', 20),
+            h('strong', '', 'Notion 导出包 (.zip)'),
+            h('span', '', '导入 Markdown & CSV 格式的 Notion ZIP，自动还原层级、数据库和图片。'),
           ),
           h(
             'button',
-            { type: 'button', class: 'bl-set-card', onclick: trigger },
-            icon('archive', 20),
-            h('strong', '', 'Notion 导出包 / 无界备份'),
-            h('span', '', '导入 Notion ZIP 导出包或无界笔记备份文件，自动关联图片和数据库。'),
+            { type: 'button', class: 'bl-set-card', onclick: () => runKind('folder') },
+            icon('folder', 20),
+            h('strong', '', '已解压的文件夹'),
+            h('span', '', '直接导入本地整理好的 Markdown 文件夹，按目录还原页面树结构。'),
+          ),
+          h(
+            'button',
+            { type: 'button', class: 'bl-set-card', onclick: () => runKind('md') },
+            icon('page', 20),
+            h('strong', '', 'Markdown 或纯文本'),
+            h('span', '', '支持一次选择多个 .md / .txt 文件，每个文件创建一个独立页面。'),
+          ),
+          h(
+            'button',
+            { type: 'button', class: 'bl-set-card', onclick: () => runKind('csv') },
+            icon('table', 20),
+            h('strong', '', 'CSV / TSV 表格'),
+            h('span', '', '自动推断列类型，直接导入为一个全新的数据库页面。'),
           ),
         ),
-        sub('导入内容会新增到当前工作空间，不会覆盖现有页面。'),
+        setRow(
+          '恢复 .ink 工作区备份',
+          '将备份中的页面与数据库作为副本导入个人空间，原有笔记保持不变。',
+          button('选择 .ink 文件', () => runKind('ink'), 'btn border', 'archive'),
+        ),
       ),
     ],
   }
@@ -627,7 +715,7 @@ export function createWorkspaceDialog() {
   box(
     '新建工作空间',
     [
-      sub('新工作空间拥有完全独立的页面、数据库、成员与公开链接，你可以随时从左下角工作空间菜单一键切换。'),
+      sub('新工作空间拥有完全独立的页面、数据库、成员与公开链接，你可以随时从左上角工作空间菜单一键切换。'),
       field('图标（可选）', glyphWrap),
       field('工作空间名称', name),
     ],
@@ -637,7 +725,7 @@ export function createWorkspaceDialog() {
   name.focus()
 }
 
-export function workspaceSwitcherMenu(target: HTMLElement) {
+export function workspaceSwitcherMenu(target: HTMLElement, above = true) {
   const t = S.team
   const ws: WorkspaceSummary = t.info.workspace || {
     id: '',
@@ -692,10 +780,14 @@ export function workspaceSwitcherMenu(target: HTMLElement) {
     }),
     t.info.canCreate ? item('plus', '新建工作空间', () => createWorkspaceDialog()) : null,
     line(),
+    item(avatar(t.info.user), t.info.user.name + ' · 账号与通知', () => {
+      dismiss()
+      void openSettings('账号')
+    }),
     item('external', '退出登录', () => t.logout()),
   ]
 
-  pop(r, nodes, { width: 286, above: true, sheet: true })
+  pop(r, nodes, { width: 286, above, sheet: true })
 }
 
 export function openSettings(initialTab?: string, options: SettingsOptions = {}) {
@@ -905,6 +997,31 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
     if (tab === '公共页面') return publicPagesPanel(await publicLinksRead(fresh), refresh)
     if (tab === '账号') return memberPanel('账号', {}, {}, options.pendingName, () => refresh(true))
     if (tab === 'MCP') {
+      if (workspaceBase) {
+        return {
+          content: [
+            setSection(
+              'MCP 与外部客户端连接',
+              div(
+                'bl-tip',
+                div('bl-section', 'MCP 连接目前绑定在默认工作空间'),
+                sub('独立工作空间的 OAuth 授权与个人 API 令牌暂未开放。请切换回默认工作空间配置 Codex、Claude 等外部客户端连接。'),
+                row(
+                  button(
+                    '前往默认工作空间配置 MCP',
+                    async () => {
+                      await clean()
+                      location.href = '/'
+                    },
+                    'btn primary',
+                    'external',
+                  ),
+                ),
+              ),
+            ),
+          ],
+        }
+      }
       const { connections } = await import('./connections')
       const content = stack()
       const refreshConn = async () => {

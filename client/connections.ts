@@ -287,7 +287,7 @@ export function connections(
       ),
     )
     const body = stack()
-    for (const t of a.targets) body.append(row(icon('file', 15), span('truncate', t.title)))
+    for (const t of a.targets) body.append(row(icon('page', 15), span('truncate', t.title)))
     if (pending) {
       const marker = '\n\n操作参数\n'
       const split = a.details.lastIndexOf(marker)

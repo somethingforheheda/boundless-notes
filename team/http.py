@@ -467,12 +467,18 @@ def dispatch(site, r, m):
             need(site.manager is not None)
             return site.manager.delete(site, db, u, m.get("confirm", ""))
         if cmd == "portrait-save":
-            return dict(save_portrait(db, u, m), _profile=u.id)
+            res = save_portrait(db, u, m)
+            if site.manager is not None:
+                site.manager.sync_user_account(site, db, u, portrait_sync=True)
+            return dict(res, _profile=u.id)
         if cmd == "portrait-photo":
             return read_photo(s, m)
         if cmd == "notify-prefs":
             need(not u.public)
-            return {"notifyPrefs": set_notify_prefs(db, u.id, m.get("prefs"))}
+            updated_prefs = set_notify_prefs(db, u.id, m.get("prefs"))
+            if site.manager is not None:
+                site.manager.sync_user_account(site, db, u, notify_prefs=updated_prefs)
+            return {"notifyPrefs": updated_prefs}
 
         if cmd == "feed":
             return dict(inbox=inbox(s), upcoming=upcoming(s))
@@ -543,7 +549,11 @@ def dispatch(site, r, m):
                 site.trigger(db, u, cmd, m)
             return response
         if cmd in ADMIN:
-            return manage(db, u, "join" if cmd == "join-space" else cmd, m)
+            res = manage(db, u, "join" if cmd == "join-space" else cmd, m)
+            if cmd == "profile" and site.manager is not None:
+                new_name = db.execute("SELECT name FROM users WHERE id=?", (u.id,)).fetchone()[0]
+                site.manager.sync_user_account(site, db, u, name=new_name)
+            return res
         if cmd == "members":
             return dict(
                 people=directory(db, u),
@@ -671,6 +681,8 @@ async def auth(site, r, m):
                 need(who(db, r).id == u.id)
                 db.execute("UPDATE users SET salt=?,verifier=?,scheme=? WHERE id=?", (*creds, u.id))
                 db.execute("DELETE FROM sessions WHERE user=?", (u.id,))
+                if site.manager is not None:
+                    site.manager.sync_user_account(site, db, u, creds=creds)
                 session = issue(db, u.id, device)
         else:
             if cmd == "setup":

@@ -261,8 +261,11 @@ export function applyTemplate(doc,targetPage,tplId){
   return page
 }
 
-export function templateGallery(targetPage=null){
+export function templateGallery(targetPage: any = null){
   const categories=['全部',...new Set(TEMPLATES.map(t=>t.category))]
+  const catEn: Record<string, string> = Object.fromEntries(TEMPLATES.map(t=>[t.category,t.categoryEn]))
+  const canCreateNew = !S.team || S.team.canNew(null)
+  const canEditTarget = !targetPage || !S.team || S.team.canEdit(targetPage)
   let activeCat='全部'
   let activeId=TEMPLATES[0].id
   let queryTerm=''
@@ -271,16 +274,19 @@ export function templateGallery(targetPage=null){
   const previewEl=div('tpl-preview')
   const searchBox=input('',L('搜索模板…','Search templates…'),v=>{queryTerm=v.trim().toLowerCase();draw()})
 
-  function useTemplate(inPlace){
+  function useTemplate(inPlace: boolean){
     const tpl=TEMPLATES.find(t=>t.id===activeId)
     if(!tpl)return
-    closeModal()
     if(inPlace&&targetPage){
+      if(!canEditTarget){toast(L('当前账号无编辑此页面的权限','No permission to edit this page'));return}
+      closeModal()
       change(L('应用模板 · ','Apply template · ')+L(tpl.name,tpl.nameEn),()=>{
         applyTemplate(S.doc,targetPage,tpl.id)
       },true,targetPage)
       toast(L('已应用模板「'+tpl.name+'」','Applied template "'+tpl.nameEn+'"'))
     }else{
+      if(!canCreateNew){toast(L('当前账号无新建页面的权限','No permission to create new pages'));return}
+      closeModal()
       let created
       change(L('从模板新建 · ','New from template · ')+L(tpl.name,tpl.nameEn),()=>{
         created=applyTemplate(S.doc,null,tpl.id)
@@ -298,12 +304,16 @@ export function templateGallery(targetPage=null){
       return
     }
     const items=tpl.preview.map(line=>div('tpl-preview-line',line))
-    const actions=[]
+    const actions: any[]=[]
     if(targetPage){
-      actions.push(btn('plus',L('创建为新页面','Create as new page'),()=>useTemplate(false),'btn border'))
-      actions.push(btn('sparkles',L('应用到当前页面','Apply to current page'),()=>useTemplate(true),'btn primary'))
+      if(canCreateNew)actions.push(btn('plus',L('创建为新页面','Create as new page'),()=>useTemplate(false),'btn border'))
+      const applyBtn=btn('sparkles',L('应用到当前页面','Apply to current page'),()=>useTemplate(true),'btn primary')
+      if(!canEditTarget)applyBtn.disabled=true
+      actions.push(applyBtn)
     }else{
-      actions.push(btn('sparkles',L('使用此模板','Use template'),()=>useTemplate(false),'btn primary'))
+      const useBtn=btn('sparkles',L('使用此模板','Use template'),()=>useTemplate(false),'btn primary',canCreateNew?'':L('当前账号无新建页面权限','No permission to create pages'))
+      if(!canCreateNew)useBtn.disabled=true
+      actions.push(useBtn)
     }
     previewEl.replaceChildren(
       div('tpl-preview-head',
@@ -328,7 +338,7 @@ export function templateGallery(targetPage=null){
 
   function draw(){
     catBar.replaceChildren(...categories.map(cat=>{
-      const labelTxt=cat==='全部'?L('全部','All'):cat
+      const labelTxt=cat==='全部'?L('全部','All'):L(cat,catEn[cat]||cat)
       return btn(null,labelTxt,()=>{activeCat=cat;draw()},'btn small tpl-cat'+(activeCat===cat?' active':''))
     }))
     const filtered=TEMPLATES.filter(t=>{

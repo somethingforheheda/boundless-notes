@@ -404,3 +404,7 @@ button.picker:disabled{cursor:not-allowed}
   .tpl-shell{grid-template-columns:1fr;max-height:78dvh;overflow:auto}
   .tpl-nav{border-right:0;border-bottom:1px solid var(--border)}
 }
+
+/* High contrast mode */
+[data-contrast="high"][data-theme="dark"]{--fg:#ffffff;--muted:#c7cbd1;--border:#3c4048;--border2:#525864;--hover:#2a2e35}
+[data-contrast="high"][data-theme="light"]{--fg:#0b0d12;--muted:#3c424d;--border:#b8bfc9;--border2:#8e97a4;--hover:#e7ebf0}

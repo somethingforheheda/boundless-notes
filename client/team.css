@@ -2320,3 +2320,21 @@
 .bl-formula summary .ic {
   margin-right: 5px;
 }
+
+.bl-ws-top {
+  min-width: 0;
+  max-width: 156px;
+  gap: 6px;
+  padding: 0 7px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.bl-ws-top .bl-ws-badge {
+  flex-shrink: 0;
+}
+.side-bottom .bl-self {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 0 6px;
+}

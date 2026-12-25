@@ -22,11 +22,11 @@ import {
   $$,
 } from '../public/ui.js'
 import { sidebarClosed } from '../public/navigation.js'
-import { uid } from '../public/model.js'
+import { uid, workspaceName } from '../public/model.js'
 import { send, config, workspaceBase, type Page, type Person, type Block, type Data } from './net'
 import { avatar, tone, sub, labels, button, box, hide, clean } from './widgets'
 import { share, members, historyPage } from './members'
-import { createWorkspaceDialog, openSettings, workspaceGlyph, workspaceSwitcherMenu } from './settings'
+import { openSettings, workspaceGlyph, workspaceSwitcherMenu } from './settings'
 import { comments, reminder, refresh, counts, paintQuotes } from './social'
 import { sidebar, pinViewItem, refreshSidebar } from './sidebar'
 import { assistant } from './assistant'
@@ -242,33 +242,26 @@ class Team extends Sync {
   sidebar = sidebar
   pinViewItem = pinViewItem
   refreshSidebar = refreshSidebar
+  workspaceButton() {
+    if (this.public) return this.profileButton()
+    const ws = this.info?.workspace
+    const name = ws?.name || workspaceName(S.doc)
+    return btn(
+      null,
+      [workspaceGlyph(ws, true), span('truncate', name), icon('down', 13)],
+      (_e: Event, target: HTMLElement) => workspaceSwitcherMenu(target, false),
+      'btn small bl-ws-top',
+      '切换工作空间与设置',
+    )
+  }
   profileButton() {
     const self = this.info.user
     return btn(
       avatar(self),
-      self.name,
-      (_e: Event, target: HTMLElement) => this.accountMenu(target),
+      span('truncate', self.name),
+      () => this.settings('账号'),
       'btn small bl-self',
-      '账号与快捷设置',
-    )
-  }
-  accountMenu(target: HTMLElement) {
-    const self = this.info.user
-    const subtitle = self.username ? '@' + self.username : self.kind
-    pop(
-      target,
-      [
-        label(self.name + (subtitle ? ' · ' + subtitle : '')),
-        item('person', '账号与头像', () => this.settings('账号')),
-        item('palette', '偏好设置', () => this.settings('偏好')),
-        item('inbox', '通知设置', () => this.settings('通知')),
-        line(),
-        item('settings', '工作空间设置', () => this.settings('通用')),
-        this.info.canCreate ? item('plus', '新建工作空间', () => createWorkspaceDialog()) : null,
-        line(),
-        item('external', '退出登录', () => this.logout()),
-      ].filter(Boolean),
-      { width: 236, sheet: true },
+      '账号与个人资料',
     )
   }
   profile() {

@@ -667,6 +667,7 @@ export function sidebar(nav: Navigation) {
     }
     if (!list.children.length) list.append(btn('plus', '添加快捷方式或版块', customize, 'nav-btn dim-text'))
     list.append(div('bl-side-utility',
+      btn('book', '模板中心', () => S.templates?.(), 'nav-btn bl-side-templates', '', 18),
       btn('settings', '设置', () => members(), 'nav-btn bl-side-settings', '设置 · ⌘,', 18),
       S.team.info.canCreate ? btn('trash', '回收站', nav.trashView, 'nav-btn bl-side-trash') : null,
       btn('panel', '自定义侧边栏', customize, 'nav-btn bl-customize', '', 17)))

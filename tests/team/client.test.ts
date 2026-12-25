@@ -1083,3 +1083,29 @@ test('sidebar folds sticky settings bar into unified Notion-style settings modal
     assert.ok(settingsTs.includes(section), 'missing settings tab ' + section)
   }
 })
+
+
+test('all icon() calls across web/ and client/ reference valid icon names and Notion alignments exist', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs')
+  const valid = new Set<string>(iconNames)
+  for (const dir of ['web', 'client']) {
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
+      const lines = readFileSync(dir + '/' + f, 'utf8').split('\n')
+      lines.forEach((ln, i) => {
+        for (const re of [
+          /\b(?:icon|ib|item|submenu)\(\s*['"]([a-zA-Z0-9_-]+)['"]/,
+          /(?:glyph|icon):\s*['"]([a-zA-Z0-9_-]+)['"]/,
+        ]) {
+          const m = ln.match(re)
+          if (m) assert.ok(valid.has(m[1]), `Unknown icon '${m[1]}' at ${dir}/${f}:${i + 1}`)
+        }
+      })
+    }
+  }
+  const sidebarTs = readFileSync('client/sidebar.ts', 'utf8')
+  assert.match(sidebarTs, /bl-side-templates/)
+  const settingsTs = readFileSync('client/settings.ts', 'utf8')
+  for (const label of ['高对比度', '每周开始于周一', '使用 Enter 键开始新的一行', 'MCP 连接目前绑定在默认工作空间']) {
+    assert.ok(settingsTs.includes(label), 'missing Notion alignment string: ' + label)
+  }
+})

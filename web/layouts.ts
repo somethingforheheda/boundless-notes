@@ -1,6 +1,6 @@
 import {S,change,title} from './state.js'
 import {cell,display,column,empty,groupBy,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL,invalidateDB} from './model.js'
-import {$,$$,h,div,span,grow,append,btn,ib,tag,icon,item,checkbox,pageIcon,label,input,field,select,line,note,pop,dismiss,pos,modal,modalHead,closeModal,toast,L,stop,prettyTime} from './ui.js'
+import {$,$$,h,div,span,grow,append,btn,ib,tag,icon,item,checkbox,pageIcon,label,input,field,select,line,note,pop,dismiss,pos,modal,modalHead,closeModal,toast,L,pref,stop,prettyTime} from './ui.js'
 import {viewChange,cellContent,editCell,calendarGrid,weekLabels,monthText,labelFor,typeIcon,fileDrop,dateLabel,formatNumber} from './properties.js'
 import {mediaKind,previewNode,mediaPicker,fileList} from './media.js'
 import {plain} from './rich.js'
@@ -241,7 +241,7 @@ function calendar(ctx,timeline=false){
     missing.length?btn('calendar',L('无日期 ','No date ')+missing.length,(e,t)=>pop(t,[label(c.name),missing.slice(0,100).map(p=>item(pageIcon(p),title(p),()=>ctx.open(p)))],{align:'right'}),'btn small subtle'):null,
     ib('left',L('上一周期','Previous'),()=>move(-1),'tiny',15),btn(null,L('今天','Today'),()=>move(0),'btn small'),ib('right',L('下一周期','Next'),()=>move(1),'tiny',15))
   root.append(controls)
-  const weekStart=v.sunday?0:1
+  const weekStart=v.sunday!=null?(v.sunday?0:1):(pref.weekStart===0?0:1)
 
   if(timeline){
     const cfg=timelineScales[scaleKey]||timelineScales.month

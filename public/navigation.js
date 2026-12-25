@@ -38,6 +38,9 @@ function newNote(parent = null, database = false, kind = "") {
       p.database = true;
       p.full = true;
       p.blocks = [createDB(S.doc, p, "")];
+    } else {
+      if (pref.defaultFull) p.full = true;
+      if (pref.defaultSmall) p.small = true;
     }
     if (kind === "meeting") {
       p.title = dayKey() + " " + L("\u4F1A\u8BAE\u8BB0\u5F55", "Meeting notes");
@@ -145,6 +148,8 @@ function pageMenu(p, target, short = false) {
     item("history", L("\u7248\u672C\u5386\u53F2", "Version history"), () => S.team ? S.team.history(p) : pageHistory(p))
   ]);
   const management = actions([
+    !short ? item("upload", L("\u5BFC\u5165", "Import"), () => S.importFiles(p)) : null,
+    item("download", L("\u5BFC\u51FA\u9875\u9762", "Export page"), () => S.export(p)),
     toggle(L("\u9501\u5B9A\u9875\u9762", "Lock page"), locked, (v) => {
       dismiss();
       change(title(p), () => p.locked = v, true, p);
@@ -152,8 +157,6 @@ function pageMenu(p, target, short = false) {
     !locked ? item("trash", L("\u79FB\u5230\u56DE\u6536\u7AD9", "Move to trash"), () => trash(p), null, "danger") : null
   ]);
   const other = actions([
-    !short ? item("upload", L("\u5BFC\u5165", "Import"), () => S.importFiles(p)) : null,
-    item("download", L("\u5BFC\u51FA\u9875\u9762", "Export page"), () => S.export(p)),
     !short ? item("monitor", L("\u6253\u5370\u6216\u53E6\u5B58\u4E3A PDF", "Print or save as PDF"), () => window.print()) : null,
     item("star", fav(p) ? L("\u53D6\u6D88\u6536\u85CF", "Remove from favorites") : L("\u6DFB\u52A0\u5230\u6536\u85CF", "Add to favorites"), () => favorite(p)),
     !p.db && S.doc.home !== p.id ? item("home", L("\u8BBE\u4E3A\u4E3B\u9875", "Set as home"), () => change(title(p), () => S.doc.home = p.id, "nav", null)) : null,
@@ -295,13 +298,15 @@ function shortcutHelp() {
   ];
   modal([modalHead(L("\u5FEB\u6377\u952E", "Keyboard shortcuts")), div("modal-body", commands.map(([k, v]) => div("shortcut-row", span("", v), h("kbd", "", k))))], { width: 500 });
 }
-function trashView() {
+function trashView(initialQuery = "", initialKind = "all") {
   const list = div("trash-list");
   const filters = div("trash-filters");
   const foot = div("modal-foot trash-foot");
-  let kind = "all";
-  const searchBox = input("", L("\u641C\u7D22\u56DE\u6536\u7AD9\u4E2D\u7684\u9875\u9762\u6216\u6570\u636E\u5E93\u2026", "Search pages or databases in trash\u2026"), render);
-  const canModify = (p) => !S.team || !p || S.team.canEdit(p);
+  let kind = initialKind;
+  const searchBox = input(initialQuery, L("\u641C\u7D22\u56DE\u6536\u7AD9\u4E2D\u7684\u9875\u9762\u6216\u6570\u636E\u5E93\u2026", "Search pages or databases in trash\u2026"), render);
+  const canRestore = (p) => !S.team || !p || S.team.canEdit(p);
+  const canPurgePage = (p) => !S.team || !p || !!S.team.info?.owners?.[p.id];
+  const canPurgeDb = (db) => !S.team || S.team.info?.dbRoles?.[db.id] === 5;
   function originOf(p) {
     if (p.db && S.doc.dbs[p.db]) return L("\u6570\u636E\u5E93\uFF1A", "Database: ") + (S.doc.dbs[p.db].title || L("\u672A\u547D\u540D\u6570\u636E\u5E93", "Untitled database"));
     if (p.parent && S.doc.pages[p.parent]) return L("\u539F\u4F4D\u7F6E\uFF1A", "From: ") + title(S.doc.pages[p.parent]);
@@ -331,7 +336,8 @@ function trashView() {
     const rows = [];
     for (const db of showDbs) {
       const host = S.doc.pages[db.page];
-      const editable = canModify(host);
+      const restorable = canRestore(host);
+      const purgeable = canPurgeDb(db);
       rows.push(div(
         "trash-row",
         icon("table", 18),
@@ -340,24 +346,26 @@ function trashView() {
           div("truncate", db.title || L("\u672A\u547D\u540D\u6570\u636E\u5E93", "Untitled database")),
           div("trash-meta", span("", dbOriginOf(db)), span("", "\xB7"), span("", prettyTime(db.trash, true)))
         ),
-        editable ? ib("undo", L("\u6062\u590D\u6570\u636E\u5E93", "Restore database"), () => {
+        restorable ? ib("undo", L("\u6062\u590D\u6570\u636E\u5E93", "Restore database"), () => {
           change(L("\u6062\u590D\u6570\u636E\u5E93", "Restore database"), () => restoreDatabase(S.doc, db), true, S.doc.pages[db.page]);
           render();
         }) : null,
-        editable ? ib("trash", L("\u6C38\u4E45\u5220\u9664\u6570\u636E\u5E93", "Delete database permanently"), () => confirmAction(
+        purgeable ? ib("trash", L("\u6C38\u4E45\u5220\u9664\u6570\u636E\u5E93", "Delete database permanently"), () => confirmAction(
           L("\u6C38\u4E45\u5220\u9664\u6570\u636E\u5E93\uFF1F", "Permanently delete database?"),
           (db.title || L("\u672A\u547D\u540D\u6570\u636E\u5E93", "Untitled database")) + L(" \u53CA\u5176\u5168\u90E8\u8BB0\u5F55\u5C06\u88AB\u5F7B\u5E95\u79FB\u9664\uFF0C\u65E0\u6CD5\u6062\u590D\u3002", " and all its records will be removed permanently."),
           () => {
             change(L("\u6C38\u4E45\u5220\u9664\u6570\u636E\u5E93", "Delete database permanently"), () => purgeDatabase(S.doc, db), true, null);
-            trashView();
+            trashView(searchBox.value, kind);
           },
           L("\u6C38\u4E45\u5220\u9664", "Delete permanently"),
-          true
+          true,
+          () => trashView(searchBox.value, kind)
         ), "danger") : null
       ));
     }
     for (const p of showPages) {
-      const editable = canModify(p);
+      const restorable = canRestore(p);
+      const purgeable = canPurgePage(p);
       rows.push(div(
         "trash-row",
         pageIcon(p),
@@ -366,19 +374,20 @@ function trashView() {
           div("truncate", title(p)),
           div("trash-meta", span("", originOf(p)), span("", "\xB7"), span("", prettyTime(p.trash, true)))
         ),
-        editable ? ib("undo", L("\u6062\u590D", "Restore"), () => {
+        restorable ? ib("undo", L("\u6062\u590D", "Restore"), () => {
           change(L("\u6062\u590D\u9875\u9762", "Restore page"), () => restorePage(S.doc, p));
           render();
         }) : null,
-        editable ? ib("trash", L("\u6C38\u4E45\u5220\u9664", "Delete permanently"), () => confirmAction(
+        purgeable ? ib("trash", L("\u6C38\u4E45\u5220\u9664", "Delete permanently"), () => confirmAction(
           L("\u6C38\u4E45\u5220\u9664\u9875\u9762\uFF1F", "Permanently delete?"),
           title(p) + L(" \u53CA\u5176\u5B50\u9875\u9762\u5C06\u4ECE\u5DE5\u4F5C\u533A\u5F7B\u5E95\u79FB\u9664\u3002", " and its subpages will be removed permanently."),
           () => {
             change(L("\u6C38\u4E45\u5220\u9664", "Delete permanently"), () => purgePage(S.doc, p), true, null);
-            trashView();
+            trashView(searchBox.value, kind);
           },
           L("\u6C38\u4E45\u5220\u9664", "Delete permanently"),
-          true
+          true,
+          () => trashView(searchBox.value, kind)
         ), "danger") : null
       ));
     }
@@ -389,36 +398,39 @@ function trashView() {
         totalAll ? L("\u6CA1\u6709\u5339\u914D\u7684\u56DE\u6536\u7AD9\u9879\u76EE", "No matching items in trash") : L("\u56DE\u6536\u7AD9\u4E3A\u7A7A", "No pages in trash")
       ));
     } else list.replaceChildren(...rows);
-    const actableDbs = showDbs.filter((db) => canModify(S.doc.pages[db.page]));
-    const actablePages = showPages.filter((p) => canModify(p));
-    const allActableDbs = allDbs.filter((db) => canModify(S.doc.pages[db.page]));
-    const allActablePages = allPages.filter((p) => canModify(p));
+    const restorableDbs = showDbs.filter((db) => canRestore(S.doc.pages[db.page]));
+    const restorablePages = showPages.filter((p) => canRestore(p));
+    const purgeableDbs = allDbs.filter((db) => canPurgeDb(db));
+    const purgeablePages = allPages.filter((p) => canPurgePage(p));
+    const purgeCount = purgeableDbs.length + purgeablePages.length;
     const shownCount = rows.length;
     const summaryText = totalAll === shownCount ? L("\u5171 " + totalAll + " \u9879", "Total " + totalAll) : L("\u663E\u793A " + shownCount + " / " + totalAll + " \u9879", "Showing " + shownCount + " / " + totalAll);
     const restoreBtn = btn("undo", L("\u5168\u90E8\u6062\u590D", "Restore all"), () => {
       change(L("\u6279\u91CF\u6062\u590D", "Restore all"), () => {
-        for (const db of actableDbs) restoreDatabase(S.doc, db);
-        for (const p of actablePages) restorePage(S.doc, p);
+        for (const db of restorableDbs) restoreDatabase(S.doc, db);
+        for (const p of restorablePages) restorePage(S.doc, p);
       }, true, null);
-      toast(L("\u5DF2\u6062\u590D ", "Restored ") + (actableDbs.length + actablePages.length) + L(" \u9879", " items"));
+      toast(L("\u5DF2\u6062\u590D ", "Restored ") + (restorableDbs.length + restorablePages.length) + L(" \u9879", " items"));
       render();
     }, "btn border");
-    restoreBtn.disabled = actableDbs.length + actablePages.length === 0;
+    restoreBtn.disabled = restorableDbs.length + restorablePages.length === 0;
+    const skippedOthers = totalAll - purgeCount;
     const emptyBtn = btn("trash", L("\u6E05\u7A7A\u56DE\u6536\u7AD9", "Empty trash"), () => confirmAction(
       L("\u6E05\u7A7A\u56DE\u6536\u7AD9\uFF1F", "Empty trash?"),
-      L("\u5C06\u6C38\u4E45\u5220\u9664\u56DE\u6536\u7AD9\u4E2D\u7684 ", "Permanently delete ") + (allActableDbs.length + allActablePages.length) + L(" \u9879\u5185\u5BB9\uFF08\u542B\u5B50\u9875\u9762\u548C\u6570\u636E\u5E93\uFF09\uFF0C\u6B64\u64CD\u4F5C\u4E0D\u53EF\u64A4\u9500\u3002", " items (including subpages and databases). This cannot be undone."),
+      L("\u5C06\u6C38\u4E45\u5220\u9664\u56DE\u6536\u7AD9\u4E2D\u5C5E\u4E8E\u4F60\u7684 ", "Permanently delete your ") + purgeCount + L(" \u9879\u5185\u5BB9\uFF08\u542B\u5B50\u9875\u9762\u548C\u6570\u636E\u5E93\uFF09\uFF0C\u6B64\u64CD\u4F5C\u4E0D\u53EF\u64A4\u9500\u3002", " items (including subpages and databases). This cannot be undone.") + (skippedOthers > 0 ? L("\uFF08\u53E6\u6709 " + skippedOthers + " \u9879\u4ED6\u4EBA\u6240\u6709\u7684\u5171\u4EAB\u5185\u5BB9\u5C06\u88AB\u4FDD\u7559\uFF09", " (" + skippedOthers + " shared items owned by others will be kept.)") : ""),
       () => {
         change(L("\u6E05\u7A7A\u56DE\u6536\u7AD9", "Empty trash"), () => {
-          for (const db of allActableDbs) purgeDatabase(S.doc, db);
-          for (const p of allActablePages) if (S.doc.pages[p.id]) purgePage(S.doc, p);
+          for (const db of purgeableDbs) purgeDatabase(S.doc, db);
+          for (const p of purgeablePages) if (S.doc.pages[p.id]) purgePage(S.doc, p);
         }, true, null);
         toast(L("\u5DF2\u6E05\u7A7A\u56DE\u6536\u7AD9", "Trash emptied"));
-        trashView();
+        trashView(searchBox.value, kind);
       },
       L("\u6E05\u7A7A\u56DE\u6536\u7AD9", "Empty trash"),
-      true
+      true,
+      () => trashView(searchBox.value, kind)
     ), "btn border danger");
-    emptyBtn.disabled = allActableDbs.length + allActablePages.length === 0;
+    emptyBtn.disabled = purgeCount === 0;
     foot.replaceChildren(span("meta trash-summary", summaryText), grow(), restoreBtn, emptyBtn);
   }
   render();
@@ -620,7 +632,7 @@ function renderSidebar() {
     btn("trash", L("\u56DE\u6536\u7AD9", "Trash"), trashView, "nav-btn")
   );
   root.replaceChildren(...[
-    div("side-top", ib("panel", tip(L("\u6536\u8D77\u4FA7\u8FB9\u680F", "Close sidebar"), "\u2318 \\"), () => sidebarClosed(true), "", 19), S.team?.profileButton(), grow(), custom?.inbox, ib("history", L("\u7248\u672C\u8BB0\u5F55", "Version history"), showHistory, "", 19), ib("edit", L("\u65B0\u5EFA\u9875\u9762", "New page"), () => newNote(), "", 19)),
+    div("side-top", ib("panel", tip(L("\u6536\u8D77\u4FA7\u8FB9\u680F", "Close sidebar"), "\u2318 \\"), () => sidebarClosed(true), "", 19), S.team?.workspaceButton ? S.team.workspaceButton() : S.team?.profileButton(), grow(), custom?.inbox, ib("history", L("\u7248\u672C\u8BB0\u5F55", "Version history"), showHistory, "", 19), ib("edit", L("\u65B0\u5EFA\u9875\u9762", "New page"), () => newNote(), "", 19)),
     btn(null, [L("\u641C\u7D22", "Search"), grow(), h("kbd", "", "\u2318K")], () => search(), "side-search"),
     custom?.tabs || div(
       "side-mode",
@@ -632,7 +644,7 @@ function renderSidebar() {
     custom?.footer,
     div(
       "side-bottom",
-      btn(null, [S.team?.workspaceLogo?.() || h("img", { class: "workspace-logo", src: $('link[rel="icon"][type="image/svg+xml"]')?.href || "/boundless.svg?v=2", alt: "", width: 20, height: 20 }), span("truncate", workspaceName(S.doc)), icon("down", 13)], (e, b) => workspaceMenu(b), "btn"),
+      S.team && !S.team.public ? S.team.profileButton() : btn(null, [S.team?.workspaceLogo?.() || h("img", { class: "workspace-logo", src: $('link[rel="icon"][type="image/svg+xml"]')?.href || "/boundless.svg?v=2", alt: "", width: 20, height: 20 }), span("truncate", workspaceName(S.doc)), icon("down", 13)], (e, b) => workspaceMenu(b), "btn"),
       ib("help", L("\u5E2E\u52A9\u548C\u5FEB\u6377\u952E", "Help & shortcuts"), shortcutHelp),
       ib("grid", L("\u5DE5\u4F5C\u533A\u5DE5\u5177", "Workspace tools"), (e, b) => sidebarMore(b))
     ),

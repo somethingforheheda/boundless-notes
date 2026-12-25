@@ -35,6 +35,9 @@ function newNote(parent=null,database=false,kind=''){
     if(database){
       p.database=true;p.full=true
       p.blocks=[createDB(S.doc,p,'')]
+    }else{
+      if(pref.defaultFull)p.full=true
+      if(pref.defaultSmall)p.small=true
     }
     if(kind==='meeting'){
       p.title=dayKey()+' '+L('会议记录','Meeting notes');p.icon='📝'
@@ -123,12 +126,12 @@ function pageMenu(p,target,short=false){
     item('history',L('版本历史','Version history'),()=>S.team?S.team.history(p):pageHistory(p))
   ])
   const management=actions([
+    !short?item('upload',L('导入','Import'),()=>S.importFiles(p)):null,
+    item('download',L('导出页面','Export page'),()=>S.export(p)),
     toggle(L('锁定页面','Lock page'),locked,v=>{dismiss();change(title(p),()=>p.locked=v,true,p)},'lock'),
     !locked?item('trash',L('移到回收站','Move to trash'),()=>trash(p),null,'danger'):null
   ])
   const other=actions([
-    !short?item('upload',L('导入','Import'),()=>S.importFiles(p)):null,
-    item('download',L('导出页面','Export page'),()=>S.export(p)),
     !short?item('monitor',L('打印或另存为 PDF','Print or save as PDF'),()=>window.print()):null,
     item('star',fav(p)?L('取消收藏','Remove from favorites'):L('添加到收藏','Add to favorites'),()=>favorite(p)),
     !p.db&&S.doc.home!==p.id?item('home',L('设为主页','Set as home'),()=>change(title(p),()=>S.doc.home=p.id,'nav',null)):null,
@@ -223,13 +226,15 @@ function shortcutHelp(){
   ]
   modal([modalHead(L('快捷键','Keyboard shortcuts')),div('modal-body',commands.map(([k,v])=>div('shortcut-row',span('',v),h('kbd','',k))))],{width:500})
 }
-function trashView(){
+function trashView(initialQuery = '', initialKind = 'all'){
   const list=div('trash-list')
   const filters=div('trash-filters')
   const foot=div('modal-foot trash-foot')
-  let kind='all'
-  const searchBox=input('',L('搜索回收站中的页面或数据库…','Search pages or databases in trash…'),render)
-  const canModify=p=>!S.team||!p||S.team.canEdit(p)
+  let kind=initialKind
+  const searchBox=input(initialQuery,L('搜索回收站中的页面或数据库…','Search pages or databases in trash…'),render)
+  const canRestore=p=>!S.team||!p||S.team.canEdit(p)
+  const canPurgePage=p=>!S.team||!p||!!S.team.info?.owners?.[p.id]
+  const canPurgeDb=db=>!S.team||S.team.info?.dbRoles?.[db.id]===5
   function originOf(p){
     if(p.db&&S.doc.dbs[p.db])return L('数据库：','Database: ')+(S.doc.dbs[p.db].title||L('未命名数据库','Untitled database'))
     if(p.parent&&S.doc.pages[p.parent])return L('原位置：','From: ')+title(S.doc.pages[p.parent])
@@ -258,33 +263,35 @@ function trashView(){
     const rows=[]
     for(const db of showDbs){
       const host=S.doc.pages[db.page]
-      const editable=canModify(host)
+      const restorable=canRestore(host)
+      const purgeable=canPurgeDb(db)
       rows.push(div('trash-row',icon('table',18),
         div('grow',
           div('truncate',db.title||L('未命名数据库','Untitled database')),
           div('trash-meta',span('',dbOriginOf(db)),span('','·'),span('',prettyTime(db.trash,true)))),
-        editable?ib('undo',L('恢复数据库','Restore database'),()=>{
+        restorable?ib('undo',L('恢复数据库','Restore database'),()=>{
           change(L('恢复数据库','Restore database'),()=>restoreDatabase(S.doc,db),true,S.doc.pages[db.page])
           render()
         }):null,
-        editable?ib('trash',L('永久删除数据库','Delete database permanently'),()=>confirmAction(
+        purgeable?ib('trash',L('永久删除数据库','Delete database permanently'),()=>confirmAction(
           L('永久删除数据库？','Permanently delete database?'),
           (db.title||L('未命名数据库','Untitled database'))+L(' 及其全部记录将被彻底移除，无法恢复。',' and all its records will be removed permanently.'),
-          ()=>{change(L('永久删除数据库','Delete database permanently'),()=>purgeDatabase(S.doc,db),true,null);trashView()},
-          L('永久删除','Delete permanently'),true),'danger'):null))
+          ()=>{change(L('永久删除数据库','Delete database permanently'),()=>purgeDatabase(S.doc,db),true,null);trashView(searchBox.value,kind)},
+          L('永久删除','Delete permanently'),true,()=>trashView(searchBox.value,kind)),'danger'):null))
     }
     for(const p of showPages){
-      const editable=canModify(p)
+      const restorable=canRestore(p)
+      const purgeable=canPurgePage(p)
       rows.push(div('trash-row',pageIcon(p),
         div('grow',
           div('truncate',title(p)),
           div('trash-meta',span('',originOf(p)),span('','·'),span('',prettyTime(p.trash,true)))),
-        editable?ib('undo',L('恢复','Restore'),()=>{change(L('恢复页面','Restore page'),()=>restorePage(S.doc,p));render()}):null,
-        editable?ib('trash',L('永久删除','Delete permanently'),()=>confirmAction(
+        restorable?ib('undo',L('恢复','Restore'),()=>{change(L('恢复页面','Restore page'),()=>restorePage(S.doc,p));render()}):null,
+        purgeable?ib('trash',L('永久删除','Delete permanently'),()=>confirmAction(
           L('永久删除页面？','Permanently delete?'),
           title(p)+L(' 及其子页面将从工作区彻底移除。',' and its subpages will be removed permanently.'),
-          ()=>{change(L('永久删除','Delete permanently'),()=>purgePage(S.doc,p),true,null);trashView()},
-          L('永久删除','Delete permanently'),true),'danger'):null))
+          ()=>{change(L('永久删除','Delete permanently'),()=>purgePage(S.doc,p),true,null);trashView(searchBox.value,kind)},
+          L('永久删除','Delete permanently'),true,()=>trashView(searchBox.value,kind)),'danger'):null))
     }
 
     if(!rows.length){
@@ -292,35 +299,38 @@ function trashView(){
         totalAll?L('没有匹配的回收站项目','No matching items in trash'):L('回收站为空','No pages in trash')))
     }else list.replaceChildren(...rows)
 
-    const actableDbs=showDbs.filter(db=>canModify(S.doc.pages[db.page]))
-    const actablePages=showPages.filter(p=>canModify(p))
-    const allActableDbs=allDbs.filter(db=>canModify(S.doc.pages[db.page]))
-    const allActablePages=allPages.filter(p=>canModify(p))
+    const restorableDbs=showDbs.filter(db=>canRestore(S.doc.pages[db.page]))
+    const restorablePages=showPages.filter(p=>canRestore(p))
+    const purgeableDbs=allDbs.filter(db=>canPurgeDb(db))
+    const purgeablePages=allPages.filter(p=>canPurgePage(p))
+    const purgeCount=purgeableDbs.length+purgeablePages.length
     const shownCount=rows.length
     const summaryText=totalAll===shownCount
       ?L('共 '+totalAll+' 项','Total '+totalAll)
       :L('显示 '+shownCount+' / '+totalAll+' 项','Showing '+shownCount+' / '+totalAll)
     const restoreBtn=btn('undo',L('全部恢复','Restore all'),()=>{
       change(L('批量恢复','Restore all'),()=>{
-        for(const db of actableDbs)restoreDatabase(S.doc,db)
-        for(const p of actablePages)restorePage(S.doc,p)
+        for(const db of restorableDbs)restoreDatabase(S.doc,db)
+        for(const p of restorablePages)restorePage(S.doc,p)
       },true,null)
-      toast(L('已恢复 ','Restored ')+(actableDbs.length+actablePages.length)+L(' 项',' items'))
+      toast(L('已恢复 ','Restored ')+(restorableDbs.length+restorablePages.length)+L(' 项',' items'))
       render()
     },'btn border')
-    restoreBtn.disabled=actableDbs.length+actablePages.length===0
+    restoreBtn.disabled=restorableDbs.length+restorablePages.length===0
+    const skippedOthers=totalAll-purgeCount
     const emptyBtn=btn('trash',L('清空回收站','Empty trash'),()=>confirmAction(
       L('清空回收站？','Empty trash?'),
-      L('将永久删除回收站中的 ','Permanently delete ')+(allActableDbs.length+allActablePages.length)+L(' 项内容（含子页面和数据库），此操作不可撤销。',' items (including subpages and databases). This cannot be undone.'),
+      L('将永久删除回收站中属于你的 ','Permanently delete your ')+purgeCount+L(' 项内容（含子页面和数据库），此操作不可撤销。',' items (including subpages and databases). This cannot be undone.')+
+      (skippedOthers>0?L('（另有 '+skippedOthers+' 项他人所有的共享内容将被保留）',' ('+skippedOthers+' shared items owned by others will be kept.)'):''),
       ()=>{
         change(L('清空回收站','Empty trash'),()=>{
-          for(const db of allActableDbs)purgeDatabase(S.doc,db)
-          for(const p of allActablePages)if(S.doc.pages[p.id])purgePage(S.doc,p)
+          for(const db of purgeableDbs)purgeDatabase(S.doc,db)
+          for(const p of purgeablePages)if(S.doc.pages[p.id])purgePage(S.doc,p)
         },true,null)
         toast(L('已清空回收站','Trash emptied'))
-        trashView()
-      },L('清空回收站','Empty trash'),true),'btn border danger')
-    emptyBtn.disabled=allActableDbs.length+allActablePages.length===0
+        trashView(searchBox.value,kind)
+      },L('清空回收站','Empty trash'),true,()=>trashView(searchBox.value,kind)),'btn border danger')
+    emptyBtn.disabled=purgeCount===0
     foot.replaceChildren(span('meta trash-summary',summaryText),grow(),restoreBtn,emptyBtn)
   }
   render()
@@ -459,13 +469,16 @@ export function renderSidebar(){
     section('private',L('我的页面','Private'),tree.map(p=>sidePage(p,'tree')),[ib('plus',L('新建页面','New page'),()=>newNote(),'tiny')]),
     div('spacer'),btn('trash',L('回收站','Trash'),trashView,'nav-btn'))
   root.replaceChildren(...[
-    div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team?.profileButton(),grow(),custom?.inbox,ib('history',L('版本记录','Version history'),showHistory,'',19),ib('edit',L('新建页面','New page'),()=>newNote(),'',19)),
+    div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team?.workspaceButton?S.team.workspaceButton():S.team?.profileButton(),grow(),custom?.inbox,ib('history',L('版本记录','Version history'),showHistory,'',19),ib('edit',L('新建页面','New page'),()=>newNote(),'',19)),
     btn(null,[L('搜索','Search'),grow(),h('kbd','','⌘K')],()=>search(),'side-search'),
     custom?.tabs||div('side-mode',btn('home',L('主页','Home'),()=>S.navigate(S.doc.pages[S.doc.home]&&!trashed(S.doc,S.doc.pages[S.doc.home])?S.doc.pages[S.doc.home]:pages(S.doc,false)[0]),'btn','',19),
       ib('library',L('页面库','Library'),()=>search('',{library:true})),ib('star',L('收藏','Favorites'),()=>search('',{kind:'fav'}))),
     list,
     custom?.footer,
-    div('side-bottom',btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
+    div('side-bottom',
+      S.team&&!S.team.public
+        ?S.team.profileButton()
+        :btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size].filter(Boolean))
   if(previous?.dataset.tab===list.dataset.tab)list.scrollTop=previous?.scrollTop||0
   reorder(oldRows,root,'.side-page','motionId',245)
