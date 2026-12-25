@@ -21,8 +21,18 @@ export function preferences(){
       enterNewline:!!pref.enterNewline,defaultFull:!!pref.defaultFull,defaultSmall:!!pref.defaultSmall
     }))
   }catch{}
-  document.documentElement.dataset.theme=pref.theme==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):pref.theme
-  document.documentElement.dataset.contrast=pref.highContrast?'high':'' 
+  const rootEl=document.documentElement
+  const prevTheme=rootEl.dataset.theme||'',prevContrast=rootEl.dataset.contrast||''
+  const nextTheme=pref.theme==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):pref.theme
+  const nextContrast=pref.highContrast?'high':''
+  const themeChanged=!!prevTheme&&(prevTheme!==nextTheme||prevContrast!==nextContrast)
+  if(themeChanged)rootEl.setAttribute('data-theme-switching','')
+  rootEl.dataset.theme=nextTheme
+  rootEl.dataset.contrast=nextContrast
+  if(themeChanged){
+    void rootEl.offsetHeight
+    requestAnimationFrame(()=>rootEl.removeAttribute('data-theme-switching'))
+  }
   document.documentElement.lang=L('zh-CN','en')
   document.documentElement.style.setProperty('--sidebar',clamp(pref.sidebar,204,480)+'px')
   document.documentElement.style.setProperty('--peek',pref.width===720&&!pref.resizedPeek?'clamp(440px,50vw,1300px)':clamp(pref.width,380,1300)+'px')

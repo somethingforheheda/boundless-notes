@@ -68,7 +68,7 @@ export function pulse(el,star=false){
     [{scale:'.89'},{scale:'1.055',offset:.54},{scale:'1'}],star?310:220)
 }
 export function reveal(el,x=0,y=5,duration=205){
-  animateUI(el,[{opacity:.28,translate:x+'px '+y+'px'},{opacity:1,translate:'0 0'}],duration)
+  animateUI(el,[{opacity:.55,translate:x+'px '+y+'px'},{opacity:1,offset:.45},{opacity:1,translate:'0 0'}],duration)
 }
 // Map screen-space rectangles to local transforms. A control inside a moving
 // frame needs the inverse of that frame's *current* scale, not the inverse
@@ -386,10 +386,11 @@ export function reorder(before,root,selector,key,duration=270){
   if(!before?.size)return
   const after=positions(root,selector,key)
   if(!after)return
-  const tasks=[]
+  const tasks=[],fresh=[]
+  let openedDown=false
   for(const [id,{el,r}] of after){
     const last=before.get(id)
-    if(!last){tasks.push(()=>reveal(el,0,5,190));continue}
+    if(!last){fresh.push(el);continue}
     if(key==='row'&&el.matches('.db-row')){
       const a=last.el.querySelectorAll('.type-status,.type-select,.type-multi,.type-check')
       const b=el.querySelectorAll('.type-status,.type-select,.type-multi,.type-check')
@@ -397,9 +398,20 @@ export function reorder(before,root,selector,key,duration=270){
     }
     const x=last.r.left-r.left,y=last.r.top-r.top
     if(Math.abs(x)+Math.abs(y)<1)continue
+    if(y<-8)openedDown=true
     if(Math.abs(y)>innerHeight*.85||Math.abs(x)>innerWidth*.82)tasks.push(()=>reveal(el))
     else tasks.push(()=>animateUI(el,[{translate:x+'px '+y+'px'},{translate:'0 0'}],duration))
   }
+  fresh.forEach((el,i)=>{
+    if(openedDown){
+      const stagger=Math.min(i,5)*16
+      tasks.push(()=>animateUI(el,[
+        {opacity:0,translate:'0 -6px'},
+        {opacity:0,translate:'0 -4px',offset:.28},
+        {opacity:1,translate:'0 0'}
+      ],Math.max(200,duration)+stagger))
+    }else tasks.push(()=>reveal(el,0,5,190))
+  })
   tasks.slice(0,48).forEach(run=>run())
 }
 export function editorPositions(root){
@@ -411,17 +423,23 @@ export function editorMove(before,root){
   const doc=root?.querySelector('.doc')
   if(!doc||before?.page!==doc.dataset.doc||!before?.blocks)return
   reorder(before.blocks,doc,'.block[data-bid]','bid',212)
-  // Retain only a removed, non-media text block for the short exit.
+  // Retain a single removed text block for a short exit, but skip when collapsing
+  // multiple toggle children (otherwise one stray line lingers over upward-sliding siblings).
   const ids=new Set([...doc.querySelectorAll('.block[data-bid]')].map(el=>el.dataset.bid))
-  for(const [id,{el,r}] of before.blocks){
-    if(ids.has(id)||el.isConnected||!el.querySelector('.rich')||!el.textContent||el.querySelector('img,video,iframe,input:focus'))continue
-    const ghost=document.createElement('div')
-    ghost.className='block-exit';ghost.inert=true
-    ghost.textContent=el.querySelector('.rich').textContent
-    Object.assign(ghost.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px'})
-    document.body.append(ghost)
-    animateUI(ghost,[{opacity:.6},{opacity:0,translate:'0 -4px'}],110,'ease-out',()=>ghost.remove())
-    break
+  const removed=[]
+  for(const [id,item] of before.blocks){
+    if(!ids.has(id)&&!item.el.isConnected)removed.push(item)
+  }
+  if(removed.length===1){
+    const {el,r}=removed[0]
+    if(el.querySelector('.rich')&&el.textContent&&!el.querySelector('img,video,iframe,input:focus')){
+      const ghost=document.createElement('div')
+      ghost.className='block-exit';ghost.inert=true
+      ghost.textContent=el.querySelector('.rich').textContent
+      Object.assign(ghost.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px'})
+      document.body.append(ghost)
+      animateUI(ghost,[{opacity:.55},{opacity:0,translate:'0 -4px'}],95,'ease-out',()=>ghost.remove())
+    }
   }
 }
 const indicators=new WeakMap()

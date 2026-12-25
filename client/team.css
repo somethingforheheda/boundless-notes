@@ -753,6 +753,19 @@
     transform: translateY(5px);
   }
 }
+@keyframes bl-pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  36% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
 .bl-floating-ai {
   position: fixed;
   right: 24px;
@@ -813,7 +826,7 @@
   overflow: auto;
   padding: 6px 5px;
   user-select: none;
-  animation: bl-in 0.17s ease-out;
+  animation: bl-pop-in 0.165s cubic-bezier(0.2, 0.84, 0.24, 1);
   scrollbar-width: thin;
 }
 .bl-format > .line {

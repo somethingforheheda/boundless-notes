@@ -3,6 +3,7 @@ import {S, change, flush, title, showHistory, undo} from './state.js'
 import {h, div, span, btn, grow, icon, note, modal, modalHead, toast, copyText, confirmAction, fail, L} from './ui.js'
 import {clone, block} from './model.js'
 import {plain} from './rich.js'
+import {animateUI} from './motion.js'
 function previewText(doc, p, b) {
   if (b.type === "database") return "\u25A6 " + (doc.dbs[b.db]?.title || L("\u6570\u636E\u5E93", "Database"));
   if (b.type === "page" || b.type === "link") return "\u2197 " + title(doc.pages[b.page]);
@@ -52,14 +53,23 @@ async function pageHistory(p) {
     let sequence = 0;
     async function pick(v, el) {
       const token = ++sequence;
+      const switching = preview.childElementCount > 0 && !preview.firstElementChild?.classList.contains("empty-note");
       for (const other of list.children) other.classList.toggle("selected", other === el);
-      preview.replaceChildren(note(L("\u6B63\u5728\u8BFB\u53D6\u2026", "Loading\u2026")));
-      footer.replaceChildren();
+      if (switching) {
+        preview.style.opacity = "0.6";
+        preview.setAttribute("aria-busy", "true");
+      } else {
+        preview.replaceChildren(note(L("\u6B63\u5728\u8BFB\u53D6\u2026", "Loading\u2026")));
+        footer.replaceChildren();
+      }
       const { doc } = await S.store.load(v.rev);
       if (token !== sequence) return;
+      preview.style.opacity = "";
+      preview.removeAttribute("aria-busy");
       const old = doc.pages[p.id];
       if (!old) {
         preview.replaceChildren(note(L("\u6B64\u65F6\u8FD8\u6CA1\u6709\u8FD9\u4E2A\u9875\u9762\u3002", "This page did not exist yet.")));
+        footer.replaceChildren();
         return;
       }
       const entries = old.blocks.map((b) => ({ b, text: previewText(doc, old, b) }));
@@ -70,6 +80,8 @@ async function pageHistory(p) {
         ...entries.map((x) => div("version-block kind-" + x.b.type, previewLine(x.b, x.text)))
       );
       preview.scrollTop = 0;
+      if (switching) animateUI(preview, [{ opacity: 0.55, translate: "0 4px" }, { opacity: 1, translate: "0 0" }], 165);
+      footer.replaceChildren();
       footer.append(
         btn("duplicate", L("\u590D\u5236\u7EAF\u6587\u672C", "Copy text"), () => copyText([title(old), ...entries.map((x) => x.text)].join("\n")), "btn subtle"),
         grow(),

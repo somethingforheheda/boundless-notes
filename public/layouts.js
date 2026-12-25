@@ -5,7 +5,7 @@ import {$, h, div, span, grow, append, btn, ib, icon, item, checkbox, pageIcon, 
 import {viewChange, cellContent, editCell, calendarGrid, weekLabels, monthText, labelFor, typeIcon, fileDrop, dateLabel, formatNumber} from './properties.js'
 import {mediaKind, previewNode, mediaPicker, fileList} from './media.js'
 import {plain} from './rich.js'
-import {touchMove, markEdge} from './motion.js'
+import {touchMove, markEdge, animateUI} from './motion.js'
 const BATCH_SIZE = 60;
 const timelineScales = { day: { days: 21, minCol: 42, label: ["\u65E5", "Day"] }, week: { days: 28, minCol: 36, label: ["\u5468", "Week"] }, month: { days: 0, minCol: 33, label: ["\u6708", "Month"] }, quarter: { days: 90, minCol: 18, label: ["\u5B63", "Quarter"] } };
 const scaleState = /* @__PURE__ */ new Map();
@@ -22,10 +22,14 @@ function groupLabel(ctx, c, key) {
 function groupHeader(ctx, c, key, rows) {
   const uid = ctx.v.id + ":" + key, closed = S.collapsed.has(uid);
   const toggle = () => {
+    const opened = closed;
     closed ? S.collapsed.delete(uid) : S.collapsed.add(uid);
     S.render("db:" + ctx.db.id);
+    const svg = ctx.root?.querySelector('.group-label[data-group-key="' + CSS.escape(uid) + '"] > svg:first-child');
+    if (svg) animateUI(svg, [{ rotate: opened ? "-90deg" : "90deg" }, { rotate: "0deg" }], 170);
   };
   const lbl = btn(closed ? "right" : "down", [groupLabel(ctx, c, key), span("group-count", String(rows.length))], toggle, "btn group-label", "", 15);
+  lbl.dataset.groupKey = uid;
   lbl.setAttribute("aria-expanded", String(!closed));
   return div(
     "group-heading",

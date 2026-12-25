@@ -494,9 +494,13 @@ function sidePage(p,section,depth=0,tree=section==='tree',parentKey=''){
       pref.views[p.blocks[0].id]=v.id;preferences();S.navigate(p)
     }},icon('bullet',15),v.name))]
 }
+let toggledSection: {kind:'section'|'space',key:string,opened:boolean}|null=null
+export function markSectionToggle(kind:'section'|'space',key:string,opened:boolean){
+  toggledSection={kind,key,opened}
+}
 function section(id,text,items,actions=[]){
   const shut=pref.sections[id]
-  return div('side-section',div('side-section-head',btn(null,text,()=>{pref.sections[id]=!shut;preferences();renderSidebar()},'section-text'),shut?icon('right',12):null,grow(),actions),shut?null:items)
+  return h('div',{class:'side-section','data-section':id},div('side-section-head',btn(null,[span('truncate',text),icon(shut?'right':'down',12)],()=>{markSectionToggle('section',id,!!shut);pref.sections[id]=!shut;preferences();renderSidebar()},'section-text'),grow(),actions),shut?null:items)
 }
 export function sidebarClosed(value,instant=false){
   clearTimeout(S.hoverTimer)
@@ -508,7 +512,10 @@ export function renderSidebar(){
   const root=$('#sidebar'),previous=$('.side-list',root)
   if(S.team?.public){root.replaceChildren();return}
   const prevTab=previous?.dataset.tab,prevScroll=previous?.scrollTop||0
-  const oldRows=positions(root,'.side-page','motionId')
+  const sectionEvent=toggledSection;toggledSection=null
+  const oldRows=sectionEvent?null:positions(root,'.side-page','motionId')
+  const oldSections=sectionEvent?positions(root,'[data-section]','section'):null
+  const oldSpaces=sectionEvent?.kind==='space'?positions(root,'.bl-space[data-space]','space'):null
   const size=div('sidebar-resize')
   size.onpointerdown=e=>{
     const start=pref.sidebar
@@ -541,7 +548,28 @@ export function renderSidebar(){
         :btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size].filter(Boolean))
   if(previous&&prevTab===list.dataset.tab)list.scrollTop=prevScroll
-  reorder(oldRows,root,'.side-page','motionId',245)
+  if(sectionEvent){
+    reorder(oldSections,root,'[data-section]','section',215)
+    if(oldSpaces)reorder(oldSpaces,root,'.bl-space[data-space]','space',215)
+    const sel=sectionEvent.kind==='space'
+      ?'.bl-space[data-space="'+CSS.escape(sectionEvent.key)+'"]'
+      :'[data-section="'+CSS.escape(sectionEvent.key)+'"]'
+    const box=root.querySelector(sel)
+    const chevron=box?.querySelector(sectionEvent.kind==='space'?':scope > .bl-row > .nav-btn > svg:first-child':':scope > .side-section-head .section-text svg')
+    if(chevron)animateUI(chevron,[{rotate:sectionEvent.opened?'-90deg':'90deg'},{rotate:'0deg'}],170)
+    if(sectionEvent.opened&&box){
+      const revealTargets=sectionEvent.kind==='space'
+        ?[...box.children].slice(1,9)
+        :[...box.querySelectorAll(':scope > .bl-section-rows, :scope > .recent-pages, :scope > .side-empty, :scope > .nav-btn')]
+      revealTargets.forEach((node,idx)=>animateUI(node,[
+        {opacity:0,translate:'0 -6px'},
+        {opacity:0,offset:.24,translate:'0 -4px'},
+        {opacity:1,translate:'0 0'}
+      ],205+Math.min(idx,4)*14))
+    }
+  }else{
+    reorder(oldRows,root,'.side-page','motionId',245)
+  }
   const treeEvent=toggledTree;toggledTree=null
   if(treeEvent){
     const parentRow=root.querySelector('.side-page[data-page="'+CSS.escape(treeEvent.id)+'"]')

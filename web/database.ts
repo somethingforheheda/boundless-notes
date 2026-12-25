@@ -1004,26 +1004,39 @@ class VirtualTableController{
       const vh=this.getViewportSize().vh
       const scrollTop=this.vscroll.scrollTop
       const mapping=this.virtualizer.computeWindow(scrollTop,vh,performance.now()).mapping
-      let animated=0
+      let animated=0,openedDown=false
       const structuralChange=this.flatItems.length!==prevFlatLen
+      const fresh=[]
       for(const [idx,entry] of this.mounted){
         if(animated>=36)break
-        if(entry.item.kind!=='row'&&entry.item.kind!=='group')continue
+        if(entry.item.kind!=='row'&&entry.item.kind!=='group'&&entry.item.kind!=='add')continue
         const newY=Math.round(toVisualTop(this.virtualizer.tree.offsetOf(idx),scrollTop,mapping))
         const oldY=beforePos.get(entry.itemKey)
         if(oldY!==undefined){
           const dy=oldY-newY
+          if(dy<-8)openedDown=true
           if(Math.abs(dy)>=2&&Math.abs(dy)<=vh*1.15){
             entry.el.getAnimations?.().forEach(a=>a.cancel())
             animateUI(entry.el,[{transform:'translate3d(0,'+oldY+'px,0)'},{transform:'translate3d(0,'+newY+'px,0)'}],225)
             animated++
           }
-        }else if(structuralChange&&animated<24){
-          entry.el.getAnimations?.().forEach(a=>a.cancel())
-          animateUI(entry.el,[{opacity:0.2,transform:'translate3d(0,'+(newY+6)+'px,0)'},{opacity:1,transform:'translate3d(0,'+newY+'px,0)'}],175)
-          animated++
+        }else if(structuralChange&&fresh.length<24){
+          fresh.push({entry,newY})
         }
       }
+      fresh.forEach(({entry,newY},i)=>{
+        entry.el.getAnimations?.().forEach(a=>a.cancel())
+        if(openedDown){
+          const stagger=Math.min(i,5)*15
+          animateUI(entry.el,[
+            {opacity:0,transform:'translate3d(0,'+(newY-6)+'px,0)'},
+            {opacity:0,offset:0.3,transform:'translate3d(0,'+(newY-4)+'px,0)'},
+            {opacity:1,transform:'translate3d(0,'+newY+'px,0)'}
+          ],220+stagger)
+        }else{
+          animateUI(entry.el,[{opacity:0.45,transform:'translate3d(0,'+(newY+5)+'px,0)'},{opacity:1,transform:'translate3d(0,'+newY+'px,0)'}],175)
+        }
+      })
     }
   }
 
@@ -1166,10 +1179,15 @@ class VirtualTableController{
     const ctx=this.ctx,{v,db}=ctx,metrics=this.metrics
     if(item.kind==='group'){
       const el=div('db-vitem db-vgroup')
+      const groupUid=v.id+':'+item.groupKey
       const lbl=btn(item.closed?'right':'down',[groupLabel(ctx,item.prop,item.groupKey),span('group-count',String(item.count))],()=>{
-        if(item.closed)S.collapsed.delete(v.id+':'+item.groupKey);else S.collapsed.add(v.id+':'+item.groupKey)
+        const opened=!!item.closed
+        if(item.closed)S.collapsed.delete(groupUid);else S.collapsed.add(groupUid)
         S.render('db:'+db.id)
+        const svg=ctx.root?.querySelector('.group-label[data-group-key="'+CSS.escape(groupUid)+'"] > svg:first-child')
+        if(svg)animateUI(svg,[{rotate:opened?'-90deg':'90deg'},{rotate:'0deg'}],170)
       },'btn group-label','',14)
+      lbl.dataset.groupKey=groupUid
       lbl.setAttribute('aria-expanded',String(!item.closed))
       el.append(div('group-heading',lbl,!ctx.locked?ib('plus',L('在此组新建','New page in group'),()=>ctx.add({group:item.groupKey,inline:true}),'tiny',16):null))
       if(!ctx.locked&&item.prop&&!readOnly.includes(item.prop.type)){

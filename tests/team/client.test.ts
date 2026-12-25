@@ -2030,3 +2030,62 @@ test('Motion craft wave: opaque side peek/modals, chart grow/draw animations, se
   assert.match(navTs, /if\(arrowSvg\)animateUI\(arrowSvg,/)
   assert.match(navTs, /data-parent-id/)
 })
+
+test('Motion craft wave 2: atomic theme swap, AI dock exit/morph geometry, collision-free toggle/group/sidebar reveals, version history & format bar', async () => {
+  const { readFileSync } = await import('node:fs')
+  const motionCss = readFileSync('public/motion.css', 'utf8')
+  const uiTs = readFileSync('web/ui.ts', 'utf8')
+  const motionTs = readFileSync('web/motion.ts', 'utf8')
+  const editorTs = readFileSync('web/editor.ts', 'utf8')
+  const databaseTs = readFileSync('web/database.ts', 'utf8')
+  const layoutsTs = readFileSync('web/layouts.ts', 'utf8')
+  const navTs = readFileSync('web/navigation.ts', 'utf8')
+  const sidebarTs = readFileSync('client/sidebar.ts', 'utf8')
+  const panelsTs = readFileSync('client/panels.ts', 'utf8')
+  const agentCss = readFileSync('client/agent.css', 'utf8')
+  const teamCss = readFileSync('client/team.css', 'utf8')
+  const membersTs = readFileSync('client/members.ts', 'utf8')
+  const historyTs = readFileSync('web/history.ts', 'utf8')
+
+  // 1. Atomic theme switch suppresses lingering button/card CSS transitions
+  assert.match(motionCss, /:root\[data-theme-switching\] \*/)
+  assert.match(uiTs, /rootEl\.setAttribute\('data-theme-switching',''\)/)
+  assert.match(uiTs, /requestAnimationFrame\(\(\)=>rootEl\.removeAttribute\('data-theme-switching'\)\)/)
+
+  // 2. AI dock close preserves chat layout via data-exiting-pane and disables re-triggered child keyframes
+  assert.match(panelsTs, /if \(paneKind\) pane\.setAttribute\?\.\('data-exiting-pane', paneKind\)/)
+  assert.match(agentCss, /\.bl-pane:is\(\[data-pane='chat'\], \[data-exiting-pane='chat'\]\):not\(\.bl-chat-page\) \.bl-hello/)
+  assert.match(agentCss, /\.bl-panel-exit \*,[\s\S]*animation: none !important;/)
+
+  // 3. AI Dock <-> Float morph bottom-anchors welcome / bottom-pinned feed
+  assert.match(panelsTs, /add\(body, 'feed', 'pane', bodyPinned \? 'bottom' : 'center'\)/)
+  assert.match(panelsTs, /now\.align === 'bottom'[\s\S]*prior\.top \+ prior\.height - dest\.height/)
+
+  // 4. Toggle & grouped table expand guard against downward-slide overlap + rotate chevrons smoothly
+  assert.match(motionTs, /if\(y<-8\)openedDown=true/)
+  assert.match(motionTs, /if\(removed\.length===1\)/)
+  assert.match(editorTs, /\.toggle-marker svg'\)[\s\S]*animateUI\(svg/)
+  assert.match(databaseTs, /if\(dy<-8\)openedDown=true/)
+  assert.match(databaseTs, /entry\.item\.kind!=='add'/)
+  assert.match(databaseTs, /data-group-key/)
+  assert.match(layoutsTs, /data-group-key/)
+  assert.doesNotMatch(motionCss, /rotate\(-2deg\)/)
+
+  // 5. Sidebar section/space collapse FLIPs sections & utility block and rotates chevrons
+  assert.match(navTs, /export function markSectionToggle/)
+  assert.match(navTs, /reorder\(oldSections,root,'\[data-section\]','section',215\)/)
+  assert.match(sidebarTs, /markSectionToggle\('section', key, !!closed\)/)
+  assert.match(sidebarTs, /markSectionToggle\('space', space\.id, !!closed\)/)
+  assert.match(sidebarTs, /'data-section': '__utility'/)
+
+  // 6. Version history keeps prior content dimmed during async revision switch + glides new content in
+  assert.match(membersTs, /preview\.style\.opacity = '0\.6'/)
+  assert.match(membersTs, /if \(switching\) animateUI\(preview,/)
+  assert.match(historyTs, /preview\.style\.opacity='0\.6'/)
+  assert.match(historyTs, /if\(switching\)animateUI\(preview,/)
+
+  // 7. Floating format bar front-loads opacity (bl-pop-in) and reveal() avoids washed-out dim start
+  assert.match(teamCss, /@keyframes bl-pop-in/)
+  assert.match(teamCss, /animation: bl-pop-in 0\.165s/)
+  assert.match(motionTs, /opacity:\.55,translate:x\+'px '\+y\+'px'\},\{opacity:1,offset:\.45\}/)
+})

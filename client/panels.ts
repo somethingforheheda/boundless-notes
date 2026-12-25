@@ -1,7 +1,7 @@
 import { animateUI, moving, surfaceEase, surfaceFrames } from '../public/motion.js'
 
 type Rect = { left: number; top: number; width: number; height: number }
-type Part = { el: HTMLElement; rect: Rect; parent?: string; align: 'frame' | 'left' | 'center' }
+type Part = { el: HTMLElement; rect: Rect; parent?: string; align: 'frame' | 'left' | 'center' | 'bottom' }
 type Running = { animations: Animation[]; disconnect: () => void; targets?: Map<string, Part> }
 const sessions = new WeakMap<HTMLElement, Running>()
 // The exit layer can still be painted for a few frames after closing.
@@ -28,7 +28,10 @@ function surfaces(pane: HTMLElement) {
   const body = pane.querySelector(':scope > .bl-pane-body')
   const foot = pane.querySelector(':scope > .bl-pane-foot')
   add(head, 'head', 'pane')
-  add(body, 'feed', 'pane', 'center')
+  const bodyPinned =
+    body instanceof HTMLElement &&
+    (!!body.querySelector('.bl-hello') || body.scrollHeight - body.clientHeight - body.scrollTop < 36)
+  add(body, 'feed', 'pane', bodyPinned ? 'bottom' : 'center')
   add(foot, 'foot', 'pane')
   function tools(el: Element, key: string) {
     for (const [i, child] of Array.from(el.children).entries()) {
@@ -74,7 +77,10 @@ function anchor(now: Part, prior: Rect | undefined, parent: Rect, parentTo: Rect
   if (prior)
     return {
       left: prior.left + (prior.width - dest.width) * ratio,
-      top: prior.top + (now.align === 'center' && dest.height < 64 ? (prior.height - dest.height) * 0.5 : 0),
+      top:
+        now.align === 'bottom'
+          ? prior.top + prior.height - dest.height
+          : prior.top + (now.align === 'center' && dest.height < 64 ? (prior.height - dest.height) * 0.5 : 0),
       width: dest.width,
       height: dest.height,
     }
@@ -421,6 +427,8 @@ export function exitPane(pane: HTMLElement, instant = false) {
   const mainWidth = main ? read(main).width : 0
   const dockWidth = main && pane.parentElement ? Math.max(0, read(pane.parentElement).right - rect.left) : 0
   endPanelMotion(pane)
+  const paneKind = pane.getAttribute?.('data-pane')
+  if (paneKind) pane.setAttribute?.('data-exiting-pane', paneKind)
   pane.removeAttribute('data-pane')
   pane.dispatchEvent(new Event('bl:closing'))
   if (!animated || !valid(rect) || pane.querySelector('iframe, video, audio')) {

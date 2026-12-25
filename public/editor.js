@@ -8,7 +8,7 @@ import {parseDelimited} from './model.js'
 import {setupSelection, removeBlocks} from './blocks.js'
 import {importedCaption} from './model.js'
 import {mediaBlock, mediaPicker, pickBlockMedia, previewNode, insertMedia, mediaKind, linkMedia, embedURL} from './media.js'
-import {touchMove, moving, markEdge} from './motion.js'
+import {touchMove, moving, markEdge, animateUI} from './motion.js'
 import {templateGallery} from './templates.js'
 const blockTypes = {
   text: ["paragraph", "\u6587\u672C", "Text", "\u666E\u901A\u6BB5\u843D", "plain paragraph"],
@@ -865,7 +865,10 @@ function editable(p, b, first = false) {
   return el;
 }
 function markClosed(p, b) {
+  const opened = !!b.closed;
   change(title(p), () => b.closed = !b.closed, true, p);
+  const svg = document.querySelector('.block[data-bid="' + CSS.escape(b.id) + '"] .toggle-marker svg');
+  if (svg) animateUI(svg, [{ rotate: opened ? "-90deg" : "90deg" }, { rotate: "0deg" }], 170);
 }
 function renderRich(p, b, i, num) {
   const el = editable(p, b, !i && p.blocks.length === 1);

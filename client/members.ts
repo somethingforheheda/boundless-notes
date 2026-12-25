@@ -3,6 +3,7 @@ import { openSettings } from './settings'
 import { S, title, change, undo } from '../public/state.js'
 import { clone } from '../public/model.js'
 import { plain } from '../public/rich.js'
+import { animateUI } from '../public/motion.js'
 import {
   h,
   icon,
@@ -1039,12 +1040,20 @@ export async function historyPage(p: Page) {
 
   async function pick(r: Data, el: HTMLElement) {
     const token = ++seq
+    const switching = preview.childElementCount > 0 && !preview.firstElementChild?.classList.contains('empty-note')
     for (const other of Array.from(list.children) as Element[]) other.classList.toggle('selected', other === el)
-    preview.replaceChildren(note('正在读取版本内容…'))
-    footer.replaceChildren()
+    if (switching) {
+      preview.style.opacity = '0.6'
+      preview.setAttribute('aria-busy', 'true')
+    } else {
+      preview.replaceChildren(note('正在读取版本内容…'))
+      footer.replaceChildren()
+    }
     try {
       const { history: old } = await send('history', { page: p.id, rev: r.rev })
       if (token !== seq) return
+      preview.style.opacity = ''
+      preview.removeAttribute('aria-busy')
       const entries = (old.blocks || []).map((b: any) => ({ b, text: historyBlockText(b) }))
       const meta = (r.name ? r.name + ' · ' : '') + prettyTime(r.stamp, true) + ' · v' + r.rev + (r.label ? ' · ' + r.label : '')
       preview.replaceChildren(
@@ -1053,7 +1062,9 @@ export async function historyPage(p: Page) {
         ...entries.map((x: any) => div('version-block kind-' + x.b.type, historyBlockLine(x.b, x.text))),
       )
       preview.scrollTop = 0
+      if (switching) animateUI(preview, [{ opacity: 0.55, translate: '0 4px' }, { opacity: 1, translate: '0 0' }], 165)
       const canRestore = !p.locked && !p.database && r.rev !== latestRev
+      footer.replaceChildren()
       append(
         footer,
         btn('duplicate', '复制纯文本', () => copyText([old.title || '无标题', ...entries.map((x: any) => x.text)].join('\n')), 'btn subtle'),
@@ -1080,7 +1091,12 @@ export async function historyPage(p: Page) {
           : null,
       )
     } catch (err) {
-      if (token === seq) preview.replaceChildren(note((err as Error)?.message || '读取版本失败'))
+      if (token === seq) {
+        preview.style.opacity = ''
+        preview.removeAttribute('aria-busy')
+        preview.replaceChildren(note((err as Error)?.message || '读取版本失败'))
+        footer.replaceChildren()
+      }
     }
   }
 

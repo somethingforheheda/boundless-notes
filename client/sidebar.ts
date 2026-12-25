@@ -1,7 +1,7 @@
 import { S, change, editing, title } from '../public/state.js'
 import { newPage, pages, query, trashed, uid } from '../public/model.js'
 import { attachFilters, filteredView } from '../public/view-filters.js'
-import { renderSidebar, search } from '../public/navigation.js'
+import { markSectionToggle, renderSidebar, search } from '../public/navigation.js'
 import {
   append, btn, confirmAction, div, fail, grow, h, ib, icon, item, line, pageIcon, pop, pref, preferences,
   prettyTime, promptText, span, stop, submenu, toast,
@@ -462,12 +462,13 @@ function teamSpace(space: Space, nav: Navigation) {
   const closed = pref.sections[key]
   const contents = nav.tree.filter(p => S.team.info.areas[p.id] === space.id)
   const toggle = btn(closed ? 'right' : 'down', space.name, () => {
+    markSectionToggle('space', space.id, !!closed)
     pref.sections[key] = !closed
     preferences()
     renderSidebar()
   }, 'nav-btn', '', 14)
   toggle.setAttribute('aria-expanded', String(!closed))
-  const box = div('bl-space', div('bl-row', toggle,
+  const box = h('div', { class: 'bl-space', 'data-space': space.id }, div('bl-row', toggle,
     space.role >= 4 ? ib('plus', '在 ' + space.name + ' 新建页面', () => newTeamPage(space), 'tiny') : null),
     closed ? null : contents.length ? contents.map(p => nav.sidePage(p, key, 0, true)) : div('side-empty', '暂无共享页面'))
   if (!closed && contents.length) markPublished(box)
@@ -629,6 +630,7 @@ function showSection(tab: Tab, key: string, nav: Navigation) {
   const fold = tab.id === 'home' ? key : tab.id + ':' + key
   const closed = pref.sections[fold] || false
   const toggle = btn(null, [span('truncate', name), icon(closed ? 'right' : 'down', 13)], () => {
+    markSectionToggle('section', key, !!closed)
     pref.sections[fold] = !closed
     preferences()
     renderSidebar()
@@ -706,7 +708,7 @@ export function sidebar(nav: Navigation) {
       if (section) list.append(section)
     }
     if (!list.children.length) list.append(btn('plus', '添加快捷方式或版块', customize, 'nav-btn dim-text'))
-    list.append(div('bl-side-utility',
+    list.append(h('div', { class: 'bl-side-utility', 'data-section': '__utility' },
       btn('book', '模板中心', () => S.templates?.(), 'nav-btn bl-side-templates', '', 18),
       btn('settings', '设置', () => members(), 'nav-btn bl-side-settings', '设置 · ⌘,', 18),
       S.team.info.canCreate ? btn('trash', '回收站', nav.trashView, 'nav-btn bl-side-trash') : null,

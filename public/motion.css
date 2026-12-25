@@ -30,8 +30,7 @@
   .board .record-card.drop-before::after,.board .record-card.drop-after::after{content:"";position:absolute;left:6px;right:6px;height:2.5px;border-radius:2px;background:var(--line-blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--line-blue) 22%,transparent);pointer-events:none;z-index:6}
   .board .record-card.drop-before::after{top:-5px}
   .board .record-card.drop-after::after{bottom:-5px}
-  .group-label>.ic:first-child{transition:transform 170ms var(--settle)}
-  .group-label[aria-expanded=false]>.ic:first-child{transform:rotate(-2deg)}
+  .group-label>.ic:first-child{transform-origin:center}
   .upload-progress{animation:motion-rise .22s var(--settle)}
   #tooltip:not([hidden]){animation:motion-rise .13s var(--settle)}
   .lightbox-stage img{transition:transform .22s var(--settle)}
@@ -103,6 +102,7 @@
 }
 @media(min-width:681px){.sheet-handle{display:none}}
 :root[data-still] *,:root[data-still] *:before,:root[data-still] *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+:root[data-theme-switching] *,:root[data-theme-switching] *:before,:root[data-theme-switching] *:after{transition:none!important}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media print{.leaving,.sheet-handle,.block-exit{display:none!important}}
 
