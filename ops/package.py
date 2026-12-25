@@ -21,13 +21,13 @@ navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simpl
 templates.js transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
-agents.md remote-mcp.md database-v3.md deploy.md guide.md migrate.md openapi.json
+agents.md remote-mcp.md database-v3.md rust-core.md deploy.md guide.md migrate.md openapi.json
 assets/boundless-demo.mp4 assets/demo-preview.gif assets/demo-poster.png
 assets/shot-workspace.png assets/shot-charts.png assets/shot-slash-chart.png
 assets/shot-settings.png assets/shot-ai.png assets/shot-mcp.png
 """.split()
 TESTS = """
-ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py
+ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py rust_core_check.py
 cells.test.ts cells.test.js client.test.ts client.test.js formula-engine.test.ts formula-engine.test.js formulas.test.ts formulas.test.js
 interaction.test.ts interaction.test.js large_upload.py migration.test.ts migration.test.js model.test.ts model.test.js
 motion.test.ts motion.test.js panels.test.ts panels.test.js picker.test.ts picker.test.js query-engine.test.ts query-engine.test.js
@@ -63,9 +63,20 @@ agent-bench/package-lock.json agent-bench/package.json agent-bench/requirements.
 WEB_TS = """
 access.ts app.ts archive.ts blocks.ts cells.ts database.ts db-formula.d.ts db-interact.d.ts db-query.d.ts db-virtual.d.ts editor.ts formula.ts history.ts icons.ts layouts.ts media.ts migration.ts model.ts motion.ts navigation.ts panels.ts picker.ts properties.ts recents.ts rich.ts seed.ts simple.ts state.ts storage.ts templates.ts transfer.ts types.ts ui.ts uploads.ts view-filters.ts views.ts
 """.split()
+RUST_CORE = """
+Cargo.toml Cargo.lock
+boundless-formula/Cargo.toml
+boundless-formula/src/lib.rs boundless-formula/src/builtins.rs boundless-formula/src/bytecode.rs
+boundless-formula/src/date.rs boundless-formula/src/eval.rs boundless-formula/src/graph.rs
+boundless-formula/src/lexer.rs boundless-formula/src/parser.rs boundless-formula/src/value.rs
+boundless-core/Cargo.toml
+boundless-core/src/lib.rs boundless-core/src/main.rs boundless-core/src/server.rs
+boundless-core/src/store.rs boundless-core/src/access.rs
+boundless-core/src/tools.rs boundless-core/src/ai_boundary.rs
+""".split()
 SOURCE.update({'package-lock.json','ops/team-build.mjs','ops/team-build.ts','ops/engine-build.mjs','ops/engine-build.ts','ops/web-build.ts','tsconfig.json','tsconfig.engine.json','tsconfig.web.json','tsconfig.scripts.json','engine/formula-engine.ts','engine/query.ts','engine/table-interaction.ts','engine/virtual.ts','bench/dataset.ts','bench/run-bench.ts','bench/prototypes-compare.ts','pytest.ini','requirements-team.in',
                'requirements-team.txt','requirements-team-dev.txt','docs/team.md','docs/team-validation.md'})
-for prefix,names in [('team/',TEAM),('client/',TEAM_UI),('web/',WEB_TS),('tests/team/',TEAM_TESTS),('lab/',TEAM_LAB)]:
+for prefix,names in [('team/',TEAM),('client/',TEAM_UI),('web/',WEB_TS),('tests/team/',TEAM_TESTS),('lab/',TEAM_LAB),('rust/',RUST_CORE)]:
     SOURCE.update(prefix+name for name in names)
 
 
