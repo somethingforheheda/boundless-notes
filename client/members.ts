@@ -3,7 +3,7 @@ import { openSettings } from './settings'
 import { S, title, change, undo } from '../public/state.js'
 import { clone } from '../public/model.js'
 import { plain } from '../public/rich.js'
-import { animateUI } from '../public/motion.js'
+import { animateUI, flashCopied } from '../public/motion.js'
 import {
   h,
   icon,
@@ -143,7 +143,7 @@ export async function share(p: Page, selected = '', initial = '共享') {
 
 async function openShare(p: Page, selected: string, initial: string) {
   await clean()
-  const copy = button('复制内部链接', () => copyText(location.origin + workspaceBase + '/#/' + p.id), 'btn border', 'link')
+  const copy = button('复制内部链接', (b: HTMLElement) => { copyText(location.origin + workspaceBase + '/#/' + p.id); flashCopied(b) }, 'btn border', 'link')
   if (S.team.role(p) < 5 || !S.team.info.canCreate) {
     const access = await send('my-access', { page: p.id })
     if (!S.doc.pages[p.id]) return
@@ -1067,7 +1067,7 @@ export async function historyPage(p: Page) {
       footer.replaceChildren()
       append(
         footer,
-        btn('duplicate', '复制纯文本', () => copyText([old.title || '无标题', ...entries.map((x: any) => x.text)].join('\n')), 'btn subtle'),
+        btn('duplicate', '复制纯文本', (_e: Event, t: HTMLElement) => { copyText([old.title || '无标题', ...entries.map((x: any) => x.text)].join('\n')); flashCopied(t) }, 'btn subtle'),
         grow(),
         r.rev === latestRev ? badge('当前最新版本') : null,
         canRestore

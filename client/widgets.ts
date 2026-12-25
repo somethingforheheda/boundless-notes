@@ -1,4 +1,5 @@
 import { S, editing } from '../public/state.js'
+import { flashCopied } from '../public/motion.js'
 import { portraitUrl } from './portraits'
 import {
   h,
@@ -286,7 +287,7 @@ export function clip(value: string, caption = '复制链接') {
   out.onclick = () => out.select()
   return row(
     flex(out),
-    button(caption, () => copyText(value), 'btn border', 'link'),
+    button(caption, (b: HTMLElement) => { copyText(value); flashCopied(b) }, 'btn border', 'link'),
   )
 }
 export async function clean() {

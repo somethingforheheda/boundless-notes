@@ -3,7 +3,7 @@ import {S, change, flush, title, showHistory, undo} from './state.js'
 import {h, div, span, btn, grow, icon, note, modal, modalHead, toast, copyText, confirmAction, fail, L} from './ui.js'
 import {clone, block} from './model.js'
 import {plain} from './rich.js'
-import {animateUI} from './motion.js'
+import {animateUI, flashCopied} from './motion.js'
 function previewText(doc, p, b) {
   if (b.type === "database") return "\u25A6 " + (doc.dbs[b.db]?.title || L("\u6570\u636E\u5E93", "Database"));
   if (b.type === "page" || b.type === "link") return "\u2197 " + title(doc.pages[b.page]);
@@ -83,7 +83,10 @@ async function pageHistory(p) {
       if (switching) animateUI(preview, [{ opacity: 0.55, translate: "0 4px" }, { opacity: 1, translate: "0 0" }], 165);
       footer.replaceChildren();
       footer.append(
-        btn("duplicate", L("\u590D\u5236\u7EAF\u6587\u672C", "Copy text"), () => copyText([title(old), ...entries.map((x) => x.text)].join("\n")), "btn subtle"),
+        btn("duplicate", L("\u590D\u5236\u7EAF\u6587\u672C", "Copy text"), (_e, t) => {
+          copyText([title(old), ...entries.map((x) => x.text)].join("\n"));
+          flashCopied(t);
+        }, "btn subtle"),
         grow(),
         btn(null, L("\u5DE5\u4F5C\u533A\u7248\u672C", "Workspace history"), showHistory, "btn border")
       );

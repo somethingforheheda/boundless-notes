@@ -2,7 +2,7 @@ import {S,change,flush,title,showHistory,undo} from './state.js'
 import {h,div,span,btn,ib,grow,icon,item,label,note,modal,modalHead,closeModal,toast,copyText,confirmAction,fail,L} from './ui.js'
 import {clone,block} from './model.js'
 import {plain} from './rich.js'
-import {animateUI} from './motion.js'
+import {animateUI,flashCopied} from './motion.js'
 
 function previewText(doc,p,b){
   if(b.type==='database')return '▦ '+(doc.dbs[b.db]?.title||L('数据库','Database'))
@@ -77,7 +77,7 @@ export async function pageHistory(p){
       preview.scrollTop=0
       if(switching)animateUI(preview,[{opacity:0.55,translate:'0 4px'},{opacity:1,translate:'0 0'}],165)
       footer.replaceChildren()
-      footer.append(btn('duplicate',L('复制纯文本','Copy text'),()=>copyText([title(old),...entries.map(x=>x.text)].join('\n')),'btn subtle'),
+      footer.append(btn('duplicate',L('复制纯文本','Copy text'),(_e,t)=>{copyText([title(old),...entries.map(x=>x.text)].join('\n'));flashCopied(t)},'btn subtle'),
         grow(),btn(null,L('工作区版本','Workspace history'),showHistory,'btn border'))
       if(!p.locked&&v.rev!==S.rev&&!p.database){
         footer.append(btn(null,L('恢复本页','Restore page'),()=>confirmAction(L('恢复这一页？','Restore this page?'),

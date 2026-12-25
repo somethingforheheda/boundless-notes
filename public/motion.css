@@ -13,8 +13,12 @@
   .item,.side-page,.page-open,.nav-btn,.record-list,.record-card,.page-link,.upload-btn,.card-add{--press:.988}
   .icon-btn,.page-emoji,.side-ico,.emoji-btn,.tick,.marker{--press:.9}
   :is(.record-card,.record-list):has(:is(button,input,.card-prop):active),.side-page:has(button:active){--press:1}
-  .knob{transition:transform 225ms var(--release)}
-  .switch{transition:background-color .17s}
+  .knob{transition:transform 225ms var(--release),width 150ms var(--settle)}
+  .switch{transition:background-color 180ms ease,box-shadow 170ms var(--settle)}
+  [role=switch]:not(:disabled):hover .switch{box-shadow:0 0 0 3px color-mix(in srgb,var(--text) 8%,transparent)}
+  [role=switch]:not(:disabled):hover .switch.on{box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 22%,transparent)}
+  [role=switch]:not(:disabled):active .knob{width:15px}
+  [role=switch]:not(:disabled):active .switch.on .knob{transform:translateX(9px)}
   .tick.tick-acted:checked:after{animation:draw-tick .19s var(--settle) both}
   .rich.done{transition:color .18s ease}
   .upload-preview{transition:opacity .2s ease}
@@ -148,7 +152,7 @@
 }
 @media(min-width:681px){.sheet-handle{display:none}}
 :root[data-still] *,:root[data-still] *:before,:root[data-still] *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-:root[data-theme-switching] *,:root[data-theme-switching] *:before,:root[data-theme-switching] *:after{transition:none!important}
+:root[data-theme-switching] :not(.switch,.knob),:root[data-theme-switching] *:before,:root[data-theme-switching] *:after{transition:none!important}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media print{.leaving,.sheet-handle,.block-exit{display:none!important}}
 
@@ -183,6 +187,11 @@
   .peek-next:not(:disabled):hover>.ic{transform:translateY(1.5px)}
   .peek-close:not(:disabled):hover>.ic{transform:translateX(1.5px)}
   :is(.peek-expand,.expand-action):not(:disabled):hover>.ic{transform:scale(1.12)}
+  .tpl-item-icon{transition:transform 200ms var(--release)}
+  .tpl-item:hover .tpl-item-icon,.tpl-item.active .tpl-item-icon{transform:scale(1.12) rotate(-3deg)}
+  .tpl-cat{transition:background-color 120ms ease,border-color 140ms ease,color 120ms ease,scale 220ms var(--release)}
+  .tpl-cat:not(.active):hover{background:var(--hover);color:var(--fg);border-color:color-mix(in srgb,var(--text) 18%,transparent)}
+  :is(.modal-head,.bl-set-head) .icon-btn:has(>.i-x):not(:disabled):hover>.ic{transform:rotate(90deg) scale(1.06)}
   .format-bar,.block-toolbar{animation:motion-rise .15s var(--settle)}
 }
 
