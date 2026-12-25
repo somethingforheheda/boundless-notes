@@ -8,7 +8,7 @@ import {parseDelimited} from './model.js'
 import {setupSelection, removeBlocks} from './blocks.js'
 import {importedCaption} from './model.js'
 import {mediaBlock, mediaPicker, pickBlockMedia, previewNode, insertMedia, mediaKind, linkMedia, embedURL} from './media.js'
-import {touchMove, moving, markEdge, animateUI} from './motion.js'
+import {touchMove, moving, markEdge, animateUI, flashCopied} from './motion.js'
 import {templateGallery} from './templates.js'
 const blockTypes = {
   text: ["paragraph", "\u6587\u672C", "Text", "\u666E\u901A\u6BB5\u843D", "plain paragraph"],
@@ -890,10 +890,16 @@ function renderRich(p, b, i, num) {
     if (!p.locked) emojiPicker(t, (x) => change(title(p), () => b.emoji = x, true, p));
   }, "callout-icon"), el);
   if (b.type === "code") {
-    const lang = btn(null, b.language || "Plain text", (e, t) => !p.locked && pop(t, ["Plain text", "JavaScript", "TypeScript", "Python", "SQL", "Shell", "JSON", "HTML", "CSS", "Go", "Java", "C", "C++", "Rust", "Markdown", "Formula"].map((name) => item("code", name, () => change(title(p), () => b.language = name, true, p)))), "btn small subtle");
-    return div("code-block", div("code-head", lang, grow(), btn("wrap", L("\u6362\u884C", "Wrap"), () => {
+    const lang = btn(null, [span("truncate", b.language || "Plain text"), icon("down", 12)], (e, t) => !p.locked && pop(t, ["Plain text", "JavaScript", "TypeScript", "Python", "SQL", "Shell", "JSON", "HTML", "CSS", "Go", "Java", "C", "C++", "Rust", "Markdown", "Formula"].map((name) => item("code", name, () => change(title(p), () => b.language = name, true, p)))), "btn small subtle code-lang");
+    const wrapBtn = btn("wrap", L("\u6362\u884C", "Wrap"), () => {
       if (!p.locked) change(title(p), () => b.noWrap = !b.noWrap, true, p);
-    }, "btn small subtle"), btn("duplicate", L("\u590D\u5236", "Copy"), () => copyText(plain(b.html)), "btn small subtle")), div(b.noWrap ? "raw-code" : "", el));
+    }, "btn small subtle" + (b.noWrap ? "" : " active"));
+    wrapBtn.setAttribute("aria-pressed", String(!b.noWrap));
+    const copyBtn = btn("duplicate", L("\u590D\u5236", "Copy"), (_e, t) => {
+      copyText(plain(b.html));
+      flashCopied(t);
+    }, "btn small subtle code-copy");
+    return div("code-block", div("code-head", lang, grow(), wrapBtn, copyBtn), div(b.noWrap ? "raw-code" : "", el));
   }
   return el;
 }

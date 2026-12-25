@@ -87,7 +87,10 @@ function spring(initial, paint, rate = 29) {
 }
 function pulse(el, star = false) {
   if (!el || !moving()) return;
-  if (el.matches(".tick")) el.classList.toggle("tick-acted", el.checked);
+  if (el.matches(".tick")) {
+    el.classList.toggle("tick-acted", el.checked);
+    if (el.checked) animateUI(el, [{ boxShadow: "0 0 0 0 color-mix(in srgb,var(--blue) 42%,transparent)" }, { boxShadow: "0 0 0 6px transparent" }], 280, "ease-out");
+  }
   animateUI(el, star ? [{ transform: "scale(.74) rotate(-14deg)" }, { transform: "scale(1.18) rotate(5deg)", offset: 0.46 }, { transform: "none" }] : [{ scale: ".89" }, { scale: "1.055", offset: 0.54 }, { scale: "1" }], star ? 310 : 220);
 }
 const copiedTimers = /* @__PURE__ */ new WeakMap();
