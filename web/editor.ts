@@ -30,7 +30,7 @@ const blockTypes={
   list:['list','列表视图','List view','紧凑的数据库列表','list view'],
   calendar:['calendar','日历视图','Calendar view','按日期排列记录','calendar'],
   timeline:['timeline','时间线视图','Timeline view','展示跨天计划','timeline'],
-  chart:['chart','图表视图','Chart view','汇总并可视化数据','chart'],
+  chart:['chart','图表视图','Chart view','柱状图、条形图、折线图或环形图','chart 图表 柱状图 条形图 折线图 环形图 饼图 bar column line donut pie'],
   form:['form','表单视图','Form view','通过表单录入数据库','form'],
   linked:['arrowUpRight','关联数据库视图','Linked view of database','在这里显示另一个数据库','linked database'],
   image:['image','图片','Image','上传或嵌入图片','photo image'],
@@ -299,13 +299,33 @@ function putBlock(p,b,next,opts: any = {}){
   focusBlock(p,next,opts.select?'all':'end')
   return next
 }
-export function configureView(db: any, layout: any, name?: any){
+const chartTypeNames={bar:['条形图','Horizontal bar'],column:['柱状图','Vertical bar'],line:['折线图','Line chart'],donut:['环形图','Donut chart']}
+export function chartTypeForQuery(q: any = ''): 'bar'|'column'|'line'|'donut'{
+  const s=String(q||'').toLowerCase().trim()
+  if(s.includes('折线')||s.includes('曲线')||/\bline\b/.test(s))return 'line'
+  if(s.includes('环形')||s.includes('饼')||/\b(donut|pie)\b/.test(s))return 'donut'
+  if(s.includes('条形')||s.includes('横')||/\bbar\b/.test(s))return 'bar'
+  return 'column'
+}
+function chartCategoryColumn(){
+  return col('select',L('分类','Category'),undefined,{options:[
+    {name:L('分类 A','Category A'),color:'blue'},
+    {name:L('分类 B','Category B'),color:'green'},
+    {name:L('分类 C','Category C'),color:'orange'},
+  ]})
+}
+export function configureView(db: any, layout: any, name?: any, opts: any = {}){
   const v=newView(layout,name||L(...layouts[layout]))
   if(['board','chart'].includes(layout)){
     let group=db.columns.find(c=>c.type==='status')||db.columns.find(c=>['select','multi','check','relation'].includes(c.type))
-    if(!group){group=col('status',L('状态','Status'));db.columns.push(group)}
+    if(!group){group=layout==='chart'?chartCategoryColumn():col('status',L('状态','Status'));db.columns.push(group)}
     v.group=group.id
     if(layout==='board')v.hidden=[group.id]
+  }
+  if(layout==='chart'){
+    v.chart=['bar','column','line','donut'].includes(opts?.chart)?opts.chart:'column'
+    const measure=db.columns.find(c=>['number','formula','rollup'].includes(c.type))
+    if(measure)v.chartValue=measure.id
   }
   if(['calendar','timeline'].includes(layout)){
     let date=db.columns.find(c=>c.type==='date')
@@ -318,11 +338,18 @@ function newDatabase(p,b,type,opts: any = {}){
   const layout=type==='database'?'table':type
   let next
   change(title(p),()=>{
-    const columns=[col('title',L('名称','Name')),col('multi',L('标签','Tags'))]
+    const columns=layout==='chart'
+      ?[col('title',L('名称','Name')),chartCategoryColumn(),col('number',L('数值','Value'))]
+      :[col('title',L('名称','Name')),col('multi',L('标签','Tags'))]
     if(layout==='board')columns.splice(1,0,col('status',L('状态','Status')))
     next=createDB(S.doc,p,'',columns)
     const db=S.doc.dbs[next.db]
-    next.views=[configureView(db,layout)]
+    if(layout==='chart'){
+      const kind=['bar','column','line','donut'].includes(opts.chart)?opts.chart:'column'
+      next.views=[configureView(db,'chart',L(...chartTypeNames[kind]),{chart:kind}),newView('table',L('数据表','Table'))]
+    }else{
+      next.views=[configureView(db,layout)]
+    }
     const i=p.blocks.indexOf(b)
     const replace=opts.replace||b.type==='text'&&!plain(b.html)&&!opts.below
     if(replace){next.id=b.id;p.blocks.splice(i,1,next)}
@@ -393,7 +420,11 @@ function slashMenu(p,b,target,filter='',fromTyping=false){
   const nodes=[]
   const lookup=fromTyping?null:input('',L('查找内容块…','Find a block…'))
   const list=div('slash-items')
-  const run=type=>insertKind(p,b,type,{replace:fromTyping,below:!fromTyping&&!!plain(b.html)})
+  const run=type=>{
+    const opts: any={replace:fromTyping,below:!fromTyping&&!!plain(b.html)}
+    if(type==='chart')opts.chart=chartTypeForQuery(lookup?.value??q)
+    insertKind(p,b,type,opts)
+  }
   function populate(rows){
     list.replaceChildren()
     S.team?.slash(list,p,b,lookup?.value??q,fromTyping)

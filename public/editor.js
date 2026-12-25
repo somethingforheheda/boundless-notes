@@ -30,7 +30,7 @@ const blockTypes = {
   list: ["list", "\u5217\u8868\u89C6\u56FE", "List view", "\u7D27\u51D1\u7684\u6570\u636E\u5E93\u5217\u8868", "list view"],
   calendar: ["calendar", "\u65E5\u5386\u89C6\u56FE", "Calendar view", "\u6309\u65E5\u671F\u6392\u5217\u8BB0\u5F55", "calendar"],
   timeline: ["timeline", "\u65F6\u95F4\u7EBF\u89C6\u56FE", "Timeline view", "\u5C55\u793A\u8DE8\u5929\u8BA1\u5212", "timeline"],
-  chart: ["chart", "\u56FE\u8868\u89C6\u56FE", "Chart view", "\u6C47\u603B\u5E76\u53EF\u89C6\u5316\u6570\u636E", "chart"],
+  chart: ["chart", "\u56FE\u8868\u89C6\u56FE", "Chart view", "\u67F1\u72B6\u56FE\u3001\u6761\u5F62\u56FE\u3001\u6298\u7EBF\u56FE\u6216\u73AF\u5F62\u56FE", "chart \u56FE\u8868 \u67F1\u72B6\u56FE \u6761\u5F62\u56FE \u6298\u7EBF\u56FE \u73AF\u5F62\u56FE \u997C\u56FE bar column line donut pie"],
   form: ["form", "\u8868\u5355\u89C6\u56FE", "Form view", "\u901A\u8FC7\u8868\u5355\u5F55\u5165\u6570\u636E\u5E93", "form"],
   linked: ["arrowUpRight", "\u5173\u8054\u6570\u636E\u5E93\u89C6\u56FE", "Linked view of database", "\u5728\u8FD9\u91CC\u663E\u793A\u53E6\u4E00\u4E2A\u6570\u636E\u5E93", "linked database"],
   image: ["image", "\u56FE\u7247", "Image", "\u4E0A\u4F20\u6216\u5D4C\u5165\u56FE\u7247", "photo image"],
@@ -328,16 +328,36 @@ function putBlock(p, b, next, opts = {}) {
   focusBlock(p, next, opts.select ? "all" : "end");
   return next;
 }
-function configureView(db, layout, name) {
+const chartTypeNames = { bar: ["\u6761\u5F62\u56FE", "Horizontal bar"], column: ["\u67F1\u72B6\u56FE", "Vertical bar"], line: ["\u6298\u7EBF\u56FE", "Line chart"], donut: ["\u73AF\u5F62\u56FE", "Donut chart"] };
+function chartTypeForQuery(q = "") {
+  const s = String(q || "").toLowerCase().trim();
+  if (s.includes("\u6298\u7EBF") || s.includes("\u66F2\u7EBF") || /\bline\b/.test(s)) return "line";
+  if (s.includes("\u73AF\u5F62") || s.includes("\u997C") || /\b(donut|pie)\b/.test(s)) return "donut";
+  if (s.includes("\u6761\u5F62") || s.includes("\u6A2A") || /\bbar\b/.test(s)) return "bar";
+  return "column";
+}
+function chartCategoryColumn() {
+  return col("select", L("\u5206\u7C7B", "Category"), void 0, { options: [
+    { name: L("\u5206\u7C7B A", "Category A"), color: "blue" },
+    { name: L("\u5206\u7C7B B", "Category B"), color: "green" },
+    { name: L("\u5206\u7C7B C", "Category C"), color: "orange" }
+  ] });
+}
+function configureView(db, layout, name, opts = {}) {
   const v = newView(layout, name || L(...layouts[layout]));
   if (["board", "chart"].includes(layout)) {
     let group = db.columns.find((c) => c.type === "status") || db.columns.find((c) => ["select", "multi", "check", "relation"].includes(c.type));
     if (!group) {
-      group = col("status", L("\u72B6\u6001", "Status"));
+      group = layout === "chart" ? chartCategoryColumn() : col("status", L("\u72B6\u6001", "Status"));
       db.columns.push(group);
     }
     v.group = group.id;
     if (layout === "board") v.hidden = [group.id];
+  }
+  if (layout === "chart") {
+    v.chart = ["bar", "column", "line", "donut"].includes(opts?.chart) ? opts.chart : "column";
+    const measure = db.columns.find((c) => ["number", "formula", "rollup"].includes(c.type));
+    if (measure) v.chartValue = measure.id;
   }
   if (["calendar", "timeline"].includes(layout)) {
     let date = db.columns.find((c) => c.type === "date");
@@ -353,11 +373,16 @@ function newDatabase(p, b, type, opts = {}) {
   const layout = type === "database" ? "table" : type;
   let next;
   change(title(p), () => {
-    const columns = [col("title", L("\u540D\u79F0", "Name")), col("multi", L("\u6807\u7B7E", "Tags"))];
+    const columns = layout === "chart" ? [col("title", L("\u540D\u79F0", "Name")), chartCategoryColumn(), col("number", L("\u6570\u503C", "Value"))] : [col("title", L("\u540D\u79F0", "Name")), col("multi", L("\u6807\u7B7E", "Tags"))];
     if (layout === "board") columns.splice(1, 0, col("status", L("\u72B6\u6001", "Status")));
     next = createDB(S.doc, p, "", columns);
     const db = S.doc.dbs[next.db];
-    next.views = [configureView(db, layout)];
+    if (layout === "chart") {
+      const kind = ["bar", "column", "line", "donut"].includes(opts.chart) ? opts.chart : "column";
+      next.views = [configureView(db, "chart", L(...chartTypeNames[kind]), { chart: kind }), newView("table", L("\u6570\u636E\u8868", "Table"))];
+    } else {
+      next.views = [configureView(db, layout)];
+    }
     const i = p.blocks.indexOf(b);
     const replace = opts.replace || b.type === "text" && !plain(b.html) && !opts.below;
     if (replace) {
@@ -439,7 +464,11 @@ function slashMenu(p, b, target, filter = "", fromTyping = false) {
   const nodes = [];
   const lookup = fromTyping ? null : input("", L("\u67E5\u627E\u5185\u5BB9\u5757\u2026", "Find a block\u2026"));
   const list = div("slash-items");
-  const run = (type) => insertKind(p, b, type, { replace: fromTyping, below: !fromTyping && !!plain(b.html) });
+  const run = (type) => {
+    const opts = { replace: fromTyping, below: !fromTyping && !!plain(b.html) };
+    if (type === "chart") opts.chart = chartTypeForQuery(lookup?.value ?? q);
+    insertKind(p, b, type, opts);
+  };
   function populate(rows) {
     list.replaceChildren();
     S.team?.slash(list, p, b, lookup?.value ?? q, fromTyping);
@@ -1379,4 +1408,4 @@ function setupEditor() {
     insertMedia(p, p.blocks.length - 1, [...e.clipboardData.files]);
   });
 }
-export {configureView, coverView, documentView, focusBlock, jumpTo, pageHeader, renderBlocks, setupEditor}
+export {chartTypeForQuery, configureView, coverView, documentView, focusBlock, jumpTo, pageHeader, renderBlocks, setupEditor}

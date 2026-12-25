@@ -311,7 +311,14 @@
 .time-day.current-day{box-shadow:inset 1px 0 var(--red);color:var(--red)}.time-top{background:var(--hover)}
 .time-entry{grid-row:1;align-self:center;min-width:0;height:24px;border-radius:4px;display:flex;align-items:center;padding:0 6px;background:var(--blue-tag);z-index:1;font-size:12px;cursor:grab;margin:0 1px}
 .chart-panel{border:1px solid var(--border);border-radius:10px;padding:19px 23px;max-width:940px;min-width:360px;margin-top:7px}
+.chart-head{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-bottom:14px}
 .chart-title{font-weight:580;margin-bottom:14px}
+.chart-head .chart-title{margin-bottom:0}
+.chart-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.chart-ctl{max-width:210px;font-weight:450;color:var(--fg)}
+.chart-ctl .truncate{max-width:132px}
+.chart-empty{min-height:170px;text-align:center}
+.chart-empty-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
 .bar-item,.legend-item{display:flex;width:100%;gap:15px;align-items:center;height:40px;font-size:13px;border-radius:6px;padding:0 6px}.bar-item:hover,.legend-item:hover{background:var(--hover)}
 .bar-name{width:20%;text-align:right;min-width:0;overflow:hidden}.bar-space{flex:1}.bar-fill{height:22px;border-radius:0 4px 4px 0}
 .bar-value,.legend-item .val{font-variant-numeric:tabular-nums;text-align:right;min-width:48px}
@@ -549,6 +556,8 @@
   .month-cell{min-height:86px;padding:3px}
   .timeline-view .time-row{grid-template-columns:118px repeat(var(--days),minmax(var(--day-col,30px),1fr))}
   .chart-panel{min-width:0;padding:14px 12px}
+  .chart-controls{width:100%}
+  .chart-ctl{min-height:32px;padding:0 8px}
   .bar-name{width:28%}
   .donut{height:176px;width:176px}
   .formula-highlight,.formula-textarea{font-size:16px;min-height:96px}

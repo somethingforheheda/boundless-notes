@@ -1,5 +1,5 @@
 import {S,change,title,pageURL} from './state.js'
-import {column,types,visibleCols,tagTypes,colors,readOnly,layouts,clone,uid,moveTo,dayKey,trashed,sourceBlock,copyPage,trashPage,row,activeFilters,filterLeaves,unaryFilters} from './model.js'
+import {column,col,types,visibleCols,tagTypes,colors,readOnly,layouts,clone,uid,moveTo,dayKey,trashed,sourceBlock,copyPage,trashPage,row,activeFilters,filterLeaves,unaryFilters} from './model.js'
 import {$,$$,h,div,span,append,grow,icon,btn,ib,input,select,field,toggle,tag,checkbox,item,line,label,note,pop,dismiss,pos,modal,modalHead,closeModal,tip,toast,fail,copyText,promptText,confirmAction,stop,L,pref,preferences,submenu} from './ui.js'
 import {typeIcon,typeName,viewChange,propertySettings,chooseColumnType,aggOptions} from './properties.js'
 import {choiceFilter,singleProperty,choiceValues,filterState,filteredView,filterKey,keepFilters} from './view-filters.js'
@@ -524,6 +524,10 @@ function layoutsMenu(ctx,target,adding=false){
         const config=S.configureView(db,kind)
         if(!v.group&&config.group)v.group=config.group
         if(!v.date&&config.date)v.date=config.date
+        if(kind==='chart'){
+          if(!v.chart&&config.chart)v.chart=config.chart
+          if(v.chartValue===undefined&&config.chartValue)v.chartValue=config.chartValue
+        }
         v.layout=kind
       })
     }
@@ -732,8 +736,35 @@ export function settings(ctx,target){
   const origin=item('source',L('来源','Source'),()=>{if(linked)openSource(ctx)},
     span('meta truncate',db.title||title(page)),'view-source')
   origin.disabled=!linked
+  const chartKindLabels={bar:L('条形图','Horizontal bar'),column:L('柱状图','Vertical bar'),line:L('折线图','Line'),donut:L('环形图','Donut')}
+  const chartTypeMenu=()=>{
+    const cur=v.chart||'bar'
+    pop(r,[head(L('图表类型','Chart type'),back),
+      ...[['column',L('柱状图','Vertical bar')],['bar',L('条形图','Horizontal bar')],['line',L('折线图','Line')],['donut',L('环形图','Donut')]].map(([id,txt])=>
+        item('chart',txt,()=>{viewChange(ctx,()=>{v.chart=id});back()},cur===id?icon('check',15):null))
+    ],{width:252,align:'right',sheet:true})
+  }
+  const chartMeasureMenu=()=>{
+    const numeric=db.columns.filter(c=>['number','formula','rollup'].includes(c.type))
+    pop(r,[head(L('统计值','Measure'),back),
+      item('hash',L('记录数','Count'),()=>{viewChange(ctx,()=>{v.chartValue=''});back()},!v.chartValue?icon('check',15):null),
+      ...numeric.map(c=>item('hash',L('求和 · ','Sum · ')+c.name,()=>{viewChange(ctx,()=>{v.chartValue=c.id});back()},v.chartValue===c.id?icon('check',15):null)),
+      line(),
+      item('plus',L('新建数值列','New number property'),()=>{
+        let name=L('数值','Value')
+        for(let i=2;db.columns.some(c=>c.name===name);i++)name=L('数值 ','Value ')+i
+        viewChange(ctx,()=>{const created=col('number',name);db.columns.push(created);v.chartValue=created.id})
+        toast(L('已新建数值列并设为统计值','Added number property for chart'))
+        back()
+      })
+    ],{width:262,align:'right',sheet:true})
+  }
   const controls=!ctx.configLocked?[
     viewItem(v.layout,L('布局','Layout'),()=>layoutsMenu(ctx,r),layoutName(v.layout)),
+    ...(v.layout==='chart'?[
+      viewItem('chart',L('图表类型','Chart type'),chartTypeMenu,chartKindLabels[v.chart||'bar']||chartKindLabels.bar),
+      viewItem('hash',L('统计值','Measure'),chartMeasureMenu,column(db,v.chartValue)?.name||L('记录数','Count')),
+    ]:[]),
     viewItem('eye',L('属性是否可见','Property visibility'),()=>properties(ctx,r),visibleCols(db,v).length),
     viewItem('filter',L('筛选','Filter'),()=>filters(ctx,r),effective.filters.length||''),
     viewItem('sort',L('排序','Sort'),()=>sorts(ctx,r),effective.sorts.length||''),

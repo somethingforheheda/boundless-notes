@@ -1,6 +1,6 @@
 import {S,change,title} from './state.js'
-import {cell,display,column,empty,groupBy,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL,invalidateDB} from './model.js'
-import {$,$$,h,div,span,grow,append,btn,ib,tag,icon,item,checkbox,pageIcon,label,input,field,select,line,note,pop,dismiss,pos,modal,modalHead,closeModal,toast,L,pref,stop,prettyTime} from './ui.js'
+import {cell,display,column,empty,groupBy,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,newView,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL,invalidateDB} from './model.js'
+import {$,$$,h,div,span,grow,append,btn,ib,tag,icon,item,checkbox,pageIcon,label,input,field,select,line,note,pop,dismiss,pos,modal,modalHead,closeModal,toast,L,pref,preferences,stop,prettyTime} from './ui.js'
 import {viewChange,cellContent,editCell,calendarGrid,weekLabels,monthText,labelFor,typeIcon,fileDrop,dateLabel,formatNumber} from './properties.js'
 import {mediaKind,previewNode,mediaPicker,fileList} from './media.js'
 import {plain} from './rich.js'
@@ -335,18 +335,118 @@ function calendar(ctx,timeline=false){
   },weekStart)
   grid.append(...cells);root.append(grid);return root
 }
+const chartTypes:[string,string,string][]=[['column','柱状图','Vertical bar'],['bar','条形图','Horizontal bar'],['line','折线图','Line'],['donut','环形图','Donut']]
+function chartTypeLabel(kind: any){
+  const found=chartTypes.find(([id])=>id===(kind||'bar'))
+  return found?L(found[1],found[2]):L('条形图','Horizontal bar')
+}
+function chartControl(ic: any, text: any, tooltip: any, role: string, fn: any){
+  const b=btn(ic,text,fn,'btn small border chart-ctl',tooltip,14)
+  b.append(icon('down',13))
+  b.dataset.chartControl=role
+  b.setAttribute('aria-haspopup','menu')
+  return b
+}
+function openChartTypeMenu(ctx: any, target: any){
+  const cur=ctx.v.chart||'bar'
+  pop(pos(target),[label(L('图表类型','Chart type')),
+    ...chartTypes.map(([id,zh,en])=>item('chart',L(zh,en),()=>viewChange(ctx,()=>{ctx.v.chart=id}),cur===id?icon('check',15):null))
+  ],{width:198,align:'right'})
+}
+function openChartMeasureMenu(ctx: any, target: any){
+  const {db,v}=ctx
+  const numeric=db.columns.filter(c=>['number','formula','rollup'].includes(c.type))
+  pop(pos(target),[label(L('统计值','Measure')),
+    item('hash',L('记录数','Count'),()=>viewChange(ctx,()=>{v.chartValue=''}),!v.chartValue?icon('check',15):null),
+    ...numeric.map(c=>item('hash',L('求和 · ','Sum · ')+c.name,()=>viewChange(ctx,()=>{v.chartValue=c.id}),v.chartValue===c.id?icon('check',15):null)),
+    line(),
+    item('plus',L('新建数值列','New number property'),()=>{
+      let name=L('数值','Value')
+      for(let i=2;db.columns.some(c=>c.name===name);i++)name=L('数值 ','Value ')+i
+      viewChange(ctx,()=>{
+        const created=col('number',name)
+        db.columns.push(created)
+        v.chartValue=created.id
+      })
+      toast(L('已新建数值列并设为统计值','Added number property for chart'))
+    })
+  ],{width:238,align:'right'})
+}
+function openChartTable(ctx: any){
+  const existing=ctx.b.views.find(x=>x.layout==='table')
+  if(existing){
+    pref.views[ctx.b.id]=existing.id;preferences();S.cell=null;S.rows.delete(ctx.b.id)
+    S.render('db:'+ctx.db.id)
+    return
+  }
+  if(ctx.configLocked)return
+  viewChange(ctx,()=>{
+    const next=newView('table',L('数据表','Table'))
+    ctx.b.views.push(next)
+    pref.views[ctx.b.id]=next.id;preferences()
+  })
+}
+function seedChartSample(ctx: any){
+  const {db,v}=ctx
+  if(ctx.locked||db.order.length)return
+  viewChange(ctx,()=>{
+    const prop=column(db,v.group)
+    const data=column(db,v.chartValue)
+    let keys: any[]=[L('分类 A','Category A'),L('分类 B','Category B'),L('分类 C','Category C')]
+    if(prop&&['select','multi','status'].includes(prop.type)){
+      if(!prop.options.length&&!ctx.configLocked){
+        prop.options.push({name:keys[0],color:'blue'},{name:keys[1],color:'green'},{name:keys[2],color:'orange'})
+      }
+      if(prop.options.length)keys=[0,1,2].map(i=>prop.options[i%prop.options.length].name)
+    }else if(prop?.type==='check'){
+      keys=[true,false,true]
+    }else if(prop?.type==='date'){
+      keys=[plusDays(0),plusDays(1),plusDays(2)]
+    }else if(prop?.type==='number'){
+      keys=[1,2,3]
+    }
+    const nums=[120,185,95]
+    for(let i=0;i<3;i++){
+      const props: any={}
+      if(prop&&prop.id!=='title'&&!readOnly.includes(prop.type)){
+        props[prop.id]=prop.type==='multi'?[keys[i]]:keys[i]
+      }
+      if(data&&data.type==='number'&&data.id!==prop?.id)props[data.id]=nums[i]
+      row(S.doc,db,prop?.id==='title'?String(keys[i]):L('示例 ','Sample ')+(i+1),props)
+    }
+  })
+  toast(L('已填入 3 条示例数据，可切到数据表修改','Added 3 sample rows — edit them in the table view'))
+}
 function chart(ctx){
   const {rows,v,db}=ctx
   const prop=column(db,v.group)
   const data=column(db,v.chartValue)
-  const groups=groupBy(S.doc,rows,prop)
+  const groups=groupBy(S.doc,rows,prop,v.hideEmpty===false)
   const values=groups.map(([,items])=>data?calculateColumn(S.doc,db,items,data,'sum'):items.length)
   const max=Math.max(1,...values.map(x=>Math.abs(Number(x)||0)))
   const total=values.reduce((s,x)=>s+Math.abs(Number(x)||0),0)
   const palette=groups.map(([key],i)=>'var(--t-'+(prop?.options.find(o=>o.name===key)?.color||['blue','green','orange','purple','yellow','pink','red','brown','gray'][i%9])+')')
   const panel=div('chart-panel')
-  panel.append(div('chart-title',data?data.name:L('记录数','Count'),prop?' · '+prop.name:'',span('meta chart-total',' · '+rows.length+L(' 条',' records'))))
-  if(!rows.length){panel.append(div('empty-state',L('暂无记录','No records')));return panel}
+  const heading=div('chart-title',data?data.name:L('记录数','Count'),prop?' · '+prop.name:'',span('meta chart-total',' · '+rows.length+L(' 条',' records')))
+  const controls=!ctx.configLocked?div('chart-controls',
+    chartControl('chart',chartTypeLabel(v.chart),L('切换图表类型','Change chart type'),'type',(e,t)=>openChartTypeMenu(ctx,t)),
+    chartControl('group',L('分组: ','Group: ')+(prop?prop.name:L('未设置','None')),L('选择分组依据','Group by'),'group',(e,t)=>S.groups(ctx,t)),
+    chartControl('hash',L('统计: ','Value: ')+(data?data.name:L('记录数','Count')),L('选择统计值','Choose measure'),'measure',(e,t)=>openChartMeasureMenu(ctx,t)),
+  ):null
+  panel.append(div('chart-head',heading,controls))
+  if(!rows.length){
+    const hasAny=db.order.length>0
+    const canTable=ctx.b.views.some(x=>x.layout==='table')||!ctx.configLocked
+    const actions=!hasAny&&!ctx.locked?div('chart-empty-actions',
+      canTable?btn('table',L('切到数据表录入','Edit in table'),()=>openChartTable(ctx),'btn primary small'):null,
+      btn('plus',L('新建记录','New record'),()=>ctx.add(),'btn border small'),
+      btn('chart',L('填入示例数据','Fill sample data'),()=>seedChartSample(ctx),'btn subtle small'),
+    ):null
+    panel.append(div('empty-state chart-empty',
+      span('',hasAny?L('没有符合条件的记录','No matching records'):L('暂无数据，录入记录后图表会自动生成','No data yet — add records to populate this chart')),
+      actions))
+    return panel
+  }
   const stringifyLabel=k=>{
     if(!k)return L('无','None')
     if(prop?.type==='person')return S.team?.info?.people?.find((u: any)=>u.id===k)?.name||globalThis.boundlessName?.(k)||String(k)

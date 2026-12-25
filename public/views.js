@@ -1,6 +1,6 @@
 // Auto-generated from web/views.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, title, pageURL} from './state.js'
-import {column, types, visibleCols, tagTypes, colors, layouts, clone, uid, moveTo, trashed, sourceBlock, copyPage, trashPage, row, activeFilters, filterLeaves, unaryFilters} from './model.js'
+import {column, col, types, visibleCols, tagTypes, colors, layouts, clone, uid, moveTo, trashed, sourceBlock, copyPage, trashPage, row, activeFilters, filterLeaves, unaryFilters} from './model.js'
 import {$, $$, h, div, span, append, grow, icon, btn, ib, input, select, field, toggle, tag, item, line, label, note, pop, dismiss, pos, toast, copyText, promptText, confirmAction, stop, L, pref, preferences, submenu} from './ui.js'
 import {typeIcon, typeName, viewChange, propertySettings, chooseColumnType} from './properties.js'
 import {choiceFilter, singleProperty, choiceValues, filterState, filteredView, filterKey, keepFilters} from './view-filters.js'
@@ -655,6 +655,10 @@ function layoutsMenu(ctx, target, adding = false) {
         const config = S.configureView(db, kind);
         if (!v.group && config.group) v.group = config.group;
         if (!v.date && config.date) v.date = config.date;
+        if (kind === "chart") {
+          if (!v.chart && config.chart) v.chart = config.chart;
+          if (v.chartValue === void 0 && config.chartValue) v.chartValue = config.chartValue;
+        }
         v.layout = kind;
       });
     }
@@ -939,8 +943,55 @@ function settings(ctx, target) {
     "view-source"
   );
   origin.disabled = !linked;
+  const chartKindLabels = { bar: L("\u6761\u5F62\u56FE", "Horizontal bar"), column: L("\u67F1\u72B6\u56FE", "Vertical bar"), line: L("\u6298\u7EBF\u56FE", "Line"), donut: L("\u73AF\u5F62\u56FE", "Donut") };
+  const chartTypeMenu = () => {
+    const cur = v.chart || "bar";
+    pop(r, [
+      head(L("\u56FE\u8868\u7C7B\u578B", "Chart type"), back),
+      ...[["column", L("\u67F1\u72B6\u56FE", "Vertical bar")], ["bar", L("\u6761\u5F62\u56FE", "Horizontal bar")], ["line", L("\u6298\u7EBF\u56FE", "Line")], ["donut", L("\u73AF\u5F62\u56FE", "Donut")]].map(([id, txt]) => item("chart", txt, () => {
+        viewChange(ctx, () => {
+          v.chart = id;
+        });
+        back();
+      }, cur === id ? icon("check", 15) : null))
+    ], { width: 252, align: "right", sheet: true });
+  };
+  const chartMeasureMenu = () => {
+    const numeric = db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type));
+    pop(r, [
+      head(L("\u7EDF\u8BA1\u503C", "Measure"), back),
+      item("hash", L("\u8BB0\u5F55\u6570", "Count"), () => {
+        viewChange(ctx, () => {
+          v.chartValue = "";
+        });
+        back();
+      }, !v.chartValue ? icon("check", 15) : null),
+      ...numeric.map((c) => item("hash", L("\u6C42\u548C \xB7 ", "Sum \xB7 ") + c.name, () => {
+        viewChange(ctx, () => {
+          v.chartValue = c.id;
+        });
+        back();
+      }, v.chartValue === c.id ? icon("check", 15) : null)),
+      line(),
+      item("plus", L("\u65B0\u5EFA\u6570\u503C\u5217", "New number property"), () => {
+        let name = L("\u6570\u503C", "Value");
+        for (let i = 2; db.columns.some((c) => c.name === name); i++) name = L("\u6570\u503C ", "Value ") + i;
+        viewChange(ctx, () => {
+          const created = col("number", name);
+          db.columns.push(created);
+          v.chartValue = created.id;
+        });
+        toast(L("\u5DF2\u65B0\u5EFA\u6570\u503C\u5217\u5E76\u8BBE\u4E3A\u7EDF\u8BA1\u503C", "Added number property for chart"));
+        back();
+      })
+    ], { width: 262, align: "right", sheet: true });
+  };
   const controls = !ctx.configLocked ? [
     viewItem(v.layout, L("\u5E03\u5C40", "Layout"), () => layoutsMenu(ctx, r), layoutName(v.layout)),
+    ...v.layout === "chart" ? [
+      viewItem("chart", L("\u56FE\u8868\u7C7B\u578B", "Chart type"), chartTypeMenu, chartKindLabels[v.chart || "bar"] || chartKindLabels.bar),
+      viewItem("hash", L("\u7EDF\u8BA1\u503C", "Measure"), chartMeasureMenu, column(db, v.chartValue)?.name || L("\u8BB0\u5F55\u6570", "Count"))
+    ] : [],
     viewItem("eye", L("\u5C5E\u6027\u662F\u5426\u53EF\u89C1", "Property visibility"), () => properties(ctx, r), visibleCols(db, v).length),
     viewItem("filter", L("\u7B5B\u9009", "Filter"), () => filters(ctx, r), effective.filters.length || ""),
     viewItem("sort", L("\u6392\u5E8F", "Sort"), () => sorts(ctx, r), effective.sorts.length || ""),

@@ -1,7 +1,7 @@
 // Auto-generated from web/layouts.ts by ops/web-build.ts. Do not edit directly.
 import {S, title} from './state.js'
-import {cell, column, empty, groupBy, dayKey, dayRange, plusDays, clamp, tagTypes, readOnly, setCell, parseCell, calculateColumn, colors, matches, moveTo, recordTree, safeURL, invalidateDB} from './model.js'
-import {$, h, div, span, grow, append, btn, ib, icon, item, checkbox, pageIcon, label, input, select, pop, pos, toast, L, pref, stop} from './ui.js'
+import {cell, column, empty, groupBy, dayKey, dayRange, plusDays, clamp, tagTypes, col, newView, readOnly, row, setCell, parseCell, calculateColumn, colors, matches, moveTo, recordTree, safeURL, invalidateDB} from './model.js'
+import {$, h, div, span, grow, append, btn, ib, icon, item, checkbox, pageIcon, label, input, select, line, pop, pos, toast, L, pref, preferences, stop} from './ui.js'
 import {viewChange, cellContent, editCell, calendarGrid, weekLabels, monthText, labelFor, typeIcon, fileDrop, dateLabel, formatNumber} from './properties.js'
 import {mediaKind, previewNode, mediaPicker, fileList} from './media.js'
 import {plain} from './rich.js'
@@ -399,19 +399,132 @@ function calendar(ctx, timeline = false) {
   root.append(grid);
   return root;
 }
+const chartTypes = [["column", "\u67F1\u72B6\u56FE", "Vertical bar"], ["bar", "\u6761\u5F62\u56FE", "Horizontal bar"], ["line", "\u6298\u7EBF\u56FE", "Line"], ["donut", "\u73AF\u5F62\u56FE", "Donut"]];
+function chartTypeLabel(kind) {
+  const found = chartTypes.find(([id]) => id === (kind || "bar"));
+  return found ? L(found[1], found[2]) : L("\u6761\u5F62\u56FE", "Horizontal bar");
+}
+function chartControl(ic, text, tooltip, role, fn) {
+  const b = btn(ic, text, fn, "btn small border chart-ctl", tooltip, 14);
+  b.append(icon("down", 13));
+  b.dataset.chartControl = role;
+  b.setAttribute("aria-haspopup", "menu");
+  return b;
+}
+function openChartTypeMenu(ctx, target) {
+  const cur = ctx.v.chart || "bar";
+  pop(pos(target), [
+    label(L("\u56FE\u8868\u7C7B\u578B", "Chart type")),
+    ...chartTypes.map(([id, zh, en]) => item("chart", L(zh, en), () => viewChange(ctx, () => {
+      ctx.v.chart = id;
+    }), cur === id ? icon("check", 15) : null))
+  ], { width: 198, align: "right" });
+}
+function openChartMeasureMenu(ctx, target) {
+  const { db, v } = ctx;
+  const numeric = db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type));
+  pop(pos(target), [
+    label(L("\u7EDF\u8BA1\u503C", "Measure")),
+    item("hash", L("\u8BB0\u5F55\u6570", "Count"), () => viewChange(ctx, () => {
+      v.chartValue = "";
+    }), !v.chartValue ? icon("check", 15) : null),
+    ...numeric.map((c) => item("hash", L("\u6C42\u548C \xB7 ", "Sum \xB7 ") + c.name, () => viewChange(ctx, () => {
+      v.chartValue = c.id;
+    }), v.chartValue === c.id ? icon("check", 15) : null)),
+    line(),
+    item("plus", L("\u65B0\u5EFA\u6570\u503C\u5217", "New number property"), () => {
+      let name = L("\u6570\u503C", "Value");
+      for (let i = 2; db.columns.some((c) => c.name === name); i++) name = L("\u6570\u503C ", "Value ") + i;
+      viewChange(ctx, () => {
+        const created = col("number", name);
+        db.columns.push(created);
+        v.chartValue = created.id;
+      });
+      toast(L("\u5DF2\u65B0\u5EFA\u6570\u503C\u5217\u5E76\u8BBE\u4E3A\u7EDF\u8BA1\u503C", "Added number property for chart"));
+    })
+  ], { width: 238, align: "right" });
+}
+function openChartTable(ctx) {
+  const existing = ctx.b.views.find((x) => x.layout === "table");
+  if (existing) {
+    pref.views[ctx.b.id] = existing.id;
+    preferences();
+    S.cell = null;
+    S.rows.delete(ctx.b.id);
+    S.render("db:" + ctx.db.id);
+    return;
+  }
+  if (ctx.configLocked) return;
+  viewChange(ctx, () => {
+    const next = newView("table", L("\u6570\u636E\u8868", "Table"));
+    ctx.b.views.push(next);
+    pref.views[ctx.b.id] = next.id;
+    preferences();
+  });
+}
+function seedChartSample(ctx) {
+  const { db, v } = ctx;
+  if (ctx.locked || db.order.length) return;
+  viewChange(ctx, () => {
+    const prop = column(db, v.group);
+    const data = column(db, v.chartValue);
+    let keys = [L("\u5206\u7C7B A", "Category A"), L("\u5206\u7C7B B", "Category B"), L("\u5206\u7C7B C", "Category C")];
+    if (prop && ["select", "multi", "status"].includes(prop.type)) {
+      if (!prop.options.length && !ctx.configLocked) {
+        prop.options.push({ name: keys[0], color: "blue" }, { name: keys[1], color: "green" }, { name: keys[2], color: "orange" });
+      }
+      if (prop.options.length) keys = [0, 1, 2].map((i) => prop.options[i % prop.options.length].name);
+    } else if (prop?.type === "check") {
+      keys = [true, false, true];
+    } else if (prop?.type === "date") {
+      keys = [plusDays(0), plusDays(1), plusDays(2)];
+    } else if (prop?.type === "number") {
+      keys = [1, 2, 3];
+    }
+    const nums = [120, 185, 95];
+    for (let i = 0; i < 3; i++) {
+      const props = {};
+      if (prop && prop.id !== "title" && !readOnly.includes(prop.type)) {
+        props[prop.id] = prop.type === "multi" ? [keys[i]] : keys[i];
+      }
+      if (data && data.type === "number" && data.id !== prop?.id) props[data.id] = nums[i];
+      row(S.doc, db, prop?.id === "title" ? String(keys[i]) : L("\u793A\u4F8B ", "Sample ") + (i + 1), props);
+    }
+  });
+  toast(L("\u5DF2\u586B\u5165 3 \u6761\u793A\u4F8B\u6570\u636E\uFF0C\u53EF\u5207\u5230\u6570\u636E\u8868\u4FEE\u6539", "Added 3 sample rows \u2014 edit them in the table view"));
+}
 function chart(ctx) {
   const { rows, v, db } = ctx;
   const prop = column(db, v.group);
   const data = column(db, v.chartValue);
-  const groups = groupBy(S.doc, rows, prop);
+  const groups = groupBy(S.doc, rows, prop, v.hideEmpty === false);
   const values = groups.map(([, items]) => data ? calculateColumn(S.doc, db, items, data, "sum") : items.length);
   const max = Math.max(1, ...values.map((x) => Math.abs(Number(x) || 0)));
   const total = values.reduce((s, x) => s + Math.abs(Number(x) || 0), 0);
   const palette = groups.map(([key], i) => "var(--t-" + (prop?.options.find((o) => o.name === key)?.color || ["blue", "green", "orange", "purple", "yellow", "pink", "red", "brown", "gray"][i % 9]) + ")");
   const panel = div("chart-panel");
-  panel.append(div("chart-title", data ? data.name : L("\u8BB0\u5F55\u6570", "Count"), prop ? " \xB7 " + prop.name : "", span("meta chart-total", " \xB7 " + rows.length + L(" \u6761", " records"))));
+  const heading = div("chart-title", data ? data.name : L("\u8BB0\u5F55\u6570", "Count"), prop ? " \xB7 " + prop.name : "", span("meta chart-total", " \xB7 " + rows.length + L(" \u6761", " records")));
+  const controls = !ctx.configLocked ? div(
+    "chart-controls",
+    chartControl("chart", chartTypeLabel(v.chart), L("\u5207\u6362\u56FE\u8868\u7C7B\u578B", "Change chart type"), "type", (e, t) => openChartTypeMenu(ctx, t)),
+    chartControl("group", L("\u5206\u7EC4: ", "Group: ") + (prop ? prop.name : L("\u672A\u8BBE\u7F6E", "None")), L("\u9009\u62E9\u5206\u7EC4\u4F9D\u636E", "Group by"), "group", (e, t) => S.groups(ctx, t)),
+    chartControl("hash", L("\u7EDF\u8BA1: ", "Value: ") + (data ? data.name : L("\u8BB0\u5F55\u6570", "Count")), L("\u9009\u62E9\u7EDF\u8BA1\u503C", "Choose measure"), "measure", (e, t) => openChartMeasureMenu(ctx, t))
+  ) : null;
+  panel.append(div("chart-head", heading, controls));
   if (!rows.length) {
-    panel.append(div("empty-state", L("\u6682\u65E0\u8BB0\u5F55", "No records")));
+    const hasAny = db.order.length > 0;
+    const canTable = ctx.b.views.some((x) => x.layout === "table") || !ctx.configLocked;
+    const actions = !hasAny && !ctx.locked ? div(
+      "chart-empty-actions",
+      canTable ? btn("table", L("\u5207\u5230\u6570\u636E\u8868\u5F55\u5165", "Edit in table"), () => openChartTable(ctx), "btn primary small") : null,
+      btn("plus", L("\u65B0\u5EFA\u8BB0\u5F55", "New record"), () => ctx.add(), "btn border small"),
+      btn("chart", L("\u586B\u5165\u793A\u4F8B\u6570\u636E", "Fill sample data"), () => seedChartSample(ctx), "btn subtle small")
+    ) : null;
+    panel.append(div(
+      "empty-state chart-empty",
+      span("", hasAny ? L("\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u8BB0\u5F55", "No matching records") : L("\u6682\u65E0\u6570\u636E\uFF0C\u5F55\u5165\u8BB0\u5F55\u540E\u56FE\u8868\u4F1A\u81EA\u52A8\u751F\u6210", "No data yet \u2014 add records to populate this chart")),
+      actions
+    ));
     return panel;
   }
   const stringifyLabel = (k) => {

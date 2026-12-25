@@ -1773,3 +1773,228 @@ test('Wave 19 (AI Native Charts): previewModel maps chart/chart_value/title-grou
   assert.match(chatTs, /column:\s*'柱状图'/)
   assert.match(chatTs, /页面图表视图（条形图、柱状图、折线图或环形图）/)
 })
+
+test('Manual chart UX: slash keywords, configureView defaults, inline controls, and empty-state sample seeding', async (t) => {
+  const { readFileSync } = await import('node:fs')
+  const saved: Record<string, any> = {
+    document: globalThis.document,
+    window: globalThis.window,
+    matchMedia: globalThis.matchMedia,
+    localStorage: globalThis.localStorage,
+    location: globalThis.location,
+    Node: globalThis.Node,
+  }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete (globalThis as any)[k]
+      else (globalThis as any)[k] = v
+    }
+  })
+
+  class FakeNode {}
+  ;(globalThis as any).Node = FakeNode
+  function makeEl(tag: string) {
+    const el: any = Object.assign(new FakeNode(), {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      style: { setProperty() {} },
+      attributes: {} as Record<string, string>,
+      children: [] as any[],
+      textContent: '',
+      disabled: false,
+      setAttribute(k: string, v: string) {
+        this.attributes[k] = String(v)
+        if (k === 'class') this.className = String(v)
+        if (k.startsWith('data-')) {
+          const prop = k.slice(5).replace(/-([a-z])/g, (_: string, c: string) => c.toUpperCase())
+          this.dataset[prop] = String(v)
+        }
+      },
+      getAttribute(k: string) { return this.attributes[k] ?? null },
+      removeAttribute(k: string) { delete this.attributes[k] },
+      hasAttribute(k: string) { return k in this.attributes },
+      toggleAttribute(k: string, force?: boolean) {
+        if (force === false) delete this.attributes[k]
+        else this.attributes[k] = ''
+      },
+      classList: {
+        add(...cls: string[]) { this._el.className = [this._el.className, ...cls].filter(Boolean).join(' ') },
+        remove() {},
+        toggle() {},
+        contains(c: string) { return this._el.className.split(/\s+/).includes(c) },
+        _el: null as any,
+      },
+      append(...nodes: any[]) {
+        for (const n of nodes) {
+          if (n == null || n === false) continue
+          if (typeof n === 'string' || typeof n === 'number') {
+            this.children.push({ nodeType: 3, textContent: String(n) })
+          } else {
+            this.children.push(n)
+          }
+        }
+      },
+      replaceChildren(...nodes: any[]) { this.children = []; this.append(...nodes) },
+      listeners: {} as Record<string, any[]>,
+      addEventListener(type: string, fn: any) { (this.listeners[type] ||= []).push(fn) },
+      removeEventListener() {},
+      closest() { return null },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 } },
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+    })
+    el.classList._el = el
+    return el
+  }
+  const allNodes = (root: any): any[] => {
+    const out: any[] = []
+    const walk = (n: any) => {
+      if (!n || typeof n !== 'object') return
+      out.push(n)
+      if (Array.isArray(n.children)) for (const c of n.children) walk(c)
+    }
+    walk(root)
+    return out
+  }
+  const textOf = (root: any): string =>
+    allNodes(root).map((n) => (n.nodeType === 3 ? n.textContent : '')).join('')
+
+  const body = makeEl('body')
+  const head = makeEl('head')
+  const docEl = makeEl('html')
+  const toastEl = makeEl('div')
+  ;(globalThis as any).document = {
+    documentElement: docEl,
+    body,
+    head,
+    createElement: (tag: string) => makeEl(tag),
+    createElementNS: (_ns: string, tag: string) => makeEl(tag),
+    createTextNode: (txt: string) => ({ nodeType: 3, textContent: String(txt) }),
+    getElementById: (id: string) => id === 'toast' ? toastEl : null,
+    querySelector: (sel: string) => sel === '#toast' ? toastEl : null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true },
+  }
+  ;(globalThis as any).window = { addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 800 }
+  ;(globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {} })
+  ;(globalThis as any).localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
+  ;(globalThis as any).location = { hash: '', origin: 'http://127.0.0.1', href: 'http://127.0.0.1/' }
+
+  const { chartTypeForQuery, configureView } = await import('../../public/editor.js')
+  const { renderLayout } = await import('../../public/layouts.js')
+  const { S } = await import('../../public/state.js')
+  const { col, createDB, newPage } = await import('../../public/model.js')
+
+  assert.equal(chartTypeForQuery('柱状图'), 'column')
+  assert.equal(chartTypeForQuery('column'), 'column')
+  assert.equal(chartTypeForQuery('图表'), 'column')
+  assert.equal(chartTypeForQuery(''), 'column')
+  assert.equal(chartTypeForQuery('条形图'), 'bar')
+  assert.equal(chartTypeForQuery('bar'), 'bar')
+  assert.equal(chartTypeForQuery('折线图'), 'line')
+  assert.equal(chartTypeForQuery('line'), 'line')
+  assert.equal(chartTypeForQuery('环形图'), 'donut')
+  assert.equal(chartTypeForQuery('饼图'), 'donut')
+  assert.equal(chartTypeForQuery('pie'), 'donut')
+
+  // configureView on a minimal DB adds a select category column and defaults to column chart
+  const minimalDb: any = { id: 'db-min', columns: [col('title', '名称')] }
+  const minView = configureView(minimalDb, 'chart')
+  assert.equal(minView.layout, 'chart')
+  assert.equal(minView.chart, 'column')
+  assert.equal(minimalDb.columns.length, 2)
+  assert.equal(minimalDb.columns[1].type, 'select')
+  assert.equal(minimalDb.columns[1].options.length, 3)
+  assert.equal(minView.group, minimalDb.columns[1].id)
+
+  // configureView on an existing DB auto-selects existing select & number columns and respects opts.chart
+  const salesCat = col('select', '渠道', undefined, { options: [{ name: '线上', color: 'blue' }] })
+  const salesNum = col('number', '销售额')
+  const existingDb: any = { id: 'db-sales', columns: [col('title', '项目'), salesCat, salesNum] }
+  const donutView = configureView(existingDb, 'chart', '环形图', { chart: 'donut' })
+  assert.equal(donutView.chart, 'donut')
+  assert.equal(donutView.group, salesCat.id)
+  assert.equal(donutView.chartValue, salesNum.id)
+
+  // Behavioral test of renderLayout(ctx) for chart: empty state, sample seeding, filtered empty, populated, and locked
+  const savedDoc = S.doc
+  const savedRender = S.render
+  const savedCommit = S.commit
+  const savedTeam = S.team
+  t.after(() => {
+    S.doc = savedDoc
+    S.render = savedRender
+    S.commit = savedCommit
+    S.team = savedTeam
+  })
+  S.team = { change(_label: any, fn: any) { fn() } }
+  const page = newPage('图表测试页')
+  S.doc = { schema: 1, name: '无界笔记', home: page.id, pages: { [page.id]: page }, dbs: {}, favorites: [] }
+  S.render = () => {}
+  S.commit = () => {}
+  const catCol = col('select', '分类', undefined, { options: [{ name: '分类 A', color: 'blue' }, { name: '分类 B', color: 'green' }, { name: '分类 C', color: 'orange' }] })
+  const valCol = col('number', '数值')
+  const dbBlock = createDB(S.doc, page, '示例图表', [col('title', '名称'), catCol, valCol])
+  const db = S.doc.dbs[dbBlock.db]
+  const chartView = configureView(db, 'chart', '柱状图', { chart: 'column' })
+  dbBlock.views = [chartView, { id: 'v-tbl', name: '数据表', layout: 'table', filters: [], sorts: [], hidden: [], widths: {}, wrap: {}, calc: {} }]
+
+  const makeCtx = (rows: any[], extra: Record<string, any> = {}) => ({
+    p: page,
+    b: dbBlock,
+    v: chartView,
+    db,
+    rows,
+    cols: db.columns,
+    locked: false,
+    configLocked: false,
+    add() {},
+    open() {},
+    ...extra,
+  })
+
+  // 1. Truly empty DB shows inline quick controls + 3 onboarding buttons
+  const emptyPanel = renderLayout(makeCtx([]))
+  const emptyNodes = allNodes(emptyPanel)
+  assert.ok(emptyNodes.some((n) => n.dataset?.chartControl === 'type'))
+  assert.ok(emptyNodes.some((n) => n.dataset?.chartControl === 'group'))
+  assert.ok(emptyNodes.some((n) => n.dataset?.chartControl === 'measure'))
+  const sampleBtn = emptyNodes.find((n) => n.tagName === 'BUTTON' && textOf(n).includes('填入示例数据'))
+  assert.ok(sampleBtn, 'Empty chart should expose sample data button')
+  assert.ok(emptyNodes.some((n) => n.tagName === 'BUTTON' && textOf(n).includes('切到数据表录入')))
+
+  // 2. Clicking "填入示例数据" seeds 3 records with category & numeric values
+  for (const fn of (sampleBtn.listeners.click || [])) fn({ stopPropagation() {} })
+  if (typeof sampleBtn.onclick === 'function') sampleBtn.onclick({ stopPropagation() {} })
+  assert.equal(db.order.length, 3)
+  const seededRows = db.order.map((id: string) => S.doc.pages[id])
+  assert.deepEqual(seededRows.map((r: any) => r.props[catCol.id]), ['分类 A', '分类 B', '分类 C'])
+  assert.deepEqual(seededRows.map((r: any) => r.props[valCol.id]), [120, 185, 95])
+
+  // 3. Filtered-empty view (db has rows, filtered rows = 0) does NOT offer sample seeding
+  const filteredPanel = renderLayout(makeCtx([]))
+  const filteredNodes = allNodes(filteredPanel)
+  assert.ok(textOf(filteredPanel).includes('没有符合条件的记录'))
+  assert.ok(!filteredNodes.some((n) => n.className?.includes('chart-empty-actions')))
+
+  // 4. Populated chart renders .column-chart with 3 bars & inline controls; configLocked hides controls
+  const populatedPanel = renderLayout(makeCtx(seededRows))
+  const popNodes = allNodes(populatedPanel)
+  assert.ok(popNodes.some((n) => n.className?.includes('column-chart')))
+  assert.equal(popNodes.filter((n) => n.className?.includes('col-item')).length, 3)
+
+  const lockedPanel = renderLayout(makeCtx(seededRows, { configLocked: true }))
+  assert.ok(!allNodes(lockedPanel).some((n) => n.className?.includes('chart-controls')))
+
+  // 5. Verify slash keywords, paired table view, and top-level view settings chart entries
+  const editorTs = readFileSync('web/editor.ts', 'utf8')
+  assert.match(editorTs, /柱状图 条形图 折线图 环形图 饼图 bar column line donut pie/)
+  assert.match(editorTs, /newView\('table',L\('数据表','Table'\)\)/)
+  const viewsTs = readFileSync('web/views.ts', 'utf8')
+  assert.match(viewsTs, /viewItem\('chart',L\('图表类型','Chart type'\)/)
+  assert.match(viewsTs, /viewItem\('hash',L\('统计值','Measure'\)/)
+  assert.match(viewsTs, /if\(kind==='chart'\)\{/)
+})
