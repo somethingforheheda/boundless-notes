@@ -249,3 +249,50 @@ test('bytecode VM matches AST-only evaluator across operators, lazy branches, le
   setCell(doc, rec, column(db, 'a'), 10)
   assert.equal(cell(doc, rec, column(db, 'c')), 61)
 })
+
+test('unified formula edge-case semantics (Unicode codepoints, strict dates, hex/bin/oct, BOM, scientific format)', () => {
+  const evalBoth = (expr: string) => {
+    const run = (fn: (...a: any[]) => unknown) => {
+      try {
+        return { ok: true, value: fn(() => undefined, 'r1', { left: 30000 }) }
+      } catch (e: any) {
+        return { ok: false, error: e.message }
+      }
+    }
+    const vmRes = run(compileFormula(expr))
+    const astRes = run(compileFormulaAstOnly(expr))
+    assert.deepEqual(vmRes, astRes, `VM vs AST mismatch on: ${expr}`)
+    return vmRes
+  }
+
+  // Unicode codepoint split & replaceAll do not tear surrogate pairs
+  assert.deepEqual(evalBoth('length(split("🐱",""))'), { ok: true, value: 1 })
+  assert.deepEqual(evalBoth('split("🐱a","")'), { ok: true, value: ['🐱', 'a'] })
+  assert.deepEqual(evalBoth('replaceAll("🐱","","x")'), { ok: true, value: 'x🐱x' })
+  assert.deepEqual(evalBoth('replaceAll("","","x")'), { ok: true, value: 'x' })
+  assert.deepEqual(evalBoth('replaceAll("ab","","-")'), { ok: true, value: '-a-b-' })
+
+  // BOM whitespace trimming
+  assert.deepEqual(evalBoth('trim("\uFEFFabc\uFEFF")'), { ok: true, value: 'abc' })
+
+  // Scientific notation formatting parity
+  assert.deepEqual(evalBoth('format(0.0000001)'), { ok: true, value: '1e-7' })
+  assert.deepEqual(evalBoth('format(-0.0000001)'), { ok: true, value: '-1e-7' })
+  assert.deepEqual(evalBoth('format(0.000001)'), { ok: true, value: '0.000001' })
+  assert.deepEqual(evalBoth('format(1e21)'), { ok: true, value: '1e+21' })
+
+  // Radix numeric literals
+  assert.deepEqual(evalBoth('toNumber("0x10")'), { ok: true, value: 16 })
+  assert.deepEqual(evalBoth('toNumber("  0xFF  ")'), { ok: true, value: 255 })
+  assert.deepEqual(evalBoth('toNumber("0b1010")'), { ok: true, value: 10 })
+  assert.deepEqual(evalBoth('toNumber("0o17")'), { ok: true, value: 15 })
+  assert.equal(evalBoth('toNumber("-0x10")').ok, false)
+  assert.equal(evalBoth('toNumber("1,234")').ok, false)
+
+  // Strict calendar date validation (no silent rollover)
+  assert.equal(evalBoth('parseDate("2026-02-30")').ok, false)
+  assert.equal(evalBoth('parseDate("2025-02-29")').ok, false)
+  assert.equal(evalBoth('parseDate("2026-04-31")').ok, false)
+  assert.deepEqual(evalBoth('parseDate("2024-02-29")'), { ok: true, value: '2024-02-29' })
+  assert.deepEqual(evalBoth('parseDate("2026-02-28")'), { ok: true, value: '2026-02-28' })
+})

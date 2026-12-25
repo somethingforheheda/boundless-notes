@@ -153,6 +153,15 @@ function dateOnly(v: unknown): v is string {
 
 function dateValue(v: unknown): Date {
   const raw = typeof v === 'object' && v !== null && 'start' in v ? (v as { start?: unknown }).start : v
+  if (typeof raw === 'string') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(raw.trim())
+    if (m) {
+      const y = +m[1]
+      const mo = +m[2]
+      const day = +m[3]
+      if (mo < 1 || mo > 12 || day < 1 || day > new Date(y, mo, 0).getDate()) throw Error('日期无效')
+    }
+  }
   const d = new Date(dateOnly(raw) ? raw + 'T00:00:00' : String(raw))
   if (!Number.isFinite(+d)) throw Error('日期无效')
   return d
@@ -234,9 +243,14 @@ const fns: Record<string, (...args: unknown[]) => unknown> = {
   replace: (x, a, b) => scalar(x).replace(scalar(a), () => scalar(b)),
   replaceAll: (x, a, b) => {
     const sx = scalar(x)
+    const sa = scalar(a)
     const sb = scalar(b)
     if (sx.length * sb.length > 1000000) throw Error('结果过长')
-    return sx.replaceAll(scalar(a), () => sb)
+    if (sa === '') {
+      const cps = [...sx]
+      return cps.length ? sb + cps.join(sb) + sb : sb
+    }
+    return sx.replaceAll(sa, () => sb)
   },
   contains: (x, a) => scalar(x).includes(scalar(a)),
   includes: (x, a) => (Array.isArray(x) ? x.some((y) => equalValues(y, a)) : scalar(x).includes(scalar(a))),
@@ -249,7 +263,11 @@ const fns: Record<string, (...args: unknown[]) => unknown> = {
     return s.repeat(count)
   },
   concat: (...a) => (a.some(Array.isArray) ? a.flat() : a.map(scalar).join('')),
-  split: (x, sep) => scalar(x).split(scalar(sep)),
+  split: (x, sep) => {
+    const s = scalar(x)
+    const d = scalar(sep)
+    return d === '' ? [...s] : s.split(d)
+  },
   join: joinValues,
   at: (a, n) => asList(a).at(toNum(n)),
   sort: sortList,

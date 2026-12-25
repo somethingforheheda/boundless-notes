@@ -4,7 +4,9 @@
 //! the standalone CLI (`boundless-core`) and future desktop shells (e.g. Tauri 2.0).
 
 use crate::access::{extract_cookie_digest, AccessGate, AuthReply};
-use crate::ai_boundary::{handle_ai_propose, AiProposeRequest};
+use crate::ai_boundary::{
+    handle_ai_apply, handle_ai_propose, AiApplyRequest, AiProposeRequest, ProposalStore,
+};
 use crate::store::{Limits, Store, StoreError, PART_BYTES};
 use crate::tools;
 use axum::body::Body;
@@ -62,6 +64,7 @@ struct AppState {
     web_dir: PathBuf,
     settings_json: Bytes,
     ai_url: Option<String>,
+    proposals: Arc<ProposalStore>,
     gate: Option<Arc<AccessGate>>,
     setup: Option<Arc<AccessGate>>,
 }
@@ -776,7 +779,52 @@ async fn post_ai_propose(State(st): State<Arc<AppState>>, headers: HeaderMap, bo
         Ok(v) => v,
         Err(_) => return err_resp(StoreError::BadRequest("Invalid AI request".into()), &headers, pc),
     };
-    match handle_ai_propose(store, st.ai_url.as_deref(), req).await {
+    match handle_ai_propose(store, &st.proposals, st.ai_url.as_deref(), req).await {
+        Ok((code, val)) => json_val(
+            StatusCode::from_u16(code).unwrap_or(StatusCode::OK),
+            &val,
+            &headers,
+            pc,
+        ),
+        Err(e) => err_resp(e, &headers, pc),
+    }
+}
+
+async fn post_ai_proposal_apply(
+    State(st): State<Arc<AppState>>,
+    AxPath(proposal_id): AxPath<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let pc = st.gate.is_some();
+    if let Err(r) = require_app_header(&headers, pc) {
+        return r;
+    }
+    let Some(ref store) = st.store else {
+        return json_val(StatusCode::NOT_FOUND, &serde_json::json!({"error": "Not found"}), &headers, pc);
+    };
+    let req: AiApplyRequest = if body.is_empty() {
+        AiApplyRequest::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(_) => {
+                return err_resp(
+                    StoreError::BadRequest("Invalid AI apply request".into()),
+                    &headers,
+                    pc,
+                )
+            }
+        }
+    };
+    let store_clone = Arc::clone(store);
+    let prop_clone = Arc::clone(&st.proposals);
+    let res = tokio::task::spawn_blocking(move || {
+        handle_ai_apply(&store_clone, &prop_clone, &proposal_id, req)
+    })
+    .await
+    .unwrap_or_else(|e| Err(StoreError::Internal(e.to_string())));
+    match res {
         Ok((code, val)) => json_val(
             StatusCode::from_u16(code).unwrap_or(StatusCode::OK),
             &val,
@@ -848,6 +896,7 @@ fn build_router(state: Arc<AppState>, max_doc: usize) -> Router {
         .route("/api/v1/tools/{tool}", post(post_v1_tool))
         .route("/api/v1/formula/eval", post(post_formula_eval))
         .route("/api/ai/propose", post(post_ai_propose))
+        .route("/api/ai/proposals/{id}/apply", post(post_ai_proposal_apply))
         .merge(asset_upload)
         .fallback(get(serve_static))
         .layer(DefaultBodyLimit::max(body_cap))
@@ -894,6 +943,7 @@ pub async fn start_embedded(cfg: ServerConfig) -> Result<EmbeddedHandle, String>
         web_dir: cfg.web_dir.clone(),
         settings_json: build_settings(&cfg, false),
         ai_url: cfg.ai_url.clone(),
+        proposals: Arc::new(ProposalStore::new()),
         gate: None,
         setup: None,
     });
@@ -940,12 +990,14 @@ pub async fn serve_standalone(cfg: ServerConfig) -> Result<(), String> {
         None => None,
     };
 
+    let proposals = Arc::new(ProposalStore::new());
     let primary_state = Arc::new(AppState {
         mode: cfg.mode.clone(),
         store: store.clone(),
         web_dir: cfg.web_dir.clone(),
         settings_json: build_settings(&cfg, false),
         ai_url: cfg.ai_url.clone(),
+        proposals: Arc::clone(&proposals),
         gate: None,
         setup: access_gate.clone(),
     });
@@ -967,6 +1019,7 @@ pub async fn serve_standalone(cfg: ServerConfig) -> Result<(), String> {
             web_dir: cfg.web_dir.clone(),
             settings_json: build_settings(&cfg, true),
             ai_url: cfg.ai_url.clone(),
+            proposals: Arc::clone(&proposals),
             gate: Some(gate),
             setup: None,
         });

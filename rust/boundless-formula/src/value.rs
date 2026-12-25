@@ -172,14 +172,7 @@ impl Value {
             Value::Null => 0.0,
             Value::Bool(b) => if *b { 1.0 } else { 0.0 },
             Value::Number(n) => *n,
-            Value::Str(s) => {
-                let t = s.trim();
-                if t.is_empty() {
-                    0.0
-                } else {
-                    t.parse::<f64>().map_err(|_| FormulaError::runtime("需要数字"))?
-                }
-            }
+            Value::Str(s) => parse_js_number_str(s).ok_or_else(|| FormulaError::runtime("需要数字"))?,
             Value::List(items) => {
                 if items.is_empty() {
                     0.0
@@ -269,14 +262,7 @@ impl CompareKey {
             CompareKey::Null => Some(0.0),
             CompareKey::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
             CompareKey::Num(n) => if n.is_nan() { None } else { Some(*n) },
-            CompareKey::Str(s) => {
-                let t = s.trim();
-                if t.is_empty() {
-                    Some(0.0)
-                } else {
-                    t.parse::<f64>().ok().filter(|x| !x.is_nan())
-                }
-            }
+            CompareKey::Str(s) => parse_js_number_str(s).filter(|x| !x.is_nan()),
             CompareKey::List(items) => {
                 if items.is_empty() {
                     Some(0.0)
@@ -332,12 +318,49 @@ fn measure_value(v: &Value, capacity: &mut i64) -> FResult<()> {
     Ok(())
 }
 
+pub fn parse_js_number_str(s: &str) -> Option<f64> {
+    let t = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
+    if t.is_empty() {
+        return Some(0.0);
+    }
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        if !hex.is_empty() && !hex.starts_with('+') && !hex.starts_with('-') {
+            return u128::from_str_radix(hex, 16).ok().map(|v| v as f64);
+        }
+        return None;
+    }
+    if let Some(bin) = t.strip_prefix("0b").or_else(|| t.strip_prefix("0B")) {
+        if !bin.is_empty() && !bin.starts_with('+') && !bin.starts_with('-') {
+            return u128::from_str_radix(bin, 2).ok().map(|v| v as f64);
+        }
+        return None;
+    }
+    if let Some(oct) = t.strip_prefix("0o").or_else(|| t.strip_prefix("0O")) {
+        if !oct.is_empty() && !oct.starts_with('+') && !oct.starts_with('-') {
+            return u128::from_str_radix(oct, 8).ok().map(|v| v as f64);
+        }
+        return None;
+    }
+    t.parse::<f64>().ok()
+}
+
 pub fn format_js_number(n: f64) -> String {
     if n == 0.0 {
         return "0".into();
     }
-    if n.fract() == 0.0 && n.abs() < 1e15 {
-        return format!("{}", n as i64);
+    let abs = n.abs();
+    if !(1e-6..1e21).contains(&abs) {
+        let raw = format!("{n:e}");
+        if let Some((mant, exp)) = raw.split_once('e') {
+            if exp.starts_with('-') {
+                return format!("{mant}e{exp}");
+            }
+            return format!("{mant}e+{exp}");
+        }
+        return raw;
+    }
+    if n.fract() == 0.0 && abs < 1e21 {
+        return format!("{}", n as i128);
     }
     format!("{n}")
 }

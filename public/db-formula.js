@@ -51,6 +51,15 @@ function dateOnly(v) {
 __name(dateOnly, "dateOnly");
 function dateValue(v) {
   const raw = typeof v === "object" && v !== null && "start" in v ? v.start : v;
+  if (typeof raw === "string") {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(raw.trim());
+    if (m) {
+      const y = +m[1];
+      const mo = +m[2];
+      const day = +m[3];
+      if (mo < 1 || mo > 12 || day < 1 || day > new Date(y, mo, 0).getDate()) throw Error("\u65E5\u671F\u65E0\u6548");
+    }
+  }
   const d = new Date(dateOnly(raw) ? raw + "T00:00:00" : String(raw));
   if (!Number.isFinite(+d)) throw Error("\u65E5\u671F\u65E0\u6548");
   return d;
@@ -125,9 +134,14 @@ var fns = {
   replace: /* @__PURE__ */ __name((x, a, b) => scalar(x).replace(scalar(a), () => scalar(b)), "replace"),
   replaceAll: /* @__PURE__ */ __name((x, a, b) => {
     const sx = scalar(x);
+    const sa = scalar(a);
     const sb = scalar(b);
     if (sx.length * sb.length > 1e6) throw Error("\u7ED3\u679C\u8FC7\u957F");
-    return sx.replaceAll(scalar(a), () => sb);
+    if (sa === "") {
+      const cps = [...sx];
+      return cps.length ? sb + cps.join(sb) + sb : sb;
+    }
+    return sx.replaceAll(sa, () => sb);
   }, "replaceAll"),
   contains: /* @__PURE__ */ __name((x, a) => scalar(x).includes(scalar(a)), "contains"),
   includes: /* @__PURE__ */ __name((x, a) => Array.isArray(x) ? x.some((y) => equalValues(y, a)) : scalar(x).includes(scalar(a)), "includes"),
@@ -140,7 +154,11 @@ var fns = {
     return s.repeat(count);
   }, "repeat"),
   concat: /* @__PURE__ */ __name((...a) => a.some(Array.isArray) ? a.flat() : a.map(scalar).join(""), "concat"),
-  split: /* @__PURE__ */ __name((x, sep) => scalar(x).split(scalar(sep)), "split"),
+  split: /* @__PURE__ */ __name((x, sep) => {
+    const s = scalar(x);
+    const d = scalar(sep);
+    return d === "" ? [...s] : s.split(d);
+  }, "split"),
   join: joinValues,
   at: /* @__PURE__ */ __name((a, n) => asList(a).at(toNum(n)), "at"),
   sort: sortList,

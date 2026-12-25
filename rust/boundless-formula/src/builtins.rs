@@ -196,7 +196,12 @@ pub fn call_builtin(name: &str, args: &[Value], ctx: RuntimeContext) -> FResult<
         },
         "lower" => Ok(Value::Str(arg_or_null(args, 0).scalar().to_lowercase())),
         "upper" => Ok(Value::Str(arg_or_null(args, 0).scalar().to_uppercase())),
-        "trim" => Ok(Value::Str(arg_or_null(args, 0).scalar().trim().to_string())),
+        "trim" => Ok(Value::Str(
+            arg_or_null(args, 0)
+                .scalar()
+                .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+                .to_string(),
+        )),
         "substring" => {
             let s = arg_or_null(args, 0).scalar();
             let u16s: Vec<u16> = s.encode_utf16().collect();

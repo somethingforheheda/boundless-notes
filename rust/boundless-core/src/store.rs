@@ -303,6 +303,18 @@ struct RawDeltaInput {
     unknown: HashMap<String, Box<RawValue>>,
 }
 
+struct ValidatedOverlay {
+    name: Option<Box<RawValue>>,
+    home: Option<Box<RawValue>>,
+    favorites: Option<Box<RawValue>>,
+    page_upserts: HashMap<String, Box<RawValue>>,
+    page_deletes: HashSet<String>,
+    next_page_order: Vec<String>,
+    db_upserts: HashMap<String, Box<RawValue>>,
+    db_deletes: HashSet<String>,
+    next_db_order: Vec<String>,
+}
+
 struct ShardedHead {
     rev: i64,
     schema: i64,
@@ -409,103 +421,220 @@ impl ShardedHead {
         out
     }
 
-    fn apply_delta_in_place(&mut self, delta: RawDeltaInput) -> Result<(), StoreError> {
+    /// Validate and stage a delta WITHOUT mutating `self` (commit-then-publish).
+    fn stage_delta(&self, delta: RawDeltaInput) -> Result<ValidatedOverlay, StoreError> {
         if !delta.unknown.is_empty() {
             return Err(StoreError::BadRequest("Invalid workspace delta".into()));
         }
-        if let Some(ref pmap) = delta.pages {
-            for (k, rv) in &pmap.map {
-                let s = rv.get().trim();
-                if s != "null" && !validate_page_raw(k, s) {
-                    return Err(StoreError::Unprocessable("Invalid workspace".into()));
-                }
-            }
-        }
-        if let Some(ref dmap) = delta.dbs {
-            for (k, rv) in &dmap.map {
-                let s = rv.get().trim();
-                if s != "null" && !validate_db_raw(k, s) {
-                    return Err(StoreError::Unprocessable("Invalid workspace".into()));
-                }
-            }
-        }
-        if let Some(ref ord) = delta.page_order {
-            let mut next_keys: HashSet<&str> = self.pages.keys().map(String::as_str).collect();
-            if let Some(ref pmap) = delta.pages {
-                for (k, rv) in &pmap.map {
-                    if rv.get().trim() == "null" {
-                        next_keys.remove(k.as_str());
+
+        let mut page_upserts = HashMap::new();
+        let mut page_deletes = HashSet::new();
+        let mut added_pages = Vec::new();
+        if let Some(pmap) = delta.pages {
+            for k in pmap.order {
+                if let Some(rv) = pmap.map.get(&k) {
+                    let s = rv.get().trim();
+                    if s == "null" {
+                        page_deletes.insert(k);
                     } else {
-                        next_keys.insert(k.as_str());
+                        if !validate_page_raw(&k, s) {
+                            return Err(StoreError::Unprocessable("Invalid workspace".into()));
+                        }
+                        if !self.pages.contains_key(&k) {
+                            added_pages.push(k.clone());
+                        }
+                        page_upserts.insert(k, rv.clone());
                     }
                 }
+            }
+        }
+
+        let mut db_upserts = HashMap::new();
+        let mut db_deletes = HashSet::new();
+        let mut added_dbs = Vec::new();
+        if let Some(dmap) = delta.dbs {
+            for k in dmap.order {
+                if let Some(rv) = dmap.map.get(&k) {
+                    let s = rv.get().trim();
+                    if s == "null" {
+                        db_deletes.insert(k);
+                    } else {
+                        if !validate_db_raw(&k, s) {
+                            return Err(StoreError::Unprocessable("Invalid workspace".into()));
+                        }
+                        if !self.dbs.contains_key(&k) {
+                            added_dbs.push(k.clone());
+                        }
+                        db_upserts.insert(k, rv.clone());
+                    }
+                }
+            }
+        }
+
+        let next_page_order = if let Some(ord) = delta.page_order {
+            let mut next_keys: HashSet<&str> = self.pages.keys().map(String::as_str).collect();
+            for k in &page_deletes {
+                next_keys.remove(k.as_str());
+            }
+            for k in page_upserts.keys() {
+                next_keys.insert(k.as_str());
             }
             if ord.len() != next_keys.len() {
                 return Err(StoreError::BadRequest("Incomplete page order".into()));
             }
             let mut seen = HashSet::with_capacity(ord.len());
-            for id in ord {
+            for id in &ord {
                 if !seen.insert(id.as_str()) || !next_keys.contains(id.as_str()) {
                     return Err(StoreError::BadRequest("Incomplete page order".into()));
                 }
             }
-        }
+            ord
+        } else {
+            let mut ord: Vec<String> = self
+                .page_order
+                .iter()
+                .filter(|id| !page_deletes.contains(*id))
+                .cloned()
+                .collect();
+            ord.extend(added_pages);
+            ord
+        };
 
-        if let Some(h) = delta.home {
-            self.home = h;
+        let mut next_db_order: Vec<String> = self
+            .db_order
+            .iter()
+            .filter(|id| !db_deletes.contains(*id))
+            .cloned()
+            .collect();
+        next_db_order.extend(added_dbs);
+
+        Ok(ValidatedOverlay {
+            name: delta.name,
+            home: delta.home,
+            favorites: delta.favorites,
+            page_upserts,
+            page_deletes,
+            next_page_order,
+            db_upserts,
+            db_deletes,
+            next_db_order,
+        })
+    }
+
+    /// Assemble full document bytes from immutable `self` + staged overlay (zero full clone).
+    fn assemble_doc_bytes_with_overlay(&self, ov: &ValidatedOverlay) -> Vec<u8> {
+        let mut est = 128 + ov.next_page_order.len() * 320 + ov.next_db_order.len() * 512;
+        if !self.wire_json.is_empty() {
+            est = self.wire_json.len() + 256;
         }
-        if let Some(n) = delta.name {
+        let mut out = Vec::with_capacity(est);
+        out.extend_from_slice(b"{\"schema\":");
+        out.extend_from_slice(self.schema.to_string().as_bytes());
+        out.extend_from_slice(b",\"name\":");
+        out.extend_from_slice(ov.name.as_deref().unwrap_or(&self.name).get().as_bytes());
+        out.extend_from_slice(b",\"home\":");
+        out.extend_from_slice(ov.home.as_deref().unwrap_or(&self.home).get().as_bytes());
+        out.extend_from_slice(b",\"favorites\":");
+        out.extend_from_slice(
+            ov.favorites
+                .as_deref()
+                .unwrap_or(&self.favorites)
+                .get()
+                .as_bytes(),
+        );
+        for (k, v) in &self.extra {
+            out.push(b',');
+            let _ = serde_json::to_writer(&mut out, k);
+            out.push(b':');
+            out.extend_from_slice(v.get().as_bytes());
+        }
+        out.extend_from_slice(b",\"pages\":{");
+        let mut first = true;
+        for id in &ov.next_page_order {
+            let rv_opt = ov.page_upserts.get(id).or_else(|| {
+                if ov.page_deletes.contains(id) {
+                    None
+                } else {
+                    self.pages.get(id)
+                }
+            });
+            if let Some(rv) = rv_opt {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                let _ = serde_json::to_writer(&mut out, id);
+                out.push(b':');
+                out.extend_from_slice(rv.get().as_bytes());
+            }
+        }
+        out.extend_from_slice(b"},\"dbs\":{");
+        first = true;
+        for id in &ov.next_db_order {
+            let rv_opt = ov.db_upserts.get(id).or_else(|| {
+                if ov.db_deletes.contains(id) {
+                    None
+                } else {
+                    self.dbs.get(id)
+                }
+            });
+            if let Some(rv) = rv_opt {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                let _ = serde_json::to_writer(&mut out, id);
+                out.push(b':');
+                out.extend_from_slice(rv.get().as_bytes());
+            }
+        }
+        out.extend_from_slice(b"}}");
+        out
+    }
+
+    /// Publish an already-committed overlay into memory. Infallible.
+    fn apply_staged_overlay(
+        &mut self,
+        ov: ValidatedOverlay,
+        rev: i64,
+        edited: i64,
+        doc_bytes: &[u8],
+    ) {
+        if let Some(n) = ov.name {
             self.name = n;
         }
-        if let Some(f) = delta.favorites {
+        if let Some(h) = ov.home {
+            self.home = h;
+        }
+        if let Some(f) = ov.favorites {
             self.favorites = f;
         }
-        if let Some(pmap) = delta.pages {
-            let mut removed = HashSet::new();
-            for k in pmap.order {
-                if let Some(rv) = pmap.map.get(&k) {
-                    if rv.get().trim() == "null" {
-                        self.pages.remove(&k);
-                        removed.insert(k);
-                    } else {
-                        let is_new = !self.pages.contains_key(&k);
-                        self.pages.insert(k.clone(), rv.clone());
-                        if is_new {
-                            self.page_order.push(k);
-                        }
-                    }
-                }
-            }
-            if !removed.is_empty() {
-                self.page_order.retain(|id| !removed.contains(id));
-            }
+        for k in ov.page_deletes {
+            self.pages.remove(&k);
         }
-        if let Some(dmap) = delta.dbs {
-            let mut removed = HashSet::new();
-            for k in dmap.order {
-                if let Some(rv) = dmap.map.get(&k) {
-                    if rv.get().trim() == "null" {
-                        self.dbs.remove(&k);
-                        removed.insert(k);
-                    } else {
-                        let is_new = !self.dbs.contains_key(&k);
-                        self.dbs.insert(k.clone(), rv.clone());
-                        if is_new {
-                            self.db_order.push(k);
-                        }
-                    }
-                }
-            }
-            if !removed.is_empty() {
-                self.db_order.retain(|id| !removed.contains(id));
-            }
+        for (k, v) in ov.page_upserts {
+            self.pages.insert(k, v);
         }
-        if let Some(ord) = delta.page_order {
-            self.page_order = ord;
+        self.page_order = ov.next_page_order;
+        for k in ov.db_deletes {
+            self.dbs.remove(&k);
         }
-        Ok(())
+        for (k, v) in ov.db_upserts {
+            self.dbs.insert(k, v);
+        }
+        self.db_order = ov.next_db_order;
+        self.rev = rev;
+        self.wire_json = build_state_wire(rev, edited, doc_bytes);
     }
 }
+
+enum HeadCache {
+    Empty,
+    Loaded(Box<ShardedHead>),
+    Invalid(String),
+}
+
+pub type ScopedPagesSnapshot = (i64, String, Map<String, Value>);
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryEntry {
@@ -525,7 +654,7 @@ pub struct Store {
     pub db_path: PathBuf,
     pub parts_dir: PathBuf,
     pub limits: Limits,
-    head_cache: RwLock<Option<ShardedHead>>,
+    head_cache: RwLock<HeadCache>,
     write_lock: Mutex<()>,
     part_lock: Mutex<()>,
 }
@@ -585,7 +714,7 @@ impl Store {
             db_path,
             parts_dir,
             limits,
-            head_cache: RwLock::new(None),
+            head_cache: RwLock::new(HeadCache::Empty),
             write_lock: Mutex::new(()),
             part_lock: Mutex::new(()),
         };
@@ -601,71 +730,112 @@ impl Store {
     }
 
     fn warm_head_cache(&self) -> Result<(), StoreError> {
-        let con = self.connect()?;
-        let row: Option<(i64, i64, Vec<u8>)> = con
-            .query_row(
-                "SELECT rev, edited, content FROM versions ORDER BY rev DESC LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(|e| StoreError::Internal(e.to_string()))?;
-        if let Some((rev, edited, gz)) = row {
-            let mut dec = GzDecoder::new(&gz[..]);
-            let mut doc_bytes = Vec::new();
-            dec.read_to_end(&mut doc_bytes)
+        // Fail closed: invalidate cache BEFORE attempting disk reload so no caller
+        // can observe stale memory if reload fails partway through.
+        *self.head_cache.write().unwrap() =
+            HeadCache::Invalid("Workspace head cache reload in progress".into());
+        let loaded = (|| -> Result<HeadCache, StoreError> {
+            let con = self.connect()?;
+            let row: Option<(i64, i64, Vec<u8>)> = con
+                .query_row(
+                    "SELECT rev, edited, content FROM versions ORDER BY rev DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
                 .map_err(|e| StoreError::Internal(e.to_string()))?;
-            let head = ShardedHead::from_raw_doc(rev, edited, &doc_bytes)?;
-            *self.head_cache.write().unwrap() = Some(head);
+            if let Some((rev, edited, gz)) = row {
+                let mut dec = GzDecoder::new(&gz[..]);
+                let mut doc_bytes = Vec::new();
+                dec.read_to_end(&mut doc_bytes)
+                    .map_err(|e| StoreError::Internal(e.to_string()))?;
+                let head = ShardedHead::from_raw_doc(rev, edited, &doc_bytes)?;
+                Ok(HeadCache::Loaded(Box::new(head)))
+            } else {
+                Ok(HeadCache::Empty)
+            }
+        })();
+        match loaded {
+            Ok(state) => {
+                *self.head_cache.write().unwrap() = state;
+                Ok(())
+            }
+            Err(err) => {
+                let reason = format!("Workspace cache invalid: {err:?}");
+                *self.head_cache.write().unwrap() = HeadCache::Invalid(reason.clone());
+                Err(StoreError::Internal(reason))
+            }
+        }
+    }
+
+    fn ensure_cache_ready(&self) -> Result<(), StoreError> {
+        let needs_reload = matches!(*self.head_cache.read().unwrap(), HeadCache::Invalid(_));
+        if needs_reload {
+            self.warm_head_cache()?;
         }
         Ok(())
     }
 
     pub fn current_rev(&self) -> Result<i64, StoreError> {
-        if let Some(ref cached) = *self.head_cache.read().unwrap() {
-            return Ok(cached.rev);
+        self.ensure_cache_ready()?;
+        match *self.head_cache.read().unwrap() {
+            HeadCache::Loaded(ref cached) => Ok(cached.rev),
+            HeadCache::Empty => Ok(0),
+            HeadCache::Invalid(ref msg) => Err(StoreError::Internal(msg.clone())),
         }
-        let con = self.connect()?;
-        let rev: i64 = con
-            .query_row("SELECT COALESCE(MAX(rev),0) FROM versions", [], |r| r.get(0))
-            .map_err(|e| StoreError::Internal(e.to_string()))?;
-        Ok(rev)
     }
 
     pub fn read_head_bytes(&self) -> Result<Bytes, StoreError> {
-        if let Some(ref cached) = *self.head_cache.read().unwrap() {
-            return Ok(cached.wire_json.clone());
+        self.ensure_cache_ready()?;
+        match *self.head_cache.read().unwrap() {
+            HeadCache::Loaded(ref cached) => Ok(cached.wire_json.clone()),
+            HeadCache::Empty => Ok(Bytes::from_static(b"{\"rev\":0,\"doc\":null}")),
+            HeadCache::Invalid(ref msg) => Err(StoreError::Internal(msg.clone())),
         }
-        Ok(Bytes::from_static(b"{\"rev\":0,\"doc\":null}"))
     }
 
     pub fn read_head_parsed(&self) -> Result<(i64, Option<Value>), StoreError> {
+        self.ensure_cache_ready()?;
         let guard = self.head_cache.read().unwrap();
-        let Some(ref head) = *guard else {
-            return Ok((0, None));
-        };
-        let bytes = head.assemble_doc_bytes();
-        let val: Value =
-            serde_json::from_slice(&bytes).map_err(|e| StoreError::Internal(e.to_string()))?;
-        Ok((head.rev, Some(val)))
+        match *guard {
+            HeadCache::Loaded(ref head) => {
+                let bytes = head.assemble_doc_bytes();
+                let val: Value = serde_json::from_slice(&bytes)
+                    .map_err(|e| StoreError::Internal(e.to_string()))?;
+                Ok((head.rev, Some(val)))
+            }
+            HeadCache::Empty => Ok((0, None)),
+            HeadCache::Invalid(ref msg) => Err(StoreError::Internal(msg.clone())),
+        }
     }
 
-    pub fn read_scoped_pages(&self, page_ids: &[String]) -> Option<(i64, Map<String, Value>)> {
+    pub fn read_scoped_pages(
+        &self,
+        page_ids: &[String],
+    ) -> Result<Option<ScopedPagesSnapshot>, StoreError> {
+        self.ensure_cache_ready()?;
         let guard = self.head_cache.read().unwrap();
-        let head = guard.as_ref()?;
-        let mut out = Map::new();
-        for pid in page_ids {
-            if let Some(rv) = head.pages.get(pid) {
-                if let Ok(v) = serde_json::from_str::<Value>(rv.get()) {
-                    out.insert(pid.clone(), v);
+        match *guard {
+            HeadCache::Loaded(ref head) => {
+                let mut out = Map::new();
+                for pid in page_ids {
+                    if let Some(rv) = head.pages.get(pid) {
+                        if let Ok(v) = serde_json::from_str::<Value>(rv.get()) {
+                            out.insert(pid.clone(), v);
+                        }
+                    }
                 }
+                let ws_name: String = serde_json::from_str(head.name.get()).unwrap_or_default();
+                Ok(Some((head.rev, ws_name, out)))
             }
+            HeadCache::Empty => Ok(None),
+            HeadCache::Invalid(ref msg) => Err(StoreError::Internal(msg.clone())),
         }
-        Some((head.rev, out))
     }
 
     pub fn read_version_bytes(&self, rev: i64) -> Result<Option<Bytes>, StoreError> {
-        if let Some(ref cached) = *self.head_cache.read().unwrap() {
+        self.ensure_cache_ready()?;
+        if let HeadCache::Loaded(ref cached) = *self.head_cache.read().unwrap() {
             if cached.rev == rev {
                 return Ok(Some(cached.wire_json.clone()));
             }
@@ -771,6 +941,7 @@ impl Store {
         memo: Option<ReceiptMemo<'_>>,
     ) -> Result<i64, StoreError> {
         let _guard = self.write_lock.lock().unwrap();
+        self.ensure_cache_ready()?;
         let edited = now_ms();
         let short_label: String = label.chars().take(160).collect();
 
@@ -782,32 +953,58 @@ impl Store {
             }
             let delta: RawDeltaInput = serde_json::from_str(d_raw.get())
                 .map_err(|_| StoreError::BadRequest("Invalid workspace delta".into()))?;
-            let mut head_guard = self.head_cache.write().unwrap();
-            let Some(ref mut head) = *head_guard else {
-                return Err(StoreError::Unprocessable(
-                    "Full document required for initialization".into(),
-                ));
+
+            // Phase 1 (Immutable Staging): validate & assemble bytes WITHOUT mutating head_cache.
+            // Readers remain unblocked during gzip + SQLite commit.
+            let (overlay, doc_bytes) = {
+                let head_guard = self.head_cache.read().unwrap();
+                let head = match *head_guard {
+                    HeadCache::Loaded(ref h) => h,
+                    HeadCache::Empty => {
+                        return Err(StoreError::Unprocessable(
+                            "Full document required for initialization".into(),
+                        ));
+                    }
+                    HeadCache::Invalid(ref msg) => {
+                        return Err(StoreError::Internal(msg.clone()));
+                    }
+                };
+                if head.rev != base {
+                    return Err(StoreError::Conflict(serde_json::json!({ "rev": head.rev })));
+                }
+                let overlay = head.stage_delta(delta)?;
+                let doc_bytes = head.assemble_doc_bytes_with_overlay(&overlay);
+                if self.limits.max_document > 0 && doc_bytes.len() > self.limits.max_document {
+                    return Err(StoreError::TooLarge("Workspace metadata too large".into()));
+                }
+                (overlay, doc_bytes)
             };
-            if head.rev != base {
-                return Err(StoreError::Conflict(serde_json::json!({ "rev": head.rev })));
-            }
-            head.apply_delta_in_place(delta)?;
-            let doc_bytes = head.assemble_doc_bytes();
-            if self.limits.max_document > 0 && doc_bytes.len() > self.limits.max_document {
-                drop(head_guard);
-                let _ = self.warm_head_cache();
-                return Err(StoreError::TooLarge("Workspace metadata too large".into()));
-            }
+
+            // Phase 2 (Durable Commit): write to SQLite BEFORE touching in-memory head_cache.
             let rev = match self.persist_version(base, edited, &short_label, &doc_bytes, memo) {
                 Ok(r) => r,
+                Err(StoreError::Conflict(v)) => {
+                    // Disk advanced externally ahead of our cache; reload or fail closed.
+                    self.warm_head_cache()?;
+                    return Err(StoreError::Conflict(v));
+                }
                 Err(e) => {
-                    drop(head_guard);
-                    let _ = self.warm_head_cache();
+                    // Head cache was never mutated; untouched committed snapshot remains valid.
                     return Err(e);
                 }
             };
-            head.rev = rev;
-            head.wire_json = build_state_wire(rev, edited, &doc_bytes);
+
+            // Phase 3 (Atomic Publish): SQLite commit succeeded; infallibly publish overlay.
+            let mut head_guard = self.head_cache.write().unwrap();
+            match *head_guard {
+                HeadCache::Loaded(ref mut head) => {
+                    head.apply_staged_overlay(overlay, rev, edited, &doc_bytes);
+                }
+                _ => {
+                    drop(head_guard);
+                    self.warm_head_cache()?;
+                }
+            }
             return Ok(rev);
         }
 
@@ -819,10 +1016,17 @@ impl Store {
         if self.limits.max_document > 0 && doc_bytes.len() > self.limits.max_document {
             return Err(StoreError::TooLarge("Workspace metadata too large".into()));
         }
-        let rev = self.persist_version(base, edited, &short_label, &doc_bytes, memo)?;
+        let rev = match self.persist_version(base, edited, &short_label, &doc_bytes, memo) {
+            Ok(r) => r,
+            Err(StoreError::Conflict(v)) => {
+                self.warm_head_cache()?;
+                return Err(StoreError::Conflict(v));
+            }
+            Err(e) => return Err(e),
+        };
         next_head.rev = rev;
         next_head.wire_json = build_state_wire(rev, edited, &doc_bytes);
-        *self.head_cache.write().unwrap() = Some(next_head);
+        *self.head_cache.write().unwrap() = HeadCache::Loaded(Box::new(next_head));
         Ok(rev)
     }
 
@@ -1192,6 +1396,41 @@ impl Store {
             files_count += 1;
             total_bytes += copied;
         }
+        let web_access_src = self.folder.join("web-access.sqlite3");
+        let mut web_access_backed_up = false;
+        if web_access_src.is_file() {
+            let src_acc = Connection::open(&web_access_src)
+                .map_err(|e| StoreError::Internal(e.to_string()))?;
+            src_acc
+                .busy_timeout(Duration::from_secs(8))
+                .map_err(|e| StoreError::Internal(e.to_string()))?;
+            let dest_acc_path = dest_dir.join("web-access.sqlite3");
+            let mut dst_acc = Connection::open(&dest_acc_path)
+                .map_err(|e| StoreError::Internal(e.to_string()))?;
+            {
+                let acc_backup = rusqlite::backup::Backup::new(&src_acc, &mut dst_acc)
+                    .map_err(|e| StoreError::Internal(e.to_string()))?;
+                acc_backup
+                    .run_to_completion(128, Duration::from_millis(5), None)
+                    .map_err(|e| StoreError::Internal(e.to_string()))?;
+            }
+            let acc_check: String = dst_acc
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .map_err(|e| StoreError::Internal(e.to_string()))?;
+            if acc_check != "ok" {
+                return Err(StoreError::Internal(
+                    "Backup web-access integrity check failed".into(),
+                ));
+            }
+            drop(dst_acc);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&dest_acc_path, fs::Permissions::from_mode(0o600));
+            }
+            web_access_backed_up = true;
+        }
+
         for sub in ["images", "videos", "files"] {
             sync_dir(&dest_dir.join(sub));
         }
@@ -1200,6 +1439,7 @@ impl Store {
             "versions": versions,
             "files": files_count,
             "bytes": total_bytes,
+            "web_access_backed_up": web_access_backed_up,
             "engine": "rust-core"
         }))
     }
@@ -1212,4 +1452,267 @@ fn build_state_wire(rev: i64, edited: i64, doc_bytes: &[u8]) -> Bytes {
     out.extend_from_slice(doc_bytes);
     out.push(b'}');
     Bytes::from(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    fn fresh_temp_dir(tag: &str) -> PathBuf {
+        let mut r = [0u8; 8];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut r);
+        let dir = std::env::temp_dir().join(format!("boundless-store-{tag}-{}", hex::encode(r)));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn base_init_request(title: &str) -> Vec<u8> {
+        serde_json::json!({
+            "base": 0,
+            "doc": {
+                "schema": 1,
+                "name": "test",
+                "home": "p",
+                "favorites": [],
+                "pages": {
+                    "p": { "id": "p", "title": title, "blocks": [] }
+                },
+                "dbs": {}
+            }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    #[test]
+    fn rollback_discards_uncommitted_changes() {
+        let dir = fresh_temp_dir("rollback");
+        let limits = Limits {
+            max_document: 64 << 20,
+            max_file: 0,
+        };
+        let s = Store::open(dir.clone(), limits.clone()).unwrap();
+        assert_eq!(s.commit_raw_request(&base_init_request("original")).unwrap(), 1);
+
+        let conn = Connection::open(dir.join("notebook.sqlite3")).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER inject_failure BEFORE INSERT ON versions \
+             BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+        )
+        .unwrap();
+
+        let delta = serde_json::json!({
+            "pages": { "p": { "id": "p", "title": "uncommitted", "blocks": [] } }
+        });
+        let failed = s
+            .commit_delta_json(1, &delta.to_string(), "test", None)
+            .unwrap_err();
+        assert!(format!("{failed:?}").contains("injected failure"));
+
+        // Memory cache must STILL show "original" even BEFORE reopening!
+        let head_mid: Value = serde_json::from_slice(&s.read_head_bytes().unwrap()).unwrap();
+        assert_eq!(head_mid["doc"]["pages"]["p"]["title"], "original");
+
+        conn.execute_batch("DROP TRIGGER inject_failure").unwrap();
+        let unrelated = serde_json::json!({ "name": "unrelated" });
+        assert_eq!(
+            s.commit_delta_json(1, &unrelated.to_string(), "unrelated", None)
+                .unwrap(),
+            2
+        );
+        drop(s);
+        drop(conn);
+
+        let reopened = Store::open(dir.clone(), limits).unwrap();
+        let head: Value = serde_json::from_slice(&reopened.read_head_bytes().unwrap()).unwrap();
+        assert_eq!(head["rev"], 2);
+        assert_eq!(head["doc"]["name"], "unrelated");
+        assert_eq!(head["doc"]["pages"]["p"]["title"], "original");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_reload_error_fails_closed() {
+        let dir = fresh_temp_dir("failclosed");
+        let limits = Limits {
+            max_document: 64 << 20,
+            max_file: 0,
+        };
+        let s = Store::open(dir.clone(), limits).unwrap();
+        assert_eq!(s.commit_raw_request(&base_init_request("v1")).unwrap(), 1);
+
+        // Simulate an external write advancing disk to rev 2 with corrupt gzip payload.
+        let conn = Connection::open(dir.join("notebook.sqlite3")).unwrap();
+        conn.execute(
+            "INSERT INTO versions(edited, label, content) VALUES (1, 'corrupt', ?1)",
+            params![b"not-valid-gzip".as_slice()],
+        )
+        .unwrap();
+
+        // Commit against stale base 1 detects SQLite conflict -> attempts cache reload -> fails closed!
+        let err = s
+            .commit_delta_json(1, r#"{"name":"stale-write"}"#, "stale", None)
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Internal(_)));
+
+        // Subsequent reads AND writes MUST fail closed rather than serving/mutating stale rev 1.
+        assert!(matches!(s.read_head_bytes(), Err(StoreError::Internal(_))));
+        assert!(matches!(s.current_rev(), Err(StoreError::Internal(_))));
+        assert!(matches!(
+            s.commit_delta_json(1, r#"{"name":"must-not-commit"}"#, "stale2", None),
+            Err(StoreError::Internal(_))
+        ));
+
+        // Once the corrupt row is repaired/removed, the store recovers cleanly on next access.
+        conn.execute("DELETE FROM versions WHERE rev = 2", []).unwrap();
+        let head: Value = serde_json::from_slice(&s.read_head_bytes().unwrap()).unwrap();
+        assert_eq!(head["rev"], 1);
+        assert_eq!(head["doc"]["pages"]["p"]["title"], "v1");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_writers_enforce_cas_without_corruption() {
+        let dir = fresh_temp_dir("concurrent");
+        let limits = Limits {
+            max_document: 64 << 20,
+            max_file: 0,
+        };
+        let s = Arc::new(Store::open(dir.clone(), limits.clone()).unwrap());
+        assert_eq!(s.commit_raw_request(&base_init_request("init")).unwrap(), 1);
+
+        // 8 threads race on the exact same base revision 1 -> exactly 1 wins, 7 get 409 Conflict.
+        let mut handles = Vec::new();
+        for i in 0..8 {
+            let st = Arc::clone(&s);
+            handles.push(thread::spawn(move || {
+                let delta = serde_json::json!({
+                    "pages": { "p": { "id": "p", "title": format!("winner-{i}"), "blocks": [] } }
+                });
+                st.commit_delta_json(1, &delta.to_string(), &format!("t{i}"), None)
+            }));
+        }
+        let mut winners = 0usize;
+        let mut conflicts = 0usize;
+        for h in handles {
+            match h.join().unwrap() {
+                Ok(2) => winners += 1,
+                Err(StoreError::Conflict(_)) => conflicts += 1,
+                other => panic!("unexpected result: {other:?}"),
+            }
+        }
+        assert_eq!(winners, 1);
+        assert_eq!(conflicts, 7);
+
+        // Next, 4 threads perform 10 CAS-retry increments each (40 total commits) concurrently with readers.
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader_st = Arc::clone(&s);
+        let reader_stop = Arc::clone(&stop);
+        let reader = thread::spawn(move || {
+            let mut reads = 0usize;
+            while !reader_stop.load(Ordering::Relaxed) {
+                let bytes = reader_st.read_head_bytes().unwrap();
+                let v: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(v["rev"].as_i64().unwrap() >= 2);
+                reads += 1;
+            }
+            reads
+        });
+
+        let mut writers = Vec::new();
+        for w in 0..4 {
+            let st = Arc::clone(&s);
+            writers.push(thread::spawn(move || {
+                for step in 0..10 {
+                    loop {
+                        let base = st.current_rev().unwrap();
+                        let delta = serde_json::json!({
+                            "pages": { "p": { "id": "p", "title": format!("w{w}-s{step}"), "blocks": [] } }
+                        });
+                        match st.commit_delta_json(base, &delta.to_string(), "cas", None) {
+                            Ok(_) => break,
+                            Err(StoreError::Conflict(_)) => continue,
+                            Err(e) => panic!("unexpected error: {e:?}"),
+                        }
+                    }
+                }
+            }));
+        }
+        for h in writers {
+            h.join().unwrap();
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert!(reader.join().unwrap() > 0);
+        assert_eq!(s.current_rev().unwrap(), 42);
+
+        drop(s);
+        let reopened = Store::open(dir.clone(), limits).unwrap();
+        assert_eq!(reopened.current_rev().unwrap(), 42);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_hot_backup_under_active_writes_includes_web_access() {
+        let dir = fresh_temp_dir("hotbk");
+        let bk = fresh_temp_dir("hotbk-out");
+        let limits = Limits {
+            max_document: 64 << 20,
+            max_file: 0,
+        };
+        let s = Arc::new(Store::open(dir.clone(), limits.clone()).unwrap());
+        assert_eq!(s.commit_raw_request(&base_init_request("v1")).unwrap(), 1);
+
+        // Create a real web-access.sqlite3 alongside notebook.sqlite3.
+        let acc = Connection::open(dir.join("web-access.sqlite3")).unwrap();
+        acc.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             INSERT INTO meta VALUES ('owner', 'configured');",
+        )
+        .unwrap();
+        drop(acc);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let st_w = Arc::clone(&s);
+        let stop_w = Arc::clone(&stop);
+        let writer = thread::spawn(move || {
+            let mut n = 0usize;
+            while !stop_w.load(Ordering::Relaxed) && n < 80 {
+                let base = st_w.current_rev().unwrap();
+                let delta = serde_json::json!({
+                    "pages": { "p": { "id": "p", "title": format!("live-{n}"), "blocks": [] } }
+                });
+                if st_w.commit_delta_json(base, &delta.to_string(), "live", None).is_ok() {
+                    n += 1;
+                }
+            }
+            n
+        });
+
+        // Give writer a few commits, then execute online hot backup while writes continue.
+        thread::sleep(Duration::from_millis(10));
+        let report = s.backup_snapshot(&bk).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let wrote = writer.join().unwrap();
+        assert!(wrote > 0);
+        assert_eq!(report["web_access_backed_up"], true);
+        assert!(report["versions"].as_i64().unwrap() >= 1);
+
+        // Delete original dir completely and verify isolated restore from backup alone!
+        drop(s);
+        fs::remove_dir_all(&dir).unwrap();
+
+        let restored = Store::open(bk.clone(), limits).unwrap();
+        let rev = restored.current_rev().unwrap();
+        assert!(rev >= 1);
+        let acc_restored = Connection::open(bk.join("web-access.sqlite3")).unwrap();
+        let owner: String = acc_restored
+            .query_row("SELECT v FROM meta WHERE k='owner'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(owner, "configured");
+        let _ = fs::remove_dir_all(&bk);
+    }
 }

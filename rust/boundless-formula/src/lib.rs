@@ -137,4 +137,28 @@ mod tests {
         let err = table.eval_cell(0, 4).unwrap_err();
         assert!(err.message.contains("循环引用"), "unexpected: {}", err.message);
     }
+
+    #[test]
+    fn unified_edge_case_semantics_match_ts() {
+        let props = HashMap::new();
+        let resolver = MapResolver {
+            record_id: None,
+            props: &props,
+            related: None,
+        };
+        let ctx = RuntimeContext::default();
+        assert_eq!(eval_source(r#"length(split("🐱",""))"#, &resolver, ctx).unwrap(), Value::Number(1.0));
+        assert_eq!(eval_source(r#"replaceAll("🐱","","x")"#, &resolver, ctx).unwrap(), Value::Str("x🐱x".into()));
+        assert_eq!(eval_source(r#"replaceAll("","","x")"#, &resolver, ctx).unwrap(), Value::Str("x".into()));
+        assert_eq!(eval_source("trim(\"\u{FEFF}abc\")", &resolver, ctx).unwrap(), Value::Str("abc".into()));
+        assert_eq!(eval_source("format(0.0000001)", &resolver, ctx).unwrap(), Value::Str("1e-7".into()));
+        assert_eq!(eval_source("format(1e21)", &resolver, ctx).unwrap(), Value::Str("1e+21".into()));
+        assert_eq!(eval_source(r#"toNumber("0x10")"#, &resolver, ctx).unwrap(), Value::Number(16.0));
+        assert_eq!(eval_source(r#"toNumber("0b101")"#, &resolver, ctx).unwrap(), Value::Number(5.0));
+        assert_eq!(eval_source(r#"toNumber("0o17")"#, &resolver, ctx).unwrap(), Value::Number(15.0));
+        assert!(eval_source(r#"toNumber("1,234")"#, &resolver, ctx).is_err());
+        assert!(eval_source(r#"parseDate("2026-02-30")"#, &resolver, ctx).is_err());
+        assert!(eval_source(r#"parseDate("2025-02-29")"#, &resolver, ctx).is_err());
+        assert_eq!(eval_source(r#"parseDate("2024-02-29")"#, &resolver, ctx).unwrap(), Value::Str("2024-02-29".into()));
+    }
 }
