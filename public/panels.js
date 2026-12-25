@@ -42,7 +42,8 @@ function guard(event) {
   if (target instanceof Node && front.contains(target)) return;
   if (event.type === "keydown") {
     if (event.isComposing || !["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key)) return;
-    if (target?.closest?.("input,textarea,[contenteditable=true],[contenteditable=plaintext-only]") || event.key === " " && target?.closest?.("button,[role=button]")) return;
+    const el = target instanceof Element ? target : target?.parentElement;
+    if (el?.closest?.("input,textarea,[contenteditable=true],[contenteditable=plaintext-only]") || event.key === " " && el?.closest?.("button,[role=button]")) return;
   }
   event.preventDefault();
 }

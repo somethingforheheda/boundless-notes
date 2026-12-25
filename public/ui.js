@@ -438,7 +438,8 @@ function menuKeys(root, active = false) {
   });
   root.addEventListener("keydown", (event) => {
     if (event.isComposing || event.defaultPrevented || event.target.matches(".picker,textarea,input[type=date],input[type=number]")) return;
-    if (!["ArrowUp", "ArrowDown", "Enter"].includes(event.key)) return;
+    const inInput = event.target.matches?.("input,[contenteditable=true],[contenteditable=plaintext-only]");
+    if (!["ArrowUp", "ArrowDown", "Enter"].includes(event.key) && !(!inInput && ["Home", "End"].includes(event.key))) return;
     const items = controls();
     if (!items.length) return;
     const last = $(".current", root);
@@ -452,7 +453,8 @@ function menuKeys(root, active = false) {
     stop(event);
     last?.classList.remove("current");
     const idx = items.indexOf(last);
-    const current = items[idx === -1 ? event.key === "ArrowDown" ? 0 : items.length - 1 : (idx + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length];
+    const nextIdx = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : idx === -1 ? event.key === "ArrowDown" ? 0 : items.length - 1 : (idx + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+    const current = items[nextIdx];
     current.classList.add("current");
     current.scrollIntoView({ block: "nearest" });
   });
@@ -528,7 +530,8 @@ function promptText(title, initial, save, placeholder = "", multiline = false) {
   const go = () => {
     const v = field2.value;
     closeModal();
-    save(v);
+    const task = save(v);
+    if (task?.catch) task.catch(fail);
   };
   field2.addEventListener("keydown", (e) => {
     if (!e.isComposing && e.key === "Enter" && (!multiline || e.metaKey || e.ctrlKey)) {
@@ -634,7 +637,8 @@ function prettyTime(stamp, clock = false) {
   return d.toLocaleDateString(L("zh-CN", "en-US"), { month: "short", day: "numeric", year: d.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? "numeric" : void 0, ...clock ? { hour: "2-digit", minute: "2-digit" } : {} });
 }
 function sizeText(n) {
-  if (n < 1024) return n + " B";
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  if (n < 1024) return Math.round(n) + " B";
   const unit = Math.min(4, Math.floor(Math.log(n) / Math.log(1024)));
   return (n / 1024 ** unit).toFixed(unit > 2 ? 2 : 1) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][unit];
 }
@@ -687,7 +691,7 @@ function initUI() {
       const rect = pos(target), b = pos(t);
       t.style.left = clamp(rect.left + (rect.width - b.width) / 2, 5, innerWidth - b.width - 5) + "px";
       const above = target.classList.contains("page-emoji") && rect.top - b.height - 7 >= 5 || rect.bottom + b.height + 9 > innerHeight;
-      t.style.top = (above ? rect.top - b.height - 7 : rect.bottom + 6) + "px";
+      t.style.top = clamp(above ? rect.top - b.height - 7 : rect.bottom + 6, 5, Math.max(5, innerHeight - b.height - 5)) + "px";
     }, 540);
   });
   document.addEventListener("pointerout", (e) => {
@@ -702,11 +706,21 @@ function initUI() {
       else if (hasPop()) dismiss("escape");
       else if (!$("#dialog .strict")) closeModal();
     } else if (e.key === "Tab" && isModal() && !hasPop()) {
-      const controls = $$('button:not(:disabled),input,textarea,select,[tabindex="0"]', $("#dialog")).filter((x) => x.offsetHeight && !x.closest("[inert]"));
-      if (e.shiftKey && controls[0] === document.activeElement) {
+      const dialog = $("#dialog");
+      const controls = $$('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[contenteditable="true"],[tabindex]:not([tabindex="-1"])', dialog).filter((x) => x.offsetHeight && !x.closest("[inert]"));
+      if (!controls.length) {
+        stop(e);
+        return;
+      }
+      const active = document.activeElement;
+      const inDialog = active && dialog.contains(active) && active !== $(".modal", dialog);
+      if (!inDialog) {
+        stop(e);
+        (e.shiftKey ? controls.at(-1) : controls[0])?.focus();
+      } else if (e.shiftKey && controls[0] === active) {
         stop(e);
         controls.at(-1)?.focus();
-      } else if (!e.shiftKey && controls.at(-1) === document.activeElement) {
+      } else if (!e.shiftKey && controls.at(-1) === active) {
         stop(e);
         controls[0]?.focus();
       }

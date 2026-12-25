@@ -1427,3 +1427,16 @@ test('Iter 9 (Wave 16): social checks canEdit for resolve, hides reply on resolv
   assert.match(eqTs, /span\.textContent \|\| source/)
   assert.match(eqTs, /公式语法有误：/)
 })
+
+test('Iter 10 (Wave 17): UI primitives harden modal focus trap, menu Home/End, promptText async errors, sizeText bounds & panel guard text nodes', async () => {
+  const { readFileSync } = await import('node:fs')
+  const uiTs = readFileSync('web/ui.ts', 'utf8')
+  assert.match(uiTs, /const task=save\(v\);if\(task\?\.catch\)task\.catch\(fail\)/)
+  assert.match(uiTs, /if\(!Number\.isFinite\(n\)\|\|n<=0\)return '0 B'/)
+  assert.match(uiTs, /a\[href\],input:not\(:disabled\),textarea:not\(:disabled\)/)
+  assert.match(uiTs, /if\(!inDialog\)\{stop\(e\);/)
+  assert.match(uiTs, /event\.key==='Home'\?0:event\.key==='End'/)
+  assert.match(uiTs, /clamp\(above\?rect\.top-b\.height-7:rect\.bottom\+6,5,Math\.max\(5,innerHeight-b\.height-5\)\)/)
+  const panelsTs = readFileSync('web/panels.ts', 'utf8')
+  assert.match(panelsTs, /const el=target instanceof Element\?target:\(target as any\)\?\.parentElement/)
+})
