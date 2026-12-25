@@ -253,6 +253,7 @@ function explainAction(op: Data, operations: Data[]) {
     and: '全部满足',
     or: '任一满足',
     bar: '条形图',
+    column: '柱状图',
     line: '折线图',
     donut: '环形图',
   }
@@ -1038,7 +1039,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
     ['grid', '幻灯片', '请为以下主题写一份逐页的幻灯片大纲，包含标题、要点和演讲提示。'],
     ['table', '表格', '请把以下资料整理成表格，提取关键字段，将缺失的信息留空。'],
     ['search', '研究', '请围绕以下问题整理研究思路，区分已有证据、待验证的假设和下一步。'],
-    ['chart', '可视化', '请用文本图示呈现以下信息的结构和关系，并说明关键结论。'],
+    ['chart', '可视化', '请把以下信息整理成页面图表视图（条形图、柱状图、折线图或环形图），并说明关键结论。'],
   ]
   const files = attachFiles(
     view.pane,

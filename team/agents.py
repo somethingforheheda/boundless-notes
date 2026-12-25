@@ -68,17 +68,21 @@ append_markdown: page_id,markdown,optional after_block_id. edit_block: page_id,b
 replace_text: page_id,old,new,optional block_id and all (boolean, only if explicitly requested).
 update_table: page_id,block_id,cells (array of {row,column,text} using zero-based indices) or
 append_rows (array of plain text arrays) on a simple table, never a database. trash_page: page_id (only if explicitly requested).
-create_database: title, optional page_id, title_column, columns (array of {name,type,options?}), layout, replace_body.
+create_database: title, optional page_id, title_column, columns (array of {name,type,options?}), layout, chart, group_by, chart_value, date_column, replace_body.
 For an inline database use current_page.page_id. For a list database use layout="list" directly. For example:
 {"page_id":"CURRENT_ID","title":"Bug 清单","layout":"list","title_column":"问题","columns":[{"name":"状态","type":"status"}]}.
+For charts (条形图/柱状图/折线图/环形图/图表), ALWAYS create a real native chart component instead of ASCII/text bars:
+- New chart on the current page: call create_database with page_id=current_page.page_id, layout="chart", chart="bar" (horizontal 条形图) | "column" (vertical 柱状图) | "line" (折线图) | "donut" (环形图), group_by (category or title_column name), chart_value (numeric column name to sum, or "" to count rows), then call create_record for each data row.
+  Example: {"page_id":"CURRENT_ID","title":"月度销售额","layout":"chart","chart":"column","title_column":"月份","group_by":"月份","chart_value":"销售额","columns":[{"name":"销售额","type":"number"}]}.
+- Existing database: call create_view or update_view with layout="chart", chart="bar"|"column"|"line"|"donut", group_by, chart_value.
 The title column is automatic. Do not include it in columns. For a request to turn the current page into just
 a database, set replace_body=true to replace the body in the same operation. Otherwise omit it.
 You can also combine rewrite_page, create_database, create_record, and other changes in one plan.
-Use the returned database_id and view_id for subsequent changes. Do not create a duplicate list view.
+Use the returned database_id and view_id for subsequent changes. Do not create a duplicate list or chart view.
 Types: text, number, date, select, multi, check, status, url. options is a list of strings.
 add_property: database_id,column. create_record: database_id,title,properties (keyed by column name),markdown.
-update_record: page_id,title or properties. create_view: database_id,name,layout (table,board,gallery,calendar,list).
-update_view: database_id,view_id, name or layout, optional group_by or date_column.
+update_record: page_id,title or properties. create_view: database_id,name,layout (table,board,gallery,calendar,timeline,list,chart,form), optional group_by, date_column, chart (bar,column,line,donut), chart_value.
+update_view: database_id,view_id, name or layout, optional group_by, date_column, chart (bar,column,line,donut), chart_value.
 IDs must come from the selected sources or a previous proposed result.
 Return one short summary with sources. The application displays approval and write status separately."""
 
@@ -253,6 +257,7 @@ class Proposal:
         self.intent = ""
         self.rewrite = ""
         self.prefer_list = False
+        self.prefer_chart = ""
         self.images = ()
         self.excerpts_only = False
         self.operations = []
@@ -404,6 +409,11 @@ class Proposal:
                 args["page_id"] = self.whole
             if self.prefer_list and not args.get("layout"):
                 args["layout"] = "list"
+            elif self.prefer_chart and not args.get("layout"):
+                args["layout"] = "chart"
+                args.setdefault("chart", self.prefer_chart)
+            elif args.get("chart") and not args.get("layout"):
+                args["layout"] = "chart"
             cols = args.get("columns")
             if isinstance(cols, list):
                 titles = [col for col in cols if isinstance(col, dict) and col.get("type") == "title"]
@@ -451,7 +461,15 @@ class Proposal:
         if operation not in ("format_page", "rewrite_page", "edit_blocks", "update_block"):
             _, fields, required = api.SPEC[operation]
             if operation == "create_database":
-                fields = {**fields, "layout": api.VIEW_OPTIONS["layout"], "replace_body": api.B}
+                fields = {
+                    **fields,
+                    "layout": api.VIEW_OPTIONS["layout"],
+                    "chart": api.VIEW_OPTIONS["chart"],
+                    "group_by": api.VIEW_OPTIONS["group_by"],
+                    "chart_value": api.VIEW_OPTIONS["chart_value"],
+                    "date_column": api.VIEW_OPTIONS["date_column"],
+                    "replace_body": api.B,
+                }
             api.check_schema(
                 args, dict(type="object", properties=fields, required=required, additionalProperties=False)
             )
@@ -515,11 +533,14 @@ class Proposal:
         elif operation == "rewrite_page":
             result = rewrite
         elif operation == "create_database":
+            view_only = ("layout", "chart", "group_by", "chart_value", "date_column", "replace_body")
             result = api.write_note(
-                view, operation, {k: v for k, v in args.items() if k not in ("layout", "replace_body")}, None
+                view, operation, {k: v for k, v in args.items() if k not in view_only}, None
             )
             did = result["database_id"]
             layout = args.get("layout", "table")
+            chart_kind = args.get("chart") or (self.prefer_chart if layout == "chart" else None)
+            chart_names = {"bar": "条形图", "column": "柱状图", "line": "折线图", "donut": "环形图"}
             names = {
                 "table": "表格",
                 "list": "列表",
@@ -527,7 +548,7 @@ class Proposal:
                 "calendar": "日历",
                 "gallery": "画廊",
                 "timeline": "时间线",
-                "chart": "图表",
+                "chart": chart_names.get(chart_kind, "图表"),
                 "form": "表单",
             }
             settings = {
@@ -536,7 +557,28 @@ class Proposal:
                 "layout": layout,
                 "name": names[layout],
             }
-            result["view"] = api.configure_view(view, settings, False)["view"]
+            if chart_kind:
+                settings["chart"] = chart_kind
+            for opt in ("group_by", "chart_value", "date_column"):
+                if opt in args:
+                    settings[opt] = args[opt]
+            configured = api.configure_view(view, settings, False)["view"]
+            # If a chart DB groups by its title column and has a numeric column, sum that column by default
+            # instead of plotting constant row count 1 for every bar.
+            if (
+                layout == "chart"
+                and "chart_value" not in args
+                and not configured.get("chartValue")
+                and configured.get("group") == "title"
+            ):
+                num_col = next((c for c in result["columns"] if c["type"] == "number"), None)
+                if num_col:
+                    configured = api.configure_view(
+                        view,
+                        {"database_id": did, "view_id": result["view_id"], "chart_value": num_col["id"]},
+                        False,
+                    )["view"]
+            result["view"] = configured
             if replacing:
                 result["replaced"] = rewrite["replaced"]
         elif operation == "format_page":

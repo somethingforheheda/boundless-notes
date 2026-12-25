@@ -1879,6 +1879,7 @@
                     "type": "string",
                     "enum": [
                       "bar",
+                      "column",
                       "line",
                       "donut"
                     ]
@@ -2105,6 +2106,7 @@
                     "type": "string",
                     "enum": [
                       "bar",
+                      "column",
                       "line",
                       "donut"
                     ]

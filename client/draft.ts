@@ -168,6 +168,10 @@ function tablePreview(
     if (dates.length > sorted.length)
       result.append(sub('未安排日期 · ' + (dates.length - sorted.length) + ' 条'))
   } else if (active.layout === 'chart') {
+    const chartLabel =
+      ({ bar: '条形图', column: '柱状图', line: '折线图', donut: '环形图' } as Record<string, string>)[
+        active.chart || 'bar'
+      ] || '图表'
     const items = grouped().map(([title, cards]) => ({
       title,
       value: active.chartValue
@@ -176,17 +180,37 @@ function tablePreview(
     }))
     const max = Math.max(...items.map((x) => Math.abs(x.value)), 1)
     result.append(
-      sub('分组汇总 · ' + (schema.find((c) => c.id === active.chartValue)?.name || '计数')),
-      div(
-        'bl-draft-chart',
-        items.map(({ title, value }) =>
-          row(
-            span('truncate', title),
-            div('bl-draft-line', span({ style: { width: (100 * Math.abs(value)) / max + '%' } })),
-            String(value),
-          ),
-        ),
+      sub(
+        chartLabel +
+          ' · ' +
+          (schema.find((c) => c.id === active.chartValue)?.name || '计数') +
+          (group ? ' · 按' + group.name : ''),
       ),
+      active.chart === 'column'
+        ? div(
+            'bl-draft-columns',
+            items.map(({ title, value }) =>
+              div(
+                'bl-draft-col',
+                span('bl-sub', String(value)),
+                div(
+                  'bl-draft-col-bar',
+                  span({ style: { height: Math.max(4, (100 * Math.abs(value)) / max) + '%' } }),
+                ),
+                span('truncate', title),
+              ),
+            ),
+          )
+        : div(
+            'bl-draft-chart',
+            items.map(({ title, value }) =>
+              row(
+                span('truncate', title),
+                div('bl-draft-line', span({ style: { width: (100 * Math.abs(value)) / max + '%' } })),
+                String(value),
+              ),
+            ),
+          ),
     )
   } else if (active.layout === 'form') {
     result.append(

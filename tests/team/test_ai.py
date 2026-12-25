@@ -1806,3 +1806,86 @@ def test_wave18_ai_prefs_validation_review_result_and_automation_mentions(models
     # Full-width "＠AI" MUST trigger agent named "AI"
     post(c, "comment", page=home_id, body="请 ＠AI 帮忙整理一下")
     assert any(j["agent"] == a_short["id"] for j in request(c, "agents")["jobs"])
+def test_wave19_ai_native_charts_page_design_and_shared_agents_guards(models):
+    _, c, site, pid = models
+    import notebook_api as api
+    from team.access import Scope, account
+    from team.agents import Proposal
+    from team.ai_edits import edit_kind
+    from team.page_design import format_page
+    from team import shared_agents
+
+    # 1. Chart creation wording is classified as an explicit edit (not discuss/append)
+    assert edit_kind("帮我给这个页面做一个柱状图") == "edit"
+    assert edit_kind("请给当前页画一个条形图") == "edit"
+    assert edit_kind("在页面里添加一个折线图") == "edit"
+    assert edit_kind("请把数据整理成环形图") == "edit"
+
+    state = post(c, "sync")
+    home_id = state["doc"]["home"]
+    uid_val = state["user"]["id"]
+
+    # 2. Proposal.prepare supports create_database with layout="chart", chart="column"|"bar", group_by, chart_value
+    with site.db() as db:
+        u = account(db, uid_val)
+        s = Scope(db, u)
+        plan = Proposal(s, [home_id], [], True, whole=home_id)
+        plan.prefer_chart = "column"
+        created = plan.prepare(
+            "create_database",
+            {
+                "page_id": home_id,
+                "title": "月度销售额",
+                "title_column": "月份",
+                "columns": [{"name": "销售额", "type": "number"}],
+            },
+        )
+        assert created["view"]["layout"] == "chart"
+        assert created["view"]["chart"] == "column"
+        assert created["view"]["name"] == "柱状图"
+        assert created["view"]["group"] == "title"
+        num_col_id = next(col["id"] for col in created["columns"] if col["name"] == "销售额")
+        assert created["view"]["chartValue"] == num_col_id
+
+        # Explicit horizontal bar chart + create_record populates real chart data
+        r1 = plan.prepare("create_record", {"database_id": created["database_id"], "title": "1月", "properties": {"销售额": 120}})
+        r2 = plan.prepare("create_record", {"database_id": created["database_id"], "title": "2月", "properties": {"销售额": 240}})
+        assert r1["properties"]["销售额"] == 120 and r2["properties"]["销售额"] == 240
+
+        v_bar = plan.prepare(
+            "create_view",
+            {"database_id": created["database_id"], "name": "横向条形图", "layout": "chart", "chart": "bar", "group_by": "月份", "chart_value": "销售额"},
+        )
+        assert v_bar["view"]["layout"] == "chart" and v_bar["view"]["chart"] == "bar" and v_bar["view"]["chartValue"] == num_col_id
+
+    # 3. format_page protects embedded agentId callout blocks and clears stale columnRatio
+    agent_block = api.make_block("callout", "嵌入代理", emoji="✦", agentId="ag_123")
+    b1 = api.make_block("text", "左栏", columns="grp1", side=0, columnRatio=0.35)
+    b2 = api.make_block("text", "右栏", columns="grp1", side=1, columnRatio=0.65)
+    fake_doc = {
+        "pages": {
+            "p1": {
+                "id": "p1",
+                "title": "测试页",
+                "blocks": [agent_block, b1, b2],
+                "updated": 1,
+            }
+        },
+        "dbs": {},
+    }
+    with pytest.raises(Problem):
+        format_page(fake_doc, {"page_id": "p1", "blocks": [{"block_id": agent_block["id"], "type": "text"}]})
+    format_page(fake_doc, {"page_id": "p1", "columns": []})
+    assert "columns" not in b1 and "side" not in b1 and "columnRatio" not in b1
+    assert "columns" not in b2 and "side" not in b2 and "columnRatio" not in b2
+
+    # 4. shared_agents.recent tolerates pending run with NULL done timestamp
+    saved_agent = request(c, "agent-save", name="图表助手", instruction="做图", trigger="manual")
+    with site.db(True) as db:
+        db.execute(
+            "INSERT INTO agent_runs(id,agent,runner,started,status,done) VALUES(?,?,?,?,?,?)",
+            ("run_null_done_1", saved_agent["id"], uid_val, 1000, "pending", None),
+        )
+        rows = shared_agents.recent(db, account(db, uid_val))
+        hit = next(r for r in rows if r["name"] == "图表助手")
+        assert hit["status"] == "expired"

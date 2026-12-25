@@ -80,7 +80,7 @@ def prepare(s, m, prior):
             need(not m.get(key) or permits(s, grant, m[key]), DENIED)
         # Replaying a different persona's thread can silently reintroduce excluded pages.
         allowed = []
-        roots = {s.dbs[d]["page"] for d in grant["dbs"]}
+        roots = {s.dbs[d]["page"] for d in grant["dbs"] if d in s.dbs}
         for i in range(1, len(prior), 2):
             answer = prior[i]
             if answer.get("agent") != row["id"] or answer.get("agentVersion") != grant["version"]:
@@ -143,7 +143,7 @@ def recent(db, u):
         own = r["runner"] == u.id
         active = r["user"] == u.id or u.id in load(r["settings"]).get("members", [])
         status = r["status"]
-        if status == "pending" and r["done"] < now() - 1800000:
+        if status == "pending" and (r["done"] or 0) < now() - 1800000:
             status = "expired"
         runs.append(
             {

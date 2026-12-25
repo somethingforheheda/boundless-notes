@@ -59,7 +59,7 @@ VIEW_OPTIONS={
             'value':{**S,'description':'Text, number as text, date in YYYY-MM-DD, today, tomorrow, yesterday or related page ID.'}}}},
     'sorts':{'type':'array','maxItems':50,'items':{
         'type':'object','required':['property'],'additionalProperties':False,'properties':{'property':IDENT,'desc':B}}},
-    'chart':{**S,'enum':['bar','line','donut']},
+    'chart':{**S,'enum':['bar','column','line','donut']},
     'chart_value':{**S,'description':'Numeric property to sum. Empty string counts rows.'}
 }
 RECORD_FIELDS = {'title': S, 'properties': {**O, 'description': 'Map column names or IDs to values. Use arrays for multi or relation, boolean for check, YYYY-MM-DD for date.'},
@@ -735,7 +735,9 @@ def configure_view(doc,a,create):
         else:
             v.pop('group',None)
     if v['layout'] in ('board','chart') and not v.get('group') and 'group_by' not in a:
-        group=next((c for c in db['columns'] if c['type'] in ('status','select','multi','check')),None)
+        group=next((c for c in db['columns'] if c['type'] in ('status','select','multi','check','person')),None)
+        if not group and v['layout']=='chart' and db['columns']:
+            group=db['columns'][0]
         if group:
             v['group']=group['id']
     if 'date_column' in a:

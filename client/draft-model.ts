@@ -33,10 +33,17 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
     order: [] as string[],
   }
   const copy: Data = { ...doc, pages: { ...doc.pages }, dbs: { ...doc.dbs, [did]: db } }
+  const columnId = (key?: string) => (key ? columns.find((c) => c.id === key || c.name === key)?.id : undefined)
   const mainView = { name: '表格', layout: 'table', hidden: [], filters: [], sorts: [] }
-  const views: Data[] = [{ ...mainView, ...creation?.view }]
+  const creationView = creation?.view || (base?.layout ? {
+    layout: base.layout,
+    chart: base.chart,
+    group: columnId(base.group_by),
+    date: columnId(base.date_column),
+    chartValue: columnId(base.chart_value),
+  } : undefined)
+  const views: Data[] = [{ ...mainView, ...creationView }]
   const records = new Map<string, Data>()
-  const columnId = (key: string) => columns.find((c) => c.id === key || c.name === key)?.id
   for (const op of ops) {
     const a = op.arguments
     if (op.tool === 'add_property') {
@@ -49,8 +56,10 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
       const settings = op.view || {
         ...(existing || {}),
         ...a,
-        group: columnId(a.group_by) || existing?.group,
+        group: a.group_by === '' ? undefined : columnId(a.group_by) || existing?.group,
         date: columnId(a.date_column) || existing?.date,
+        chart: a.chart || existing?.chart,
+        chartValue: a.chart_value === '' ? undefined : columnId(a.chart_value) || existing?.chartValue,
         filters: a.filters?.map((f: Data) => ({ ...f, col: columnId(f.property) })).filter((f: Data) => f.col) || existing?.filters || [],
         sorts: a.sorts?.map((f: Data) => ({ ...f, col: columnId(f.property) })).filter((f: Data) => f.col) || existing?.sorts || [],
         hidden: a.hidden?.map(columnId).filter(Boolean) || existing?.hidden || [],
@@ -95,7 +104,8 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
   const group =
     columns.find((c) => c.id === active.group) ||
     (!ops.some((op) => (op.view?.id === active.id && active.id) || op.arguments.group_by === '') &&
-      columns.find((c) => ['status', 'select', 'person'].includes(c.type)))
+      (columns.find((c) => ['status', 'select', 'person'].includes(c.type)) ||
+        (active.layout === 'chart' ? columns[0] : undefined)))
   const rows = result.slice(0, 100).map((p) => {
     const raw: Data = Object.create(null)
     const fields: Data = Object.create(null)

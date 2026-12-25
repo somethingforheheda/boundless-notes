@@ -345,6 +345,17 @@ def content_messages(db, u, site, m, s):
                     r"列表(?:式|视图)?数据库|数据库.{0,6}列表视图|\blist database\b", query, re.IGNORECASE
                 )
             )
+            if plan.writable_body and not ids:
+                if re.search(r"柱状图|柱形图|竖[向直]?(?:条形|柱状)图|\bcolumn chart\b|\bvertical bar\b", query, re.IGNORECASE):
+                    plan.prefer_chart = "column"
+                elif re.search(r"条形图|横[向]?条形图|\bbar chart\b|\bhorizontal bar\b", query, re.IGNORECASE):
+                    plan.prefer_chart = "bar"
+                elif re.search(r"折线图|曲线图|趋势图|\bline chart\b", query, re.IGNORECASE):
+                    plan.prefer_chart = "line"
+                elif re.search(r"环形图|饼图|圆环图|扇形图|\bdonut chart\b|\bpie chart\b", query, re.IGNORECASE):
+                    plan.prefer_chart = "donut"
+                elif re.search(r"图表视图|数据图表|可视化图表|做.{0,6}图表|画.{0,6}图表|建.{0,6}图表", query, re.IGNORECASE):
+                    plan.prefer_chart = "bar"
             if design:
                 plan.layout_only = True
                 plan.intent = "layout"

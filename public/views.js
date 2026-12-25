@@ -631,7 +631,7 @@ function layoutOptions(ctx) {
   }
   if (v.layout === "chart") {
     options.push(
-      field(L("\u56FE\u8868\u7C7B\u578B", "Chart type"), select([["bar", L("\u67F1\u72B6\u56FE", "Bar")], ["donut", L("\u73AF\u5F62\u56FE", "Donut")], ["line", L("\u6298\u7EBF\u56FE", "Line")]], v.chart || "bar", (x) => save("chart", x))),
+      field(L("\u56FE\u8868\u7C7B\u578B", "Chart type"), select([["bar", L("\u6761\u5F62\u56FE", "Horizontal bar")], ["column", L("\u67F1\u72B6\u56FE", "Vertical bar")], ["line", L("\u6298\u7EBF\u56FE", "Line")], ["donut", L("\u73AF\u5F62\u56FE", "Donut")]], v.chart || "bar", (x) => save("chart", x))),
       field(L("\u7EDF\u8BA1\u503C", "Measure"), select([["", L("\u8BB0\u5F55\u6570", "Count")], ...db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type)).map((c) => [c.id, L("\u6C42\u548C \xB7 ", "Sum \xB7 ") + c.name])], v.chartValue || "", (x) => save("chartValue", x)))
     );
   }

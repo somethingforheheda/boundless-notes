@@ -120,11 +120,11 @@ APPEND = re.compile(
     re.IGNORECASE,
 )
 EDIT = re.compile(
-    r"(?:帮我|给我|请你?|直接|替我|^|把|将).{0,30}(?:改成|改为|改写|改一下|改下|改一改|改改|上手改|动手改|修改|改掉|更正|编辑|润色|更新|替换|重新排版|美化|写入|插入|追加|加上|添加|创建|新建|新增|移到|重写)|\b(?:edit|update|replace|rewrite|create|reformat)\b",
+    r"(?:帮我|给我|请你?|直接|替我|^|把|将).{0,30}(?:改成|改为|改写|改一下|改下|改一改|改改|上手改|动手改|修改|改掉|更正|编辑|润色|更新|替换|重新排版|美化|写入|插入|追加|加上|添加|创建|新建|新增|移到|重写|(?:做|画|绘制|制作|生成|整理成).{0,10}(?:图表|条形图|柱状图|柱形图|折线图|环形图|饼图|数据库))|\b(?:edit|update|replace|rewrite|create|reformat|plot|chart)\b",
     re.IGNORECASE,
 )
 OTHER = re.compile(
-    r"新建|创建|数据库|标签|新页|标题|开头|顶部|第一行|首行|前面|替换|删除|移除|改为|改成|修改|表格|属性|记录|分栏|排版|美化|子页|链接|翻译|加密|加班|加油|加速|参加|附件|\b(?:table|database|create|title|beginning|above|replace|delete)\b",
+    r"新建|创建|数据库|图表|条形图|柱状图|柱形图|折线图|环形图|饼图|标签|新页|标题|开头|顶部|第一行|首行|前面|替换|删除|移除|改为|改成|修改|表格|属性|记录|分栏|排版|美化|子页|链接|翻译|加密|加班|加油|加速|参加|附件|\b(?:table|database|chart|create|title|beginning|above|replace|delete)\b",
     re.IGNORECASE,
 )
 

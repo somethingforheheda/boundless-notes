@@ -270,7 +270,10 @@ def format_page(doc, args):
         need(b["type"] in api.TEXT_BLOCKS or b["type"] in ("page", "link"), "区块不支持这些样式", 422)
         if "type" in style and style["type"] != b["type"]:
             need(
-                b["type"] in CONVERT and not b.get("aiSpec") and not b.get("mediaCaption"),
+                b["type"] in CONVERT
+                and not b.get("aiSpec")
+                and not b.get("agentId")
+                and not b.get("mediaCaption"),
                 "保留特殊区块类型",
                 422,
             )
@@ -297,6 +300,7 @@ def format_page(doc, args):
         for b in p["blocks"]:
             b.pop("columns", None)
             b.pop("side", None)
+            b.pop("columnRatio", None)
         for group in args["columns"]:
             chosen = group["left"] + group["right"]
             first = positions.get(chosen[0], -1)

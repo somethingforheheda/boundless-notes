@@ -1696,3 +1696,80 @@ test('Wave 18 (AI): stream() handles blank NDJSON keepalive lines & unterminated
   const attachTs = readFileSync('client/attachments.ts', 'utf8')
   assert.match(attachTs, /entry\.abort\.abort\(\)\s+entry\.abort = new AbortController\(\)/)
 })
+
+test('Wave 19 (AI Native Charts): previewModel maps chart/chart_value/title-group and vertical column chart is supported end-to-end', async () => {
+  const { readFileSync } = await import('node:fs')
+  const draftModelBundle = await build({
+    entryPoints: ['client/draft-model.ts'],
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const { previewModel } = await import(
+    'data:text/javascript;base64,' + Buffer.from(draftModelBundle.outputFiles[0].contents).toString('base64')
+  )
+  const doc: any = { pages: {}, dbs: {} }
+  const model = previewModel(doc, 'chart_db', [
+    {
+      tool: 'create_database',
+      database: 'chart_db',
+      target: 'p1',
+      arguments: {
+        page_id: 'p1',
+        title: '季度营收',
+        title_column: '季度',
+        layout: 'chart',
+        chart: 'column',
+        group_by: '季度',
+        chart_value: '营收',
+        columns: [{ name: '营收', type: 'number' }],
+      },
+    },
+    {
+      tool: 'create_record',
+      database: 'chart_db',
+      target: 'r1',
+      arguments: { database_id: 'chart_db', title: 'Q1', properties: { 营收: 120 } },
+    },
+    {
+      tool: 'create_record',
+      database: 'chart_db',
+      target: 'r2',
+      arguments: { database_id: 'chart_db', title: 'Q2', properties: { 营收: 260 } },
+    },
+  ])
+  assert.equal(model.active.layout, 'chart')
+  assert.equal(model.active.chart, 'column')
+  assert.equal(model.group?.id, 'title')
+  assert.equal(model.active.chartValue, 'field-1')
+  assert.equal(model.rows.length, 2)
+
+  // Also test create_view streaming preview with chart_value mapping
+  const viewModel = previewModel(doc, 'chart_db', [
+    {
+      tool: 'create_database',
+      database: 'chart_db',
+      arguments: { title: '季度营收', title_column: '季度', columns: [{ name: '营收', type: 'number' }] },
+    },
+    {
+      tool: 'create_view',
+      database: 'chart_db',
+      arguments: { database_id: 'chart_db', name: '条形图', layout: 'chart', chart: 'bar', group_by: '季度', chart_value: '营收' },
+    },
+  ], 1)
+  assert.equal(viewModel.active.layout, 'chart')
+  assert.equal(viewModel.active.chart, 'bar')
+  assert.equal(viewModel.active.chartValue, 'field-1')
+  assert.equal(viewModel.group?.id, 'title')
+
+  const layoutsTs = readFileSync('web/layouts.ts', 'utf8')
+  assert.match(layoutsTs, /else if\(v\.chart==='column'\)/)
+  assert.match(layoutsTs, /div\('column-chart'/)
+  const viewsTs = readFileSync('web/views.ts', 'utf8')
+  assert.match(viewsTs, /\['bar',L\('条形图','Horizontal bar'\)\],\['column',L\('柱状图','Vertical bar'\)\]/)
+  const draftTs = readFileSync('client/draft.ts', 'utf8')
+  assert.match(draftTs, /active\.chart === 'column'[\s\S]*bl-draft-columns/)
+  const chatTs = readFileSync('client/chat.ts', 'utf8')
+  assert.match(chatTs, /column:\s*'柱状图'/)
+  assert.match(chatTs, /页面图表视图（条形图、柱状图、折线图或环形图）/)
+})

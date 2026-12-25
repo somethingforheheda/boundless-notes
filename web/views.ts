@@ -503,7 +503,7 @@ function layoutOptions(ctx){
       toggle(L('周日为一周开始','Start week on Sunday'),v.sunday??(pref.weekStart===0),x=>save('sunday',x)))
   }
   if(v.layout==='chart'){
-    options.push(field(L('图表类型','Chart type'),select([['bar',L('柱状图','Bar')],['donut',L('环形图','Donut')],['line',L('折线图','Line')]],v.chart||'bar',x=>save('chart',x))),
+    options.push(field(L('图表类型','Chart type'),select([['bar',L('条形图','Horizontal bar')],['column',L('柱状图','Vertical bar')],['line',L('折线图','Line')],['donut',L('环形图','Donut')]],v.chart||'bar',x=>save('chart',x))),
       field(L('统计值','Measure'),select([['',L('记录数','Count')],...db.columns.filter(c=>['number','formula','rollup'].includes(c.type)).map(c=>[c.id,L('求和 · ','Sum · ')+c.name])],v.chartValue||'',x=>save('chartValue',x))))
   }
   if(!ctx.p.database&&!ctx.expanded)options.push(toggle(L('显示数据库标题','Show database title'),!b.hideTitle,x=>viewChange(ctx,()=>b.hideTitle=!x)))

@@ -460,6 +460,12 @@ function chart(ctx) {
       dot.append(tipEl);
     });
     panel.append(svg, legend);
+  } else if (v.chart === "column") {
+    panel.append(div("column-chart", groups.map(([key], i) => btn(null, [
+      span("col-val", formatNumber(values[i], data)),
+      div("col-space", h("div", { class: "col-fill", style: { height: Math.max(2, Math.abs(Number(values[i]) || 0) / max * 100) + "%", background: palette[i] } })),
+      div("col-name", groupLabel(ctx, prop, key))
+    ], (e, t) => show(i, t), "col-item"))));
   } else {
     panel.append(div("bar-chart", groups.map(([key], i) => btn(null, [div("bar-name", groupLabel(ctx, prop, key)), div("bar-space", h("div", { class: "bar-fill", style: { width: Math.abs(Number(values[i]) || 0) / max * 100 + "%", background: palette[i] } })), span("bar-value", formatNumber(values[i], data))], (e, t) => show(i, t), "bar-item"))));
   }
