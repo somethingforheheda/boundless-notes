@@ -30,7 +30,7 @@ from .conversation import Conversation
 from .core import Problem, dump, ident, load, need, now, text, uid
 from .http import check, payload, resolve_site, who
 from .page_design import link_labels, selected_doc
-from .providers import Gateway, credentials, gateway, prefs, settings
+from .providers import EndpointMissing, Gateway, credentials, gateway, prefs, settings
 from .usage import guard
 
 SKILLS = {
@@ -126,7 +126,7 @@ def local(site, db, u, cmd, m):
             return {"applied": False}
         plan_id = receipt["fingerprint"]
         row = db.execute("SELECT chat FROM plan_chat WHERE id=? AND user=?", (plan_id, u.id)).fetchone()
-        if row:
+        if row and db.execute("SELECT 1 FROM chats WHERE id=? AND user=?", (row["chat"], u.id)).fetchone():
             for reply in reversed(chat_get(site, db, u, row["chat"])):
                 card = reply.get("plan") or {}
                 if card.get("id") == plan_id and card.get("automatic"):
@@ -741,16 +741,36 @@ async def endpoint(r):
         if cmd == "models":
             return JSONResponse({"models": await gw.models()})
         need(gw.model, "请先选择模型", 422)
-        result = await gw.json(
-            "/chat/completions",
-            {
-                "model": text(gw.model, 256),
-                "messages": [{"role": "user", "content": "Reply only OK"}],
-                "stream": False,
-            },
-            timeout=30,
-        )
-        need(result.get("choices"), "模型响应不符合预期", 502)
+        model_id = text(gw.model, 256)
+        try:
+            result = await gw.json(
+                "/chat/completions",
+                {
+                    "model": model_id,
+                    "messages": [{"role": "user", "content": "Reply only OK"}],
+                    "stream": False,
+                },
+                timeout=30,
+            )
+            need(result.get("choices"), "模型响应不符合预期", 502)
+        except EndpointMissing:
+            result = await gw.json(
+                "/responses",
+                {
+                    "model": model_id,
+                    "input": "Reply only OK",
+                    "store": False,
+                },
+                timeout=30,
+            )
+            need(
+                result.get("status") in (None, "completed")
+                and not result.get("error")
+                and isinstance(result.get("output"), list)
+                and bool(result["output"]),
+                "模型响应不符合预期",
+                502,
+            )
         return JSONResponse({"ok": True})
 
 

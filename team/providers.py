@@ -240,73 +240,105 @@ class Gateway:
             seen.add(after)
         raise Problem("上游模型分页过多，可手动指定模型", 502)
 
+    async def _complete_responses(self, messages, stream=True):
+        parts = []
+        for msg in messages:
+            content = msg["content"]
+            if isinstance(content, list):
+                content = [
+                    {"type": "input_image", "image_url": item["image_url"]["url"]}
+                    if item["type"] == "image_url"
+                    else {"type": "input_text", "text": item["text"]}
+                    for item in content
+                ]
+            parts.append(dict(role=msg["role"], content=content))
+        answered = False
+        async for item in response_output(self, {"model": self.model, "input": parts}, bool(stream)):
+            if isinstance(item, str) and item:
+                answered = True
+                yield item
+        need(answered, "该模型没有返回文本", 502)
+
     async def complete(self, messages, stream=True):
         if self.effort == "max":
             # Chat Completions can reject max. Preserve the explicit choice
             # and don't submit a second paid request at a different effort.
-            parts = []
-            for msg in messages:
-                content = msg["content"]
-                if isinstance(content, list):
-                    content = [
-                        {"type": "input_image", "image_url": item["image_url"]["url"]}
-                        if item["type"] == "image_url"
-                        else {"type": "input_text", "text": item["text"]}
-                        for item in content
-                    ]
-                parts.append(dict(role=msg["role"], content=content))
-            answered = False
-            async for item in response_output(self, {"model": self.model, "input": parts}, bool(stream)):
-                if isinstance(item, str) and item:
-                    answered = True
-                    yield item
-            need(answered, "该模型没有返回文本", 502)
+            async for item in self._complete_responses(messages, stream):
+                yield item
             return
         payload = {"model": self.model, "messages": messages, "stream": stream}
-        async with self.request("/chat/completions", payload, timeout=150) as r:
-            pending = bytearray()
-            size = 0
-            has_sse = False
-            content = False
-            async for part in r.aiter_stream():
-                size += len(part)
-                need(size <= MAX_RESPONSE, "模型输出超出限制", 502)
-                pending.extend(part)
-                while b"\n" in pending:
-                    line, _, pending = pending.partition(b"\n")
-                    line = line.strip()
-                    if not line or line.startswith((b":", b"event:")):
-                        continue
-                    if not line.startswith(b"data:"):
-                        if not has_sse:
-                            pending = line + b"\n" + pending
-                            break
-                        continue
-                    has_sse = True
-                    raw = line[5:].strip()
-                    if raw == b"[DONE]":
-                        need(content, "该模型没有返回文本", 502)
-                        return
-                    if not raw:
-                        continue
-                    item = json.loads(raw)
-                    need("error" not in item, "模型生成失败", 502)
-                    delta = (item.get("choices") or [{}])[0].get("delta", {}).get("content")
-                    if isinstance(delta, str) and delta:
+        content = False
+        try:
+            async with self.request("/chat/completions", payload, timeout=150) as r:
+                pending = bytearray()
+                size = 0
+                has_sse = False
+                async for part in r.aiter_stream():
+                    size += len(part)
+                    need(size <= MAX_RESPONSE, "模型输出超出限制", 502)
+                    pending.extend(part)
+                    while b"\n" in pending:
+                        line, _, pending = pending.partition(b"\n")
+                        line = line.strip()
+                        if not line or line.startswith((b":", b"event:")):
+                            continue
+                        if not line.startswith(b"data:"):
+                            if not has_sse:
+                                pending = line + b"\n" + pending
+                                break
+                            continue
+                        has_sse = True
+                        raw = line[5:].strip()
+                        if raw == b"[DONE]":
+                            need(content, "该模型没有返回文本", 502)
+                            return
+                        if not raw:
+                            continue
+                        try:
+                            item = json.loads(raw)
+                        except (ValueError, UnicodeDecodeError):
+                            raise Problem("模型返回格式不兼容", 502) from None
+                        need(isinstance(item, dict) and not item.get("error"), "模型生成失败", 502)
+                        choices = item.get("choices")
+                        first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                        delta = (first.get("delta") or {}).get("content") if isinstance(first.get("delta"), dict) else None
+                        if isinstance(delta, str) and delta:
+                            content = True
+                            yield delta
+                if not has_sse:
+                    try:
+                        data = json.loads(pending)
+                    except (ValueError, UnicodeDecodeError):
+                        raise Problem("上游没有返回有效的 JSON", 502) from None
+                    need(isinstance(data, dict) and not data.get("error"), "模型生成失败", 502)
+                    choices = data.get("choices")
+                    first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                    msg = (first.get("message") or {}).get("content") if isinstance(first.get("message"), dict) else None
+                    if isinstance(msg, str) and msg:
                         content = True
-                        yield delta
-            if not has_sse:
-                data = json.loads(pending)
-                msg = data["choices"][0]["message"]["content"]
-                if isinstance(msg, str) and msg:
-                    content = True
-                    yield msg
-            elif pending.strip().startswith(b"data:") and pending[5:].strip() != b"[DONE]":
-                msg = json.loads(pending[5:].strip())["choices"][0]["delta"].get("content")
-                if msg:
-                    content = True
-                    yield msg
-            need(content, "该模型没有返回文本", 502)
+                        yield msg
+                else:
+                    tail = pending.strip()
+                    if tail.startswith(b"data:"):
+                        raw_tail = tail[5:].strip()
+                        if raw_tail and raw_tail != b"[DONE]":
+                            try:
+                                item = json.loads(raw_tail)
+                            except (ValueError, UnicodeDecodeError):
+                                raise Problem("模型返回格式不兼容", 502) from None
+                            need(isinstance(item, dict) and not item.get("error"), "模型生成失败", 502)
+                            choices = item.get("choices")
+                            first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                            msg = (first.get("delta") or {}).get("content") if isinstance(first.get("delta"), dict) else None
+                            if isinstance(msg, str) and msg:
+                                content = True
+                                yield msg
+                need(content, "该模型没有返回文本", 502)
+        except EndpointMissing:
+            if content:
+                raise
+            async for item in self._complete_responses(messages, stream):
+                yield item
 
 
 class GatewayEvents:
@@ -382,10 +414,14 @@ class GatewayEvents:
             if plain:
                 event, finished = self.normalize(pending)
                 yield event
-            elif pending.strip().startswith(b"data:") and pending[5:].strip() != b"[DONE]":
-                event, done = self.normalize(pending[5:].strip())
-                finished = finished or done
-                yield event
+            else:
+                tail = pending.strip()
+                if tail.startswith(b"data:"):
+                    raw_tail = tail[5:].strip()
+                    if raw_tail and raw_tail != b"[DONE]":
+                        event, done = self.normalize(raw_tail)
+                        finished = finished or done
+                        yield event
             need(finished, "代理响应中断，未写入笔记", 502)
             yield b"data: [DONE]\n\n"
 
@@ -586,7 +622,7 @@ def prefs(site, db, u, cmd, m):
         base, secret = credentials(site, db, u, m)
         name = text(m.get("name"), 70)
         id = m.get("id") or uid()
-        models = m.get("models", [])
+        models = m.get("models") if m.get("models") is not None else []
         need(
             isinstance(models, list)
             and len(models) <= 10000
@@ -610,9 +646,12 @@ def prefs(site, db, u, cmd, m):
         )
         m["id"] = id
     if cmd == "delete-provider":
-        db.execute("DELETE FROM providers WHERE user=? AND id=?", (u.id, m["id"]))
-        reset_binding(db, u.id, m["id"])
+        pid = m.get("id")
+        need(isinstance(pid, str) and pid, "请指定要删除的供应商", 422)
+        db.execute("DELETE FROM providers WHERE user=? AND id=?", (u.id, pid))
+        reset_binding(db, u.id, pid)
     if cmd in ("prefs", "provider") and "defaults" in m:
+        need(isinstance(m["defaults"], dict), "默认配置格式无效", 422)
         previous = settings(db, u.id)
         for which, v in m["defaults"].items():
             if which == "dailyLimit":
@@ -634,6 +673,10 @@ def prefs(site, db, u, cmd, m):
                 previous[which] = v
                 continue
             need(which in ("writing", "chat", "agent", "audio"))
+            if v is None:
+                previous.pop(which, None)
+                continue
+            need(isinstance(v, dict), "模型配置格式无效", 422)
             provider = v.get("provider") or m.get("id")
             if not v.get("model"):
                 previous.pop(which, None)

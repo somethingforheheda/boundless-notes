@@ -40,7 +40,7 @@ export async function update(action = 'settings', payload: Data = {}) {
   Object.assign(cfg, await ai(action, payload))
   S.team?.refreshSidebar?.('chats', 'agents')
   if (['prefs', 'provider', 'delete-provider', 'skill', 'delete-skill'].includes(action))
-    document.querySelector('[data-pane="chat"]')?.dispatchEvent(new Event('bl:models'))
+    document.querySelectorAll('[data-pane="chat"]').forEach((el) => el.dispatchEvent(new Event('bl:models')))
 }
 export function active(kind = 'agent', override?: Data) {
   const fallback = cfg.defaults[kind] || (kind !== 'audio' ? cfg.defaults.chat || cfg.defaults.agent : null)
@@ -120,6 +120,8 @@ export function picker(kind: string, selected: Data | undefined, save: (v: Data)
               ),
             )
         }
+        if (!list.childElementCount)
+          list.append(sub(s.trim() ? '没有匹配的模型' : '暂无可用模型，请先添加供应商'))
       }
       const find = input('', '搜索模型', draw)
       draw()
@@ -157,6 +159,22 @@ export async function stream(
     pending = '',
     partial = '',
     result: Data | undefined
+  const consume = (line: string) => {
+    const trimmed = line.trim()
+    if (!trimmed) return
+    const chunk = JSON.parse(trimmed)
+    if (chunk.error) throw Error(chunk.error)
+    if (chunk.preview) {
+      partial = (chunk.preview.fresh ? '' : partial) + chunk.preview.answerDelta
+      paint(partial)
+    }
+    if (chunk.text) {
+      all += chunk.text
+      paint(all)
+    }
+    if (chunk.progress) step?.(chunk.progress, chunk.activity)
+    if (chunk.finished) result = chunk.finished
+  }
   try {
     for (;;) {
       const { value, done } = await reader.read()
@@ -164,21 +182,11 @@ export async function stream(
       pending += value
       let end
       while ((end = pending.indexOf('\n')) >= 0) {
-        const chunk = JSON.parse(pending.slice(0, end))
+        consume(pending.slice(0, end))
         pending = pending.slice(end + 1)
-        if (chunk.error) throw Error(chunk.error)
-        if (chunk.preview) {
-          partial = (chunk.preview.fresh ? '' : partial) + chunk.preview.answerDelta
-          paint(partial)
-        }
-        if (chunk.text) {
-          all += chunk.text
-          paint(all)
-        }
-        if (chunk.progress) step?.(chunk.progress, chunk.activity)
-        if (chunk.finished) result = chunk.finished
       }
     }
+    if (pending.trim()) consume(pending)
     if (!result) throw Error('本次响应中断，未收到完整结果')
     return { answer: all, ...result } as Data
   } finally {
@@ -256,11 +264,15 @@ function settingsPanel(tab: string, refresh: TabRefresh) {
         sub('选区外的正文不会自动加入请求。需要更多资料时，在对话框中主动选择页面、数据库或文件。'),
       ],
       footer: action('保存', async () => {
+        const rawLimit = allowance.value.trim()
+        const dailyLimit = rawLimit === '' ? 0 : Number(rawLimit)
+        if (!Number.isInteger(dailyLimit) || dailyLimit < 0 || dailyLimit > 100000)
+          throw Error('请求上限需要是 0 至 100000 的整数')
         await update('prefs', {
           defaults: {
             instructions: instructions.value,
             approval: control.value,
-            dailyLimit: Number(allowance.value),
+            dailyLimit,
           },
         })
         toast('个人指令已保存')
@@ -675,10 +687,14 @@ export function skillEditor(s?: Data) {
       grow(),
       quiet('取消', skillList),
       action('保存', async () => {
+        const cleanName = name.value.trim()
+        const cleanPrompt = prompt.value.trim()
+        if (!cleanName) throw Error('请填写技能名称')
+        if (!cleanPrompt) throw Error('请填写技能指令')
         await update('skill', {
           id: s?.id,
-          name: name.value,
-          prompt: prompt.value,
+          name: cleanName,
+          prompt: cleanPrompt,
           options: opts,
           members: [...members],
         })

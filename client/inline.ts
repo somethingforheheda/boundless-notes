@@ -941,6 +941,7 @@ export function decoration(p: Page, b: Block) {
   return button(
     '生成',
     async () => {
+      if (S.team.info.aiBlocked[p.id]) return toast('此页已关闭向第三方模型发送内容')
       if (!active('writing')) return settings()
       const sel = selected(
         p,
@@ -957,6 +958,8 @@ export function decoration(p: Page, b: Block) {
       prompt.oninput = () => (submit.disabled = true)
       const run = action('生成预览', async () => {
         if (ctrl) return
+        if (!sel.text.trim() && !prompt.value.trim())
+          throw Error(spec.kind === 'custom' ? '请填写生成要求' : '当前页面还没有可供 AI 处理的正文内容')
         ctrl = new AbortController()
         submit.disabled = true
         cancel.hidden = false
@@ -991,6 +994,7 @@ export function decoration(p: Page, b: Block) {
         await clean()
         await checkAiWrite(p.id)
         const live = S.doc.pages[p.id]
+        if (!live || !S.team.canEdit(live)) throw Error('页面不可编辑')
         extract(live, sel)
         const target = live.blocks.find((x: Block) => x.id === b.id)
         if (!target || target.html !== before) throw Error('区块已变化，请重新生成')

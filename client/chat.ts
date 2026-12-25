@@ -1266,14 +1266,21 @@ export async function chat(sel?: Selection, options: Data = {}) {
               if (key === policy()) return
               const pid = consentTarget()
               if (key !== 'page' && pid && consents.has(pid)) {
+                const prevConsent = consents.get(pid)!
+                const prevApproval = approval
                 consents.delete(pid)
                 approval = key
                 draw()
-                try {
-                  await ai('forget-edit', { chat: chatId, page: pid })
-                } catch (err) {
-                  fail(err)
-                  return
+                if (chatId) {
+                  try {
+                    await ai('forget-edit', { chat: chatId, page: pid })
+                  } catch (err) {
+                    consents.set(pid, prevConsent)
+                    approval = prevApproval
+                    if (paneLive(view.pane)) draw()
+                    fail(err)
+                    return
+                  }
                 }
               }
               approval = key === 'page' ? 'ask' : key
@@ -1531,6 +1538,7 @@ export async function chat(sel?: Selection, options: Data = {}) {
   })
   function voice() {
     return S.team.ai.voice((s: string) => {
+      if (!s || !paneLive(view.pane)) return
       ask.appendText(s)
       ask.dispatchEvent(new Event('input'))
     })

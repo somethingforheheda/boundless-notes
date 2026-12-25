@@ -161,13 +161,18 @@ class Turn:
         gw = self.gateway
         preview = None if researcher else self.preview
         images = () if researcher else self.images
-        if self.responses:
+        def responses_body():
             tools = [dict(type="function", **t["function"]) for t in schemas]
             body = dict(model=gw.model, input=wire_messages(messages, True, images), tools=tools)
             if force:
                 body["tool_choice"] = {"type": "function", "name": "propose"}
+            return body
+
+        tried_responses = False
+        if self.responses:
+            tried_responses = True
             try:
-                return await responses_turn(gw, body, preview)
+                return await responses_turn(gw, responses_body(), preview)
             except EndpointMissing:
                 # Only an absent route, before any result or side effect, permits one fallback.
                 if self.requests != 1 or self.tool_count or researcher:
@@ -181,7 +186,13 @@ class Turn:
         )
         if force:
             body["tool_choice"] = {"type": "function", "function": {"name": "propose"}}
-        return await chat_turn(gw, body, preview)
+        try:
+            return await chat_turn(gw, body, preview)
+        except EndpointMissing:
+            if tried_responses or self.requests != 1 or self.tool_count or researcher:
+                raise
+            self.responses = True
+            return await responses_turn(gw, responses_body(), preview)
 
     async def decode(self, result, offered):
         answer, calls, extra = result

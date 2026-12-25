@@ -13,8 +13,12 @@ CONTEXT_CHARS = 96000
 
 
 def excerpt(value, size):
+    if size <= 0:
+        return ""
     if len(value) <= size:
         return value
+    if size <= 16:
+        return value[:size]
     cut = (size - 14) // 2
     return value[:cut] + "\n[中段省略]\n" + value[-cut:]
 

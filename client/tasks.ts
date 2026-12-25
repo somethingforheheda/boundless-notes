@@ -462,12 +462,24 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
         [...pages].some(
           (pid) => !S.doc.pages[pid] || S.team.role(S.doc.pages[pid]) !== 5 || S.team.info.aiBlocked[pid],
         ) ||
-        [...dbs].some((id) => !S.doc.dbs[id] || S.team.info.aiBlocked[S.doc.dbs[id].page])
+        [...dbs].some(
+          (id) =>
+            !S.doc.dbs[id] ||
+            !S.doc.pages[S.doc.dbs[id].page] ||
+            S.team.info.dbRoles?.[id] !== 5 ||
+            S.team.info.aiBlocked[S.doc.dbs[id].page],
+        )
       ) {
         if (!routine) sourceSection.open = true
         sources.querySelector('button')?.focus()
         return toast('请移除受限来源，并选择你有完全访问权限的页面')
       }
+    }
+    const dailyLimit = Number(budget.value)
+    if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 10000) {
+      if (!routine) modelSection.open = true
+      budget.focus()
+      return toast('自动任务上限应为 1 至 10000 的整数')
     }
     const saved = await ai('agent-save', {
       id: a?.id,
@@ -485,7 +497,7 @@ export function agentEditor(a?: Data, activate?: (agent: Data) => void) {
       ...profile,
       trigger: when,
       routine,
-      dailyLimit: Number(budget.value),
+      dailyLimit,
       interval: interval.value === 'weekdays' ? 1440 : +interval.value,
       weekdays: interval.value === 'weekdays',
       timeZone: repeatZone,
@@ -646,7 +658,8 @@ async function transcribe(blob: Blob, signal: AbortSignal) {
   return (await r.json()).text
 }
 export async function voice(next: (s: string) => void, back?: () => void) {
-  if (!cfg.defaults.audio) return void settings()
+  const audioModel = active('audio')
+  if (!audioModel) return void settings()
   const ctrl = new AbortController()
   let completed = false
   const state = sub('点击录制后，浏览器将请求麦克风权限。停止后可以先试听，确认转写才会发送。')
@@ -658,20 +671,27 @@ export async function voice(next: (s: string) => void, back?: () => void) {
   const release = () => recorder?.stream.getTracks().forEach((x) => x.stop())
   function playback(blob: Blob) {
     if (ctrl.signal.aborted) return
+    if (!blob.size) return toast('音频为空，请重新录制或选择文件')
+    if (blob.size > 25 << 20) return toast('请分段处理 25 MB 以内的音频')
     if (url) URL.revokeObjectURL(url)
     url = URL.createObjectURL(blob)
     sound.src = url
     sound.hidden = false
-    state.textContent = '仅发送这段音频给 ' + cfg.defaults.audio.model
+    state.textContent = '仅发送这段音频给 ' + audioModel.model
     actions.replaceChildren(
       button('重录', begin),
       action('确认转写', async () => {
         state.textContent = '正在转写…'
-        const result = await transcribe(blob, ctrl.signal)
-        if (ctrl.signal.aborted) return
-        completed = true
-        closeModal()
-        next(result)
+        try {
+          const result = await transcribe(blob, ctrl.signal)
+          if (ctrl.signal.aborted) return
+          completed = true
+          closeModal()
+          next(result)
+        } catch (err) {
+          if (!ctrl.signal.aborted) state.textContent = '转写失败，可重试或重录'
+          throw err
+        }
       }),
     )
   }
@@ -706,7 +726,9 @@ export async function voice(next: (s: string) => void, back?: () => void) {
     hidden: true,
   })
   file.onchange = () => {
-    if (file.files[0]) playback(file.files[0])
+    const picked = file.files?.[0]
+    file.value = ''
+    if (picked) playback(picked)
   }
   actions.append(
     button('选择音频', () => file.click(), 'btn border', 'upload'),
@@ -763,7 +785,7 @@ export function meeting(p: Page) {
         if (!consented) throw Error('请先确认与会者已经知情同意')
         transcript = text.value
         draft = result.value
-        if (!cfg.defaults.audio) throw Error('请先在「AI 与模型」中指定语音转写模型')
+        if (!active('audio')) throw Error('请先在「AI 与模型」中指定语音转写模型')
         return voice((s) => {
           transcript = [transcript, s].filter(Boolean).join('\n')
           show()

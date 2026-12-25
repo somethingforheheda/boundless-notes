@@ -1638,7 +1638,7 @@ def test_iter8_delete_chat_cleans_page_consent_invalid_chat_id_and_silent_transc
         assert db.execute("SELECT COUNT(*) FROM ai_page_consent WHERE chat=?", (cid,)).fetchone()[0] == 0
 
     # Silent/empty audio transcription with uppercase/spaced Content-Type succeeds with empty text instead of 422
-    import contextlib, httpcore
+    import asyncio, contextlib, httpcore
     orig_mock = site.mock
     @contextlib.asynccontextmanager
     async def silent_mock(method, url, headers, content):
@@ -1658,3 +1658,151 @@ def test_iter8_delete_chat_cleans_page_consent_invalid_chat_id_and_silent_transc
         assert tr.json() == {"text": ""}
     finally:
         site.mock = orig_mock
+def test_wave18_ai_sse_null_error_trailing_chunk_and_responses_fallback(models):
+    _, c, site, pid = models
+    import asyncio, contextlib, httpcore
+    from team.providers import Gateway, GatewayEvents
+    from team.conversation import excerpt
+
+    # 1. Conversation excerpt never doubles or leaks full text for tiny/zero/negative budgets
+    sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    assert excerpt(sample, 0) == ""
+    assert excerpt(sample, -5) == ""
+    assert len(excerpt(sample, 10)) <= 10
+    assert len(excerpt(sample, 14)) <= 14
+    assert len(excerpt(sample, 16)) <= 16
+    assert excerpt(sample, 14) == sample[:14]
+
+    # 2. Gateway.complete tolerates "error": null, "delta": null, and leading-whitespace trailing SSE line
+    @contextlib.asynccontextmanager
+    async def sse_quirk_mock(method, url, headers, content):
+        chunks = [
+            b'data: {"choices":[{"index":0,"delta":null}],"error":null}\n\n',
+            b'data: {"choices":[{"index":0,"delta":{"content":"hello "}}],"error":null}\n\n',
+            b'\r\ndata: {"choices":[{"index":0,"delta":{"content":"world"}}],"error":null}',
+        ]
+        async def gen():
+            for ch in chunks:
+                yield ch
+        yield httpcore.Response(200, content=gen())
+
+    gw = Gateway("https://relay.example/v1", "demo-writing", "gpt-5", mock=sse_quirk_mock)
+    async def collect():
+        return "".join([part async for part in gw.complete([{"role": "user", "content": "hi"}], True)])
+    assert asyncio.run(collect()) == "hello world"
+
+    # 3. GatewayEvents.iter_events handles leading-whitespace trailing SSE frame cleanly
+    @contextlib.asynccontextmanager
+    async def events_tail_mock(method, url, headers, content):
+        async def gen():
+            yield b'\r\ndata: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}'
+        yield httpcore.Response(200, content=gen())
+
+    gw2 = Gateway("https://relay.example/v1", "demo-writing", "gpt-5", mock=events_tail_mock)
+    async def collect_events():
+        return [frame async for frame in GatewayEvents(gw2, {"model": "gpt-5", "messages": [], "stream": True})]
+    frames = asyncio.run(collect_events())
+    assert any(b'"ok"' in f for f in frames) and frames[-1] == b"data: [DONE]\n\n"
+
+    # 4. Responses-only gateway (404 on /chat/completions) works for action="test", chat/writing, and agent mode
+    orig_mock = site.mock
+    seen_urls = []
+    @contextlib.asynccontextmanager
+    async def responses_only_mock(method, url, headers, content):
+        seen_urls.append(url)
+        if url.endswith("/chat/completions"):
+            yield httpcore.Response(404, content=b'{"error":"not found"}')
+            return
+        if url.endswith("/responses"):
+            body = json.loads(content)
+            resp = {
+                "id": "resp_1",
+                "status": "completed",
+                "output": [{"type": "message", "status": "completed", "content": [{"type": "output_text", "text": "OK from responses"}]}],
+            }
+            if body.get("stream"):
+                payload_bytes = (
+                    b'data: {"type":"response.output_text.delta","delta":"OK from responses"}\n\n'
+                    + b"data: " + json.dumps({"type": "response.completed", "response": resp}).encode() + b"\n\n"
+                )
+                yield httpcore.Response(200, content=payload_bytes)
+            else:
+                yield httpcore.Response(200, content=json.dumps(resp).encode())
+            return
+        async with orig_mock(method, url, headers, content) as r:
+            yield r
+
+    site.mock = responses_only_mock
+    try:
+        # test endpoint falls back from /chat/completions -> /responses
+        seen_urls.clear()
+        res = request(c, "test", id=pid, model="gpt-5-codex")
+        assert res == {"ok": True}
+        assert seen_urls == ["https://provider.example/v1/chat/completions", "https://provider.example/v1/responses"]
+
+        # chat/writing complete() falls back from /chat/completions -> /responses
+        seen_urls.clear()
+        packets = request(c, "generate", provider=pid, model="gpt-5-codex", mode="writing", prompt="你好", selected="测试")
+        assert "finished" in packets[-1]
+        assert "OK from responses" in "".join(p.get("text", "") for p in packets)
+        assert seen_urls == ["https://provider.example/v1/chat/completions", "https://provider.example/v1/responses"]
+
+        # agent mode Turn.invoke() falls back once from /chat/completions -> /responses
+        seen_urls.clear()
+        apackets = request(c, "generate", provider=pid, model="gpt-5-codex", mode="agent", approval="readonly", prompt="总结一下")
+        assert "finished" in apackets[-1]
+        assert "OK from responses" in "".join(p.get("text", "") for p in apackets)
+        assert seen_urls == ["https://provider.example/v1/chat/completions", "https://provider.example/v1/responses"]
+    finally:
+        site.mock = orig_mock
+
+
+def test_wave18_ai_prefs_validation_review_result_and_automation_mentions(models):
+    _, c, site, pid = models
+    state = post(c, "sync")
+    home_id = state["doc"]["home"]
+    uid = state["user"]["id"]
+
+    # 1. delete-provider missing id returns 422 instead of 500 KeyError
+    request(c, "delete-provider", 422)
+    # models: null is accepted cleanly and defaults slot null clears cleanly
+    request(c, "provider", id=pid, name="demo", models=None, defaults={"writing": None})
+
+    # 2. review-result returns applied: True gracefully when chat row is missing/evicted
+    with site.db(True) as db:
+        db.execute("INSERT INTO receipts VALUES(?,?,?,?)", (uid, "ai:run_evicted_1234", "plan_evicted", "{}"))
+        db.execute("INSERT INTO plan_chat VALUES(?,?,?)", ("plan_evicted", uid, "missing_chat_id_12345678"))
+    assert request(c, "review-result", runId="run_evicted_1234") == {"applied": True}
+
+    # 3. Manual agent with model=None and reasoningEffort="auto" saves cleanly without 422
+    saved_manual = request(
+        c,
+        "agent-save",
+        name="手册助手",
+        instruction="协助整理手册",
+        trigger="manual",
+        provider=None,
+        model=None,
+        reasoningEffort="auto",
+    )
+    assert any(a["id"] == saved_manual["id"] for a in saved_manual["agents"])
+
+    # 4. Automation @mention trigger supports full-width ＠ and avoids prefix substring false positives
+    a_short = request(
+        c,
+        "agent-save",
+        name="AI",
+        instruction="处理评论",
+        trigger="mention",
+        enabled=True,
+        pages=[home_id],
+        provider=pid,
+        model="writer-1",
+    )
+    # Substring "@AI助手" must NOT trigger agent named "AI"
+    post(c, "comment", page=home_id, body="请 @AI助手 看一下")
+    assert not any(j["agent"] == a_short["id"] for j in request(c, "agents")["jobs"])
+
+    # Full-width "＠AI" MUST trigger agent named "AI"
+    post(c, "comment", page=home_id, body="请 ＠AI 帮忙整理一下")
+    assert any(j["agent"] == a_short["id"] for j in request(c, "agents")["jobs"])

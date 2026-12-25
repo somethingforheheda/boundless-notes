@@ -1,6 +1,7 @@
 """Small durable job queue. Background runs are read-only and publish private drafts."""
 
 import asyncio
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -204,7 +205,7 @@ def manage(site, s, cmd, m):
         if m.get("routine") is True:
             need(trigger == "schedule" and not members, "定时任务只能由你本人管理", 422)
             cfg["routine"] = True
-        if m.get("reasoningEffort") is not None:
+        if m.get("reasoningEffort") not in (None, "auto"):
             effort = reasoning_effort(text(cfg["model"], 256), m["reasoningEffort"])
             if effort:
                 cfg["reasoningEffort"] = effort
@@ -266,10 +267,19 @@ def fire(db, u, cmd, m):
             continue
         events = {cfg["trigger"], *cfg.get("events", [])}
         pids = set(cfg["pages"])
+        body_text = m.get("body", "")
+        mention_hit = bool(
+            "mention" in events
+            and row["name"]
+            and re.search(
+                r"(?:^|[^\w\u4e00-\u9fff])[@＠]" + re.escape(row["name"]) + r"(?=$|[\s,.;:!?，。；：！？、)\]】>])",
+                body_text,
+            )
+        )
         matches = (
             cmd == "comment"
             and m.get("page") in pids
-            and ("comment" in events or "mention" in events and "@" + row["name"] in m.get("body", ""))
+            and ("comment" in events or mention_hit)
         )
         if cmd == "commit":
             if "meeting" in events and m.get("meeting") in pids:
@@ -334,7 +344,12 @@ async def work(site, job):
                         (rev,),
                     ).fetchone():
                         raise Problem("来源有匿名编辑，请先手动核对")
-        answer = await run_agent(gw, plan, cfg["instruction"])
+        slots = getattr(site, "model_slots", None)
+        if slots is not None:
+            async with slots:
+                answer = await run_agent(gw, plan, cfg["instruction"])
+        else:
+            answer = await run_agent(gw, plan, cfg["instruction"])
         with site.db(True) as db:
             u = account(db, job["user"])
             latest, check = available(db, u, row["id"])
@@ -343,15 +358,14 @@ async def work(site, job):
             shared_agents.recheck(s, binding)
             need(plan.access == s.access, "来源权限已变化，请重新运行")
             key = uid()
+            db_pages = [s.dbs[d]["page"] for d in cfg["dbs"] if d in s.dbs]
             messages = [
                 {"role": "user", "text": cfg["instruction"]},
                 {
                     "role": "assistant",
                     "text": answer,
                     "sources": list(dict.fromkeys(plan.read)),
-                    "historySources": list(
-                        dict.fromkeys([*cfg["pages"], *(s.dbs[d]["page"] for d in cfg["dbs"])])
-                    ),
+                    "historySources": list(dict.fromkeys([*cfg["pages"], *db_pages])),
                     "agent": row["id"],
                     "agentVersion": binding["version"],
                     "readonly": True,
@@ -362,8 +376,9 @@ async def work(site, job):
                 (key, u.id, row["name"], site.seal(messages), now()),
             )
             db.execute("UPDATE jobs SET status='done',done=?,info=? WHERE id=?", (now(), key, job["id"]))
-            pid = cfg["pages"][0] if cfg["pages"] else s.dbs[cfg["dbs"][0]]["page"]
-            notify(db, pid, "", [u.id], "agent", msg=row["name"] + " · 运行结果已保存到对话", chat=key)
+            pid = cfg["pages"][0] if cfg["pages"] else (db_pages[0] if db_pages else "")
+            if pid:
+                notify(db, pid, "", [u.id], "agent", msg=row["name"] + " · 运行结果已保存到对话", chat=key)
     except Exception as e:
         with site.db(True) as db:
             db.execute(
@@ -379,8 +394,13 @@ async def queue(site):
         db.execute("UPDATE ai_attempts SET status='interrupted' WHERE status='running'")
         db.execute("UPDATE jobs SET status='failed',info='上次运行被中断，未自动重试' WHERE status='running'")
     while True:
-        job = await asyncio.to_thread(pickup, site)
-        if job:
-            await work(site, job)
-        else:
+        try:
+            job = await asyncio.to_thread(pickup, site)
+            if job:
+                await work(site, job)
+            else:
+                await asyncio.sleep(4)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
             await asyncio.sleep(4)

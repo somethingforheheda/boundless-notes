@@ -360,7 +360,12 @@ export function promptField(value: string, placeholder: string, visit: (p: Data)
   field.snapshot = snapshot
   field.restore = restore
   field.closeMenu = close
-  field.appendText = (text: string) => field.append(document.createTextNode(text))
+  field.appendText = (text: string) => {
+    if (!text) return
+    field.append(document.createTextNode(text))
+    syncPlaceholder()
+    if (document.activeElement === field) atEnd()
+  }
   field.replaceLead = (old: string, next: string) => {
     const parts = snapshot()
     if (old && typeof parts[0] === 'string' && parts[0].startsWith(old)) parts[0] = parts[0].slice(old.length)

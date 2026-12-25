@@ -427,7 +427,7 @@ function databaseItems(ctx: Data) {
   ]
 }
 function contextChanged() {
-  document.querySelector('[data-pane="chat"]')?.dispatchEvent(new Event('bl:page-change'))
+  document.querySelectorAll('[data-pane="chat"]').forEach((el) => el.dispatchEvent(new Event('bl:page-change')))
 }
 function onVisit(p?: Page) {
   closeInlineWriter()

@@ -68,6 +68,8 @@ export function attachFiles(pane: HTMLElement, ask: HTMLElement, busy: () => boo
     draw()
   }
   function read(entry: Attachment) {
+    entry.abort.abort()
+    entry.abort = new AbortController()
     entry.pending = true
     entry.error = ''
     queue = queue.then(async () => {

@@ -1614,3 +1614,85 @@ test('Sidebar scroll preservation: renderSidebar captures scrollTop before repla
   assert.equal(localFirst.scrollTop, 0)
   assert.equal(localSecond.scrollTop, 240)
 })
+
+test('Wave 18 (AI): stream() handles blank NDJSON keepalive lines & unterminated final packet, plus AI client guards', async (t) => {
+  const { readFileSync } = await import('node:fs')
+  const savedFetch = globalThis.fetch
+  const savedLocation = globalThis.location
+  const savedDocument = globalThis.document
+  t.after(() => {
+    globalThis.fetch = savedFetch
+    if (savedLocation === undefined) delete (globalThis as any).location
+    else (globalThis as any).location = savedLocation
+    if (savedDocument === undefined) delete (globalThis as any).document
+    else (globalThis as any).document = savedDocument
+  })
+
+  ;(globalThis as any).location = { origin: 'http://localhost', pathname: '/', hash: '', href: 'http://localhost/' }
+  ;(globalThis as any).document = { querySelector: () => null, querySelectorAll: () => [] }
+  const aiBundle = await build({ entryPoints: ['client/ai-config.ts'], bundle: true, format: 'esm', write: false })
+  const { stream } = await import(
+    'data:text/javascript;base64,' + Buffer.from(aiBundle.outputFiles[0].contents).toString('base64')
+  )
+
+  const payload = [
+    '\r\n',
+    JSON.stringify({ progress: '分析任务', activity: { kind: 'start', label: '分析任务' } }) + '\n',
+    '   \n',
+    JSON.stringify({ text: '第一段' }) + '\n',
+    JSON.stringify({ text: '第二段' }) + '\n',
+    // Final packet intentionally lacks trailing newline
+    JSON.stringify({ finished: { chat: '0123456789abcdef01234567', sources: [] } }),
+  ].join('')
+
+  ;(globalThis as any).fetch = async () =>
+    new Response(
+      new ReadableStream({
+        start(ctrl) {
+          ctrl.enqueue(new TextEncoder().encode(payload))
+          ctrl.close()
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/x-ndjson', 'X-Boundless-Chat-Id': '0123456789abcdef01234567' } },
+    )
+
+  const painted: string[] = []
+  const steps: string[] = []
+  let seenChatId = ''
+  const out = await stream(
+    { prompt: 'hi', mode: 'chat' },
+    new AbortController().signal,
+    (all) => painted.push(all),
+    (label) => steps.push(label),
+    (id) => (seenChatId = id),
+  )
+  assert.equal(out.answer, '第一段第二段')
+  assert.equal(out.chat, '0123456789abcdef01234567')
+  assert.equal(seenChatId, '0123456789abcdef01234567')
+  assert.deepEqual(steps, ['分析任务'])
+  assert.equal(painted.at(-1), '第一段第二段')
+
+  const aiCfgTs = readFileSync('client/ai-config.ts', 'utf8')
+  assert.match(aiCfgTs, /没有匹配的模型/)
+  assert.match(aiCfgTs, /请求上限需要是 0 至 100000 的整数/)
+  assert.match(aiCfgTs, /请填写技能名称/)
+
+  const composerTs = readFileSync('client/composer.ts', 'utf8')
+  assert.match(composerTs, /field\.appendText = \(text: string\) => \{[\s\S]*syncPlaceholder\(\)/)
+
+  const chatTs = readFileSync('client/chat.ts', 'utf8')
+  assert.match(chatTs, /consents\.set\(pid, prevConsent\)/)
+  assert.match(chatTs, /if \(!s \|\| !paneLive\(view\.pane\)\) return/)
+
+  const inlineTs = readFileSync('client/inline.ts', 'utf8')
+  assert.match(inlineTs, /if \(S\.team\.info\.aiBlocked\[p\.id\]\) return toast\('此页已关闭向第三方模型发送内容'\)/)
+  assert.match(inlineTs, /if \(!live \|\| !S\.team\.canEdit\(live\)\) throw Error\('页面不可编辑'\)/)
+
+  const tasksTs = readFileSync('client/tasks.ts', 'utf8')
+  assert.match(tasksTs, /const audioModel = active\('audio'\)/)
+  assert.match(tasksTs, /转写失败，可重试或重录/)
+  assert.match(tasksTs, /S\.team\.info\.dbRoles\?\.\[id\] !== 5/)
+
+  const attachTs = readFileSync('client/attachments.ts', 'utf8')
+  assert.match(attachTs, /entry\.abort\.abort\(\)\s+entry\.abort = new AbortController\(\)/)
+})
