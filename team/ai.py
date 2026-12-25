@@ -161,7 +161,9 @@ def local(site, db, u, cmd, m):
     if cmd == "delete-skill":
         db.execute("DELETE FROM skills WHERE id=? AND user=?", (m.get("id"), u.id))
     if cmd == "chat":
-        return {"messages": chat_get(site, db, u, m["id"]), "pageConsent": permissions(Scope(db, u), m["id"])}
+        cid = m.get("id")
+        need(ident(cid), "对话不存在", 422)
+        return {"messages": chat_get(site, db, u, cid), "pageConsent": permissions(Scope(db, u), cid)}
     if cmd == "forget-edit":
         need(ident(m.get("chat")) and ident(m.get("page")), "请指定对话和页面", 422)
         db.execute(
@@ -170,6 +172,7 @@ def local(site, db, u, cmd, m):
         return {"ok": True}
     if cmd == "delete-chat":
         db.execute("DELETE FROM ai_attempts WHERE chat=? AND user=?", (m.get("id"), u.id))
+        db.execute("DELETE FROM ai_page_consent WHERE chat=? AND user=?", (m.get("id"), u.id))
         for table in ("plans", "ai_undo"):
             db.execute(
                 "DELETE FROM " + table + " WHERE user=? AND id IN (SELECT id FROM plan_chat WHERE chat=?)",
@@ -759,7 +762,7 @@ async def transcribe(r):
         need(not u.public and not u.sid.startswith("api:"))
         site.limits.rate(("model", u.id), 100)
         gw = gateway(site, db, u, {}, "audio")
-    media = r.headers.get("content-type", "").split(";")[0]
+    media = r.headers.get("content-type", "").split(";")[0].strip().lower()
     ext = {
         "audio/webm": "webm",
         "audio/mp4": "m4a",
@@ -782,7 +785,7 @@ async def transcribe(r):
     )
     async with site.model_slots:
         result = await gw.json("/audio/transcriptions", req.read(), req.headers["Content-Type"], timeout=180)
-    return JSONResponse({"text": text(result.get("text"), 180000)})
+    return JSONResponse({"text": text(result.get("text") or "", 180000, True)})
 
 
 def install(site, paths):

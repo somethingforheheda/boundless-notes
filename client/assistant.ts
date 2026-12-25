@@ -215,7 +215,7 @@ function fill(ctx: Data, c: Data) {
         const value = parseCell(S.doc, c, raw, { add: false })
         if (
           empty(value) ||
-          (c.type === 'check' && !/^(true|false|1|0|是|否|完成|未完成)$/i.test(raw)) ||
+          (c.type === 'check' && !/^(true|false|1|0|y|n|yes|no|是|否|完成|已完成|未完成|已勾选|未勾选|checked|unchecked|✓|✔|☑|☐)$/i.test(raw)) ||
           (['select', 'multi', 'status'].includes(c.type) && [value].flat().some((x) => !choices.includes(x)))
         )
           throw Error('模型返回了无法用于「' + c.name + '」的值，请调整填写规则')
@@ -388,10 +388,15 @@ function formula(ctx: Data, c: Data, control: HTMLTextAreaElement, draw: Functio
         (t) => (result.textContent = t),
       )
       if (!explain && control.value === before) {
-        const raw = answer.answer.trim().replace(/^```\w*\s*|\s*```$/g, '')
+        const raw = answer.answer.trim().replace(/^```\w*\s*|\s*```$/g, '').replace(/^`([^`\n]+)`$/, '$1').trim()
         result.textContent = raw
-        compileFormula(raw)
-        apply.hidden = false
+        try {
+          compileFormula(raw)
+          apply.hidden = false
+        } catch (err: any) {
+          apply.hidden = true
+          result.textContent = raw + '\n\n⚠️ 公式语法校验未通过：' + (err?.message || String(err))
+        }
       }
     } catch (err: any) {
       if (err.name !== 'AbortError') throw err

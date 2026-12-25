@@ -93,7 +93,9 @@ export function selected(p: Page, blocks?: Block[], el?: HTMLElement, range?: Ra
           node.tagName,
         ) &&
         !node.dataset.person &&
-        !node.dataset.ref
+        !node.dataset.ref &&
+        !node.dataset.blEquation &&
+        !node.dataset.blPrivate
       ) {
         const shell = node.cloneNode(false) as HTMLElement
         shell.textContent = 'BL_TEXT'
@@ -155,10 +157,12 @@ export async function applyResult(
         let html = inlineMarkdown(result).replaceAll('\n', '<br>')
         for (const mark of [...(sel.marks || [])].reverse()) html = mark.replace('BL_TEXT', () => html)
         first.html = cleanHTML(sel.prefix + html + sel.suffix)
-      } else if (mode === 'replace' && items.length === 1 && formatted.length === 1 && !sel.empty) {
+      } else if (mode === 'replace' && items.length === 1 && formatted.length === 1 && !sel.empty && formatted[0].type === 'text') {
         first.html = formatted[0].html
       } else if (mode === 'replace') {
         Object.assign(formatted[0], { id: first.id })
+        if (first.columnRatio !== undefined) formatted[0].columnRatio = first.columnRatio
+        if (first.columnCount !== undefined) formatted[0].columnCount = first.columnCount
         for (const b of formatted) {
           if (first.columns) {
             b.columns = first.columns
@@ -170,7 +174,16 @@ export async function applyResult(
       } else if (mode === 'refresh' && sel.ai) {
         const target = p.blocks.find((b) => b.id === sel.ai)
         if (target) target.html = inlineMarkdown(result).replaceAll('\n', '<br>')
-      } else p.blocks.splice(p.blocks.indexOf(last) + 1, 0, ...formatted)
+      } else {
+        for (const b of formatted) {
+          if (last.columns) {
+            b.columns = last.columns
+            b.side = last.side
+          }
+          if (last.depth) b.depth = (last.depth || 0) + (b.depth || 0)
+        }
+        p.blocks.splice(p.blocks.indexOf(last) + 1, 0, ...formatted)
+      }
     },
     true,
     p,

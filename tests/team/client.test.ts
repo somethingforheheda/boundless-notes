@@ -1362,3 +1362,49 @@ test('Iter 7 (Wave 14): sidebar handles 409 version recovery, pointercancel & fr
   assert.match(setTs, /id: '导入'[\s\S]{0,260}visible: \(\) => !!t\.info\.canCreate/)
   assert.match(setTs, /if \(e\.isProfile\) e\.title = t\.info\.user\.name/)
 })
+
+test('Iter 8 (Wave 15): previewModel handles flat add_property & filters unknown view columns; inline AI preserves structured blocks & columns; assistant validates check/formula cleanly', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { build } = await import('esbuild')
+  const out = await build({
+    entryPoints: ['client/draft-model.ts'],
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const { previewModel } = await import(
+    'data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64')
+  )
+  const doc = { pages: {}, dbs: {} }
+  const flat = previewModel(doc, 'd1', [
+    { tool: 'add_property', arguments: { name: 'Score', type: 'number' } },
+  ])
+  assert.ok(flat.schema.some((c: any) => c.name === 'Score' && c.type === 'number'))
+
+  const viewModel = previewModel(doc, 'd1', [
+    { tool: 'create_database', arguments: { title: 'Tasks', columns: [{ name: 'Owner', type: 'person' }] } },
+    {
+      tool: 'create_view',
+      arguments: {
+        name: 'Filtered',
+        layout: 'table',
+        filters: [{ property: 'Ghost', op: 'eq', value: 'x' }],
+        sorts: [{ property: 'Ghost', desc: false }],
+        hidden: ['Ghost'],
+      },
+    },
+  ], 1)
+  assert.deepEqual(viewModel.active.filters, [])
+  assert.deepEqual(viewModel.active.sorts, [])
+  assert.deepEqual(viewModel.active.hidden, [])
+  assert.equal(viewModel.group?.type, 'person')
+
+  const inlineTs = readFileSync('client/inline.ts', 'utf8')
+  assert.match(inlineTs, /formatted\[0\]\.type === 'text'/)
+  assert.match(inlineTs, /if \(first\.columnRatio !== undefined\) formatted\[0\]\.columnRatio = first\.columnRatio/)
+  assert.match(inlineTs, /if \(last\.columns\)/)
+  assert.match(inlineTs, /!node\.dataset\.blEquation/)
+  const assistantTs = readFileSync('client/assistant.ts', 'utf8')
+  assert.match(assistantTs, /yes\|no\|是\|否\|完成\|已完成/)
+  assert.match(assistantTs, /公式语法校验未通过/)
+})

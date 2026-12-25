@@ -39,7 +39,10 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
   const columnId = (key: string) => columns.find((c) => c.id === key || c.name === key)?.id
   for (const op of ops) {
     const a = op.arguments
-    if (op.tool === 'add_property') append(op.column || a.column)
+    if (op.tool === 'add_property') {
+      const prop = op.column || a?.column || (a?.name && a?.type ? a : null)
+      if (prop) append(prop)
+    }
     if (op.tool === 'create_view' || op.tool === 'update_view') {
       const existing =
         current && a.view_id && sourceBlock(doc, current)?.views?.find((v: Data) => v.id === a.view_id)
@@ -48,9 +51,9 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
         ...a,
         group: columnId(a.group_by) || existing?.group,
         date: columnId(a.date_column) || existing?.date,
-        filters: a.filters?.map((f: Data) => ({ ...f, col: columnId(f.property) })) || existing?.filters || [],
-        sorts: a.sorts?.map((f: Data) => ({ ...f, col: columnId(f.property) })) || existing?.sorts || [],
-        hidden: a.hidden?.map(columnId) || existing?.hidden || [],
+        filters: a.filters?.map((f: Data) => ({ ...f, col: columnId(f.property) })).filter((f: Data) => f.col) || existing?.filters || [],
+        sorts: a.sorts?.map((f: Data) => ({ ...f, col: columnId(f.property) })).filter((f: Data) => f.col) || existing?.sorts || [],
+        hidden: a.hidden?.map(columnId).filter(Boolean) || existing?.hidden || [],
       }
       const i = views.findIndex((v) => v.id && v.id === settings.id)
       views[i < 0 ? views.length : i] = { ...mainView, ...settings }
@@ -92,7 +95,7 @@ export function previewModel(doc: Data, did: string, ops: Data[], tab = 0) {
   const group =
     columns.find((c) => c.id === active.group) ||
     (!ops.some((op) => (op.view?.id === active.id && active.id) || op.arguments.group_by === '') &&
-      columns.find((c) => ['status', 'select'].includes(c.type)))
+      columns.find((c) => ['status', 'select', 'person'].includes(c.type)))
   const rows = result.slice(0, 100).map((p) => {
     const raw: Data = Object.create(null)
     const fields: Data = Object.create(null)

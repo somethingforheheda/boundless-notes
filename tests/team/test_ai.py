@@ -1613,3 +1613,48 @@ def test_thread_includes_plan_status_but_not_approval_or_old_tool_arguments(mode
     request(c, "undo", id=first["plan"]["id"])
     request(c, "generate", **again)
     assert "已撤销" in site.mock.calls[-1][-1].decode()
+
+
+def test_iter8_delete_chat_cleans_page_consent_invalid_chat_id_and_silent_transcribe(models):
+    _, c, site, _ = models
+    # Invalid / missing chat id returns clean 422 instead of 500 KeyError
+    request(c, "chat", 422)
+
+    # Create a chat and insert a page consent row, then delete-chat -> consent row must be cleaned up
+    first = request(c, "generate", mode="chat", prompt="你好", remember=True)[-1]["finished"]
+    cid = first["chat"]
+    state = post(c, "sync")
+    pid = state["doc"]["home"]
+    uid = state["user"]["id"]
+    with site.db(True) as db:
+        db.execute(
+            "INSERT INTO ai_page_consent(user,chat,pid,access,audience) VALUES(?,?,?,?,?)",
+            (uid, cid, pid, state["access"], "private"),
+        )
+        assert db.execute("SELECT COUNT(*) FROM ai_page_consent WHERE chat=?", (cid,)).fetchone()[0] == 1
+
+    request(c, "delete-chat", id=cid)
+    with site.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM ai_page_consent WHERE chat=?", (cid,)).fetchone()[0] == 0
+
+    # Silent/empty audio transcription with uppercase/spaced Content-Type succeeds with empty text instead of 422
+    import contextlib, httpcore
+    orig_mock = site.mock
+    @contextlib.asynccontextmanager
+    async def silent_mock(method, url, headers, content):
+        if "/audio/transcriptions" in url:
+            yield httpcore.Response(200, content=b'{"text":""}')
+            return
+        async with orig_mock(method, url, headers, content) as resp:
+            yield resp
+    site.mock = silent_mock
+    try:
+        tr = c.post(
+            "/api/transcribe",
+            content=b"RIFF0000WAVEfmt ",
+            headers={"Origin": "http://testserver", "X-Boundless": "1", "Content-Type": " AUDIO/WAV ; charset=binary"},
+        )
+        assert tr.status_code == 200, tr.text
+        assert tr.json() == {"text": ""}
+    finally:
+        site.mock = orig_mock
