@@ -27,6 +27,7 @@ import {
   moveTo,
 } from '../public/model.js'
 import { QuerySession, getTableIndex } from '../public/db-query.js'
+import { queryDatabase, evaluateFilterMatch, groupRows, localDayKey } from '../public/db-query.js'
 
 function makeFixtureDoc(count = 400) {
   const doc = workspace()
@@ -432,4 +433,56 @@ test('search respects boolean formulas, Unicode case, ID suffixes and displayed 
   }
   f.formula = '1 == 2'
   assert.equal(query(doc,db,{},'false').length,1)
+})
+
+test('Iter 2 (Wave 9): person sort uses display names, date-range filters check span overlap, created groups use local day & debounce clears prior timer', async () => {
+  const names: Record<string, string> = { z_id: 'Alice', a_id: 'Zack' }
+  const db: any = {
+    id: 'db_iter2',
+    page: 'p0',
+    title: 'Iter2',
+    order: ['r1', 'r2'],
+    columns: [
+      { id: 'title', type: 'title', name: 'Title' },
+      { id: 'owner', type: 'person', name: 'Owner' },
+      { id: 'due', type: 'date', name: 'Due' },
+      { id: 'created', type: 'created', name: 'Created' },
+    ],
+  }
+  const lateNightUtc = Date.UTC(2026, 11, 24, 17, 0, 0)
+  const doc: any = {
+    dbs: { db_iter2: db },
+    pages: {
+      r1: { id: 'r1', parent: 'p0', db: 'db_iter2', title: 'SpanTask', created: lateNightUtc, updated: lateNightUtc, props: { owner: ['z_id'], due: { start: '2026-12-01', end: '2026-12-31' } } },
+      r2: { id: 'r2', parent: 'p0', db: 'db_iter2', title: 'SingleTask', created: Date.UTC(2026, 11, 25, 1, 0, 0), updated: 0, props: { owner: ['a_id'], due: '2026-12-25' } },
+    },
+  }
+  const evaluator: any = {
+    cell: (_d: any, p: any, c: any) => c.type === 'title' ? p.title : c.type === 'created' ? new Date(p.created).toISOString() : p.props[c.id],
+    display: (_d: any, p: any, c: any) => c.type === 'person' ? (p.props[c.id] || []).map((id: string) => names[id] || id).join(', ') : String(p.props[c.id] || ''),
+  }
+
+  // 1. Sort by person sorts by display name (Alice before Zack), not hex ID (a_id before z_id)
+  const sorted = queryDatabase(doc, db, { id: 'v1', sorts: [{ col: 'owner', desc: false }] }, evaluator)
+  assert.deepEqual(sorted.map((r: any) => names[r.props.owner[0]]), ['Alice', 'Zack'])
+
+  // 2. Date-range span 2026-12-01..2026-12-31 matches eq 2026-12-25 in both queryDatabase and evaluateFilterMatch
+  const matched = queryDatabase(doc, db, { id: 'v2', filters: [{ col: 'due', op: 'eq', value: '2026-12-25' }] }, evaluator)
+  assert.deepEqual(matched.map((r: any) => r.id), ['r1', 'r2'])
+  assert.equal(evaluateFilterMatch({ start: '2026-12-01', end: '2026-12-31' }, db.columns[2], { col: 'due', op: 'eq', value: '2026-12-25' }), true)
+  assert.equal(evaluateFilterMatch({ start: '2026-12-01', end: '2026-12-31' }, db.columns[2], { col: 'due', op: 'neq', value: '2026-12-25' }), false)
+  assert.equal(evaluateFilterMatch({ start: '2026-12-01', end: '2026-12-31' }, db.columns[2], { col: 'due', op: 'eq', value: '2027-01-01' }), false)
+
+  // 3. Grouping by created uses localDayKey, matching filter timezone semantics
+  const groups = groupRows(doc, [doc.pages.r1], db.columns[3], evaluator)
+  assert.equal(groups[0][0], localDayKey(new Date(lateNightUtc)))
+
+  // 4. QuerySession.runDebounced cancels previous timers cleanly on rapid calls & cancel()
+  const session = new QuerySession()
+  let ran = 0
+  session.runDebounced(30, () => { ran++ })
+  session.runDebounced(30, () => { ran++ })
+  session.cancel()
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(ran, 0)
 })

@@ -571,7 +571,7 @@ var TableIndex = class {
     const strs = new Array(n);
     const nums = new Float64Array(n);
     let allNumericOrEmpty = COMPUTED_TYPES.has(col.type);
-    const isRel = col.type === "relation";
+    const useDisplay = col.type === "relation" || col.type === "person";
     for (let i = 0; i < n; i++) {
       const raw = this.readCellFast(doc, i, col, evaluator);
       if (isEmptyValue(raw)) {
@@ -586,7 +586,7 @@ var TableIndex = class {
       } else {
         allNumericOrEmpty = false;
         nums[i] = NaN;
-        strs[i] = isRel ? evaluator.display(doc, rows[i], col) : stringifyValue(raw);
+        strs[i] = useDisplay ? evaluator.display(doc, rows[i], col) : stringifyValue(raw);
       }
     }
     const entry = allNumericOrEmpty ? { colId: col.id, version: this.version, kind: "num", emptyFlags, nums } : { colId: col.id, version: this.version, kind: "str", emptyFlags, strs, nums };
@@ -737,18 +737,15 @@ var TableIndex = class {
     if (op === "checked") return !!raw;
     if (op === "unchecked") return !raw;
     if (leaf.isDate) {
-      let a2 = typeof raw === "object" && raw !== null && raw.start ? String(raw.start) : stringifyValue(raw);
-      if (a2) a2 = col.type === "date" ? a2.slice(0, 10) : localDayKey(new Date(a2));
-      if (op === "next7") return Boolean(a2) && a2 >= dayCtx.today && a2 <= dayCtx.next7;
-      if (op === "last7") return Boolean(a2) && a2 <= dayCtx.today && a2 >= dayCtx.last7;
-      if (op === "thisMonth") return a2.slice(0, 7) === dayCtx.thisMonth;
-      if (op === "lastMonth") return a2.slice(0, 7) === dayCtx.lastMonth;
-      if (op === "thisWeek") return Boolean(a2) && a2 >= dayCtx.weekStart && a2 <= dayCtx.weekEnd;
+      const [startRaw, endRaw] = extractDayRange(raw);
+      const rStart = startRaw ? col.type === "date" ? startRaw.slice(0, 10) : localDayKey(new Date(startRaw)) : "";
+      const rEnd = endRaw ? col.type === "date" ? endRaw.slice(0, 10) : localDayKey(new Date(endRaw)) : rStart;
+      if (op === "next7") return Boolean(rStart) && rEnd >= dayCtx.today && rStart <= dayCtx.next7;
+      if (op === "last7") return Boolean(rStart) && rEnd >= dayCtx.last7 && rStart <= dayCtx.today;
+      if (op === "thisMonth") return Boolean(rStart) && rEnd.slice(0, 7) >= dayCtx.thisMonth && rStart.slice(0, 7) <= dayCtx.thisMonth;
+      if (op === "lastMonth") return Boolean(rStart) && rEnd.slice(0, 7) >= dayCtx.lastMonth && rStart.slice(0, 7) <= dayCtx.lastMonth;
+      if (op === "thisWeek") return Boolean(rStart) && rEnd >= dayCtx.weekStart && rStart <= dayCtx.weekEnd;
       if (op === "between") {
-        if (isEmptyValue(raw)) return false;
-        const [startRaw, endRaw] = extractDayRange(raw);
-        const rStart = col.type === "date" ? startRaw.slice(0, 10) : localDayKey(new Date(startRaw));
-        const rEnd = endRaw ? col.type === "date" ? endRaw.slice(0, 10) : localDayKey(new Date(endRaw)) : rStart;
         if (!rStart) return false;
         return rEnd >= leaf.strLower && rStart <= (leaf.strEndLower || leaf.strLower);
       }
@@ -756,21 +753,21 @@ var TableIndex = class {
       const b2 = leaf.strLower;
       switch (op) {
         case "eq":
-          return a2 === b2;
+          return Boolean(rStart) && b2 >= rStart && b2 <= rEnd;
         case "neq":
-          return a2 !== b2;
+          return !rStart || b2 < rStart || b2 > rEnd;
         case "gt":
-          return Boolean(a2) && a2 > b2;
+          return Boolean(rStart) && rStart > b2;
         case "gte":
-          return Boolean(a2) && a2 >= b2;
+          return Boolean(rStart) && rEnd >= b2;
         case "lt":
-          return Boolean(a2) && a2 < b2;
+          return Boolean(rStart) && rStart < b2;
         case "lte":
-          return Boolean(a2) && a2 <= b2;
+          return Boolean(rStart) && rStart <= b2;
         case "contains":
-          return a2.includes(b2);
+          return rStart.includes(b2) || rEnd.includes(b2);
         case "excludes":
-          return !a2.includes(b2);
+          return !rStart.includes(b2) && !rEnd.includes(b2);
         default:
           return true;
       }
@@ -889,47 +886,60 @@ function evaluateFilterMatch(raw, c, f, dayCtx = createDayContext()) {
   let a = typeof raw === "object" && raw !== null && raw.start ? String(raw.start) : stringifyValue(raw).toLowerCase();
   let b = stringifyValue(f.value).toLowerCase();
   const isDate = DATE_TYPES.has(c.type);
+  if (f.op === "empty") return isEmptyValue(raw);
+  if (f.op === "notEmpty") return !isEmptyValue(raw);
+  if (f.op === "checked") return !!raw;
+  if (f.op === "unchecked") return !raw;
   if (isDate) {
-    if (a) a = c.type === "date" ? String(a).slice(0, 10) : localDayKey(new Date(String(a)));
-    b = resolveRelativeDay(String(b), dayCtx.today, dayCtx.tomorrow, dayCtx.yesterday);
-  }
-  switch (f.op) {
-    case "empty":
-      return isEmptyValue(raw);
-    case "notEmpty":
-      return !isEmptyValue(raw);
-    case "checked":
-      return !!raw;
-    case "unchecked":
-      return !raw;
-    case "next7":
-      return Boolean(a) && String(a) >= dayCtx.today && String(a) <= dayCtx.next7;
-    case "last7":
-      return Boolean(a) && String(a) <= dayCtx.today && String(a) >= dayCtx.last7;
-    case "thisMonth":
-      return String(a).slice(0, 7) === dayCtx.thisMonth;
-    case "lastMonth":
-      return String(a).slice(0, 7) === dayCtx.lastMonth;
-    case "thisWeek":
-      return Boolean(a) && String(a) >= dayCtx.weekStart && String(a) <= dayCtx.weekEnd;
-    case "between": {
-      if (isEmptyValue(raw)) return false;
-      let endVal = stringifyValue(f.valueEnd).toLowerCase();
-      if (isDate) {
-        endVal = resolveRelativeDay(String(endVal), dayCtx.today, dayCtx.tomorrow, dayCtx.yesterday);
-        const [startRaw, endRaw] = extractDayRange(raw);
-        const rStart = c.type === "date" ? startRaw.slice(0, 10) : localDayKey(new Date(startRaw));
-        const rEnd = endRaw ? c.type === "date" ? endRaw.slice(0, 10) : localDayKey(new Date(endRaw)) : rStart;
+    const [startRaw, endRaw] = extractDayRange(raw);
+    const rStart = startRaw ? c.type === "date" ? startRaw.slice(0, 10) : localDayKey(new Date(startRaw)) : "";
+    const rEnd = endRaw ? c.type === "date" ? endRaw.slice(0, 10) : localDayKey(new Date(endRaw)) : rStart;
+    const target = resolveRelativeDay(String(b), dayCtx.today, dayCtx.tomorrow, dayCtx.yesterday);
+    switch (f.op) {
+      case "next7":
+        return Boolean(rStart) && rEnd >= dayCtx.today && rStart <= dayCtx.next7;
+      case "last7":
+        return Boolean(rStart) && rEnd >= dayCtx.last7 && rStart <= dayCtx.today;
+      case "thisMonth":
+        return Boolean(rStart) && rEnd.slice(0, 7) >= dayCtx.thisMonth && rStart.slice(0, 7) <= dayCtx.thisMonth;
+      case "lastMonth":
+        return Boolean(rStart) && rEnd.slice(0, 7) >= dayCtx.lastMonth && rStart.slice(0, 7) <= dayCtx.lastMonth;
+      case "thisWeek":
+        return Boolean(rStart) && rEnd >= dayCtx.weekStart && rStart <= dayCtx.weekEnd;
+      case "between": {
         if (!rStart) return false;
-        const lo2 = String(b);
-        const hi2 = String(endVal || b);
-        return rEnd >= lo2 && rStart <= hi2;
+        const endVal = resolveRelativeDay(stringifyValue(f.valueEnd).toLowerCase(), dayCtx.today, dayCtx.tomorrow, dayCtx.yesterday);
+        return rEnd >= target && rStart <= (endVal || target);
       }
-      const n = Number(raw);
-      const lo = Number(b);
-      const hi = Number(endVal);
-      return Number.isFinite(n) && Number.isFinite(lo) && Number.isFinite(hi) && n >= lo && n <= hi;
     }
+    if (isEmptyValue(target)) return true;
+    switch (f.op) {
+      case "eq":
+        return Boolean(rStart) && target >= rStart && target <= rEnd;
+      case "neq":
+        return !rStart || target < rStart || target > rEnd;
+      case "gt":
+        return Boolean(rStart) && rStart > target;
+      case "gte":
+        return Boolean(rStart) && rEnd >= target;
+      case "lt":
+        return Boolean(rStart) && rStart < target;
+      case "lte":
+        return Boolean(rStart) && rStart <= target;
+      case "contains":
+        return rStart.includes(target) || rEnd.includes(target);
+      case "excludes":
+        return !rStart.includes(target) && !rEnd.includes(target);
+      default:
+        return true;
+    }
+  }
+  if (f.op === "between") {
+    if (isEmptyValue(raw)) return false;
+    const n = Number(raw);
+    const lo = Number(b);
+    const hi = Number(stringifyValue(f.valueEnd).toLowerCase());
+    return Number.isFinite(n) && Number.isFinite(lo) && Number.isFinite(hi) && n >= lo && n <= hi;
   }
   if (isEmptyValue(b)) return true;
   if (!isEmptyValue(raw) && (c.type === "number" || typeof raw === "number")) {
@@ -1065,7 +1075,7 @@ function groupRows(doc, rows, c, evaluator, showEmpty = false) {
     const keys = isEmptyValue(v) ? [""] : Array.isArray(v) ? v : [v];
     for (let j = 0; j < keys.length; j++) {
       let k = stringifyValue(keys[j]);
-      if (isDate) k = k.slice(0, 10);
+      if (isDate) k = c.type === "date" ? extractDayRange(keys[j])[0].slice(0, 10) : k ? localDayKey(new Date(k)) : "";
       let bucket = groups.get(k);
       if (!bucket) {
         bucket = [];
@@ -1126,11 +1136,16 @@ var QuerySession = class {
     __name(this, "QuerySession");
   }
   latestToken = 0;
+  pendingTimer = null;
   nextToken() {
     return ++this.latestToken;
   }
   cancel() {
     this.latestToken++;
+    if (this.pendingTimer !== null) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
+    }
   }
   isCurrent(token) {
     return token === this.latestToken;
@@ -1145,6 +1160,10 @@ var QuerySession = class {
     return { token, rows, stale: token !== this.latestToken };
   }
   runDebounced(delayMs, exec) {
+    if (this.pendingTimer !== null) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
+    }
     const token = this.nextToken();
     if (delayMs <= 0) {
       queueMicrotask(() => {
@@ -1152,7 +1171,8 @@ var QuerySession = class {
       });
       return token;
     }
-    setTimeout(() => {
+    this.pendingTimer = setTimeout(() => {
+      this.pendingTimer = null;
       if (token === this.latestToken) exec(token, () => token !== this.latestToken);
     }, delayMs);
     return token;
