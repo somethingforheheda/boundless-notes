@@ -729,6 +729,14 @@ impl Store {
         Ok(con)
     }
 
+    /// Stable workspace identifier tied to this store's canonical SQLite path
+    /// (does not change when the user renames the workspace title).
+    pub fn workspace_id(&self) -> String {
+        let canonical = fs::canonicalize(&self.db_path).unwrap_or_else(|_| self.db_path.clone());
+        let hash = Sha256::digest(canonical.to_string_lossy().as_bytes());
+        format!("ws_{}", &hex::encode(hash)[..16])
+    }
+
     fn warm_head_cache(&self) -> Result<(), StoreError> {
         // Fail closed: invalidate cache BEFORE attempting disk reload so no caller
         // can observe stale memory if reload fails partway through.

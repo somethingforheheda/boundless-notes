@@ -2,16 +2,24 @@
 
 //! Two-Phase Immutable AI Proposal Boundary (`boundless-ai-narrow-v2`).
 //!
-//! Security & consistency invariants:
+//! Security, consistency & memory invariants:
 //! 1. When AI is disabled (`ai_url == None`), zero Python process is started or required.
-//! 2. Phase 1 (`POST /api/ai/propose`): Core projects ONLY the caller-authorized `scope_page_ids`,
-//!    calls the AI sidecar ONCE, validates all returned page patches stay strictly inside scope,
-//!    snapshots the exact base pages + immutable patches + actor + workspace + base_rev under a
-//!    random `proposal_id`, and returns a preview without writing to SQLite.
-//! 3. Phase 2 (`POST /api/ai/proposals/{id}/apply`): Core NEVER re-invokes the AI model. It loads
-//!    the exact immutable proposal, enforces single-use idempotency, re-verifies actor & live scope
-//!    (403 if revoked), runs 3-way block-level conflict detection (409 on same-block conflict;
-//!    clean merge on concurrent edits to different blocks), and commits atomically via CAS.
+//! 2. Caller identity (`VerifiedContext`) is derived ONLY on the server from the verified
+//!    connection or session gate — never from client JSON fields.
+//! 3. Write authorization is delegated to a server-side `ScopeAuthorizer` trait:
+//!    - Personal single-owner mode uses `SingleOwnerAuthorizer` (no multi-user RBAC;
+//!      `scope_page_ids` represents the owner's selected target scope).
+//!    - Future team-mode integration MUST supply a DB-backed `ScopeAuthorizer` enforcing
+//!      real account permissions and revocation at both propose and apply phases.
+//! 4. Phase 1 (`POST /api/ai/propose`): calls the AI sidecar ONCE, validates patches stay
+//!    within authorized & requested scope, snapshots `base_pages` + `proposed_pages` bound
+//!    to `principal`, stable `workspace_id`, and `base_rev`, subject to strict count/byte
+//!    budgets and TTL expiration.
+//! 5. Phase 2 (`POST /api/ai/proposals/{id}/apply`): NEVER re-invokes the AI sidecar.
+//!    Verifies `principal`, stable `workspace_id`, live `ScopeAuthorizer`, runs exact
+//!    3-way block-level merge (preserving deletions, anchor-faithful insertions, and
+//!    rejecting ambiguous reorders/conflicts with atomic 409 across all pages), commits
+//!    via CAS, and immediately frees heavy page payloads leaving only a tiny TTL receipt.
 
 use crate::store::{now_ms, Store, StoreError};
 use rand::RngCore;
@@ -23,14 +31,61 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 pub const PROPOSAL_TTL_MS: i64 = 15 * 60 * 1000;
-const MAX_STORED_PROPOSALS: usize = 256;
+pub const DEFAULT_MAX_PENDING_COUNT: usize = 64;
+pub const DEFAULT_MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_MAX_RECEIPTS: usize = 256;
+
+/// Server-derived caller identity (never accepted from untrusted request JSON).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedContext {
+    pub principal: String,
+    pub auth_channel: String,
+}
+
+impl VerifiedContext {
+    pub fn local_owner() -> Self {
+        Self {
+            principal: "local-owner".into(),
+            auth_channel: "loopback".into(),
+        }
+    }
+
+    pub fn web_session(cookie_digest: &[u8]) -> Self {
+        let prefix = hex::encode(&cookie_digest[..cookie_digest.len().min(8)]);
+        Self {
+            principal: format!("web-owner:{prefix}"),
+            auth_channel: "web-session".into(),
+        }
+    }
+}
+
+/// Server-side authorization hook invoked at BOTH propose and apply phases.
+pub trait ScopeAuthorizer: Send + Sync {
+    fn authorize_write_scope(
+        &self,
+        ctx: &VerifiedContext,
+        requested_page_ids: &[String],
+    ) -> Result<HashSet<String>, StoreError>;
+}
+
+/// Personal single-owner authorizer: allows any authenticated owner session to write
+/// its selected pages. Does NOT implement multi-user RBAC.
+pub struct SingleOwnerAuthorizer;
+
+impl ScopeAuthorizer for SingleOwnerAuthorizer {
+    fn authorize_write_scope(
+        &self,
+        _ctx: &VerifiedContext,
+        requested_page_ids: &[String],
+    ) -> Result<HashSet<String>, StoreError> {
+        Ok(requested_page_ids.iter().cloned().collect())
+    }
+}
 
 #[derive(Deserialize)]
 pub struct AiProposeRequest {
     pub prompt: String,
     pub scope_page_ids: Vec<String>,
-    #[serde(default)]
-    pub actor: Option<String>,
     #[serde(default)]
     pub apply: Option<bool>,
     #[serde(default)]
@@ -39,10 +94,6 @@ pub struct AiProposeRequest {
 
 #[derive(Deserialize, Default)]
 pub struct AiApplyRequest {
-    #[serde(default)]
-    pub actor: Option<String>,
-    #[serde(default)]
-    pub current_scope_page_ids: Option<Vec<String>>,
     #[serde(default)]
     pub label: Option<String>,
 }
@@ -63,10 +114,37 @@ pub struct SidecarProposal {
 }
 
 #[derive(Clone, Debug)]
-pub struct StoredProposal {
+pub struct ProposalLimits {
+    pub max_pending_count: usize,
+    pub max_pending_bytes: usize,
+    pub max_receipts: usize,
+    pub ttl_ms: i64,
+}
+
+impl Default for ProposalLimits {
+    fn default() -> Self {
+        Self {
+            max_pending_count: DEFAULT_MAX_PENDING_COUNT,
+            max_pending_bytes: DEFAULT_MAX_PENDING_BYTES,
+            max_receipts: DEFAULT_MAX_RECEIPTS,
+            ttl_ms: PROPOSAL_TTL_MS,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProposalStoreStats {
+    pub pending_count: usize,
+    pub pending_bytes: usize,
+    pub receipt_count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingProposal {
     pub id: String,
-    pub actor: String,
-    pub workspace_name: String,
+    pub principal: String,
+    pub auth_channel: String,
+    pub workspace_id: String,
     pub base_rev: i64,
     pub created_ms: i64,
     pub expires_ms: i64,
@@ -75,11 +153,29 @@ pub struct StoredProposal {
     pub reply: String,
     pub base_pages: Map<String, Value>,
     pub proposed_pages: Map<String, Value>,
-    pub applied_rev: Option<i64>,
+    pub approx_bytes: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct AppliedReceipt {
+    pub id: String,
+    pub principal: String,
+    pub applied_rev: i64,
+    pub reply: String,
+    pub patched_pages: Vec<String>,
+    pub created_ms: i64,
+    pub expires_ms: i64,
+}
+
+struct ProposalState {
+    pending: HashMap<String, PendingProposal>,
+    pending_bytes: usize,
+    receipts: HashMap<String, AppliedReceipt>,
 }
 
 pub struct ProposalStore {
-    entries: Mutex<HashMap<String, StoredProposal>>,
+    limits: ProposalLimits,
+    state: Mutex<ProposalState>,
     apply_lock: Mutex<()>,
 }
 
@@ -91,37 +187,124 @@ impl Default for ProposalStore {
 
 impl ProposalStore {
     pub fn new() -> Self {
+        Self::with_limits(ProposalLimits::default())
+    }
+
+    pub fn with_limits(limits: ProposalLimits) -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            limits,
+            state: Mutex::new(ProposalState {
+                pending: HashMap::new(),
+                pending_bytes: 0,
+                receipts: HashMap::new(),
+            }),
             apply_lock: Mutex::new(()),
         }
     }
 
-    pub fn insert(&self, proposal: StoredProposal) {
+    pub fn ttl_ms(&self) -> i64 {
+        self.limits.ttl_ms
+    }
+
+    pub fn stats(&self) -> ProposalStoreStats {
+        let st = self.state.lock().unwrap();
+        ProposalStoreStats {
+            pending_count: st.pending.len(),
+            pending_bytes: st.pending_bytes,
+            receipt_count: st.receipts.len(),
+        }
+    }
+
+    /// Reclaim all expired pending proposals AND expired receipts.
+    pub fn sweep_expired(&self, now: i64) {
+        let mut st = self.state.lock().unwrap();
+        Self::sweep_locked(&mut st, now);
+    }
+
+    fn sweep_locked(st: &mut ProposalState, now: i64) {
+        let mut freed = 0usize;
+        st.pending.retain(|_, p| {
+            if p.expires_ms <= now {
+                freed += p.approx_bytes;
+                false
+            } else {
+                true
+            }
+        });
+        st.pending_bytes = st.pending_bytes.saturating_sub(freed);
+        st.receipts.retain(|_, r| r.expires_ms > now);
+    }
+
+    pub fn insert(&self, proposal: PendingProposal) -> Result<(), StoreError> {
+        if proposal.approx_bytes > self.limits.max_pending_bytes {
+            return Err(StoreError::TooLarge(
+                "AI proposal exceeds pending memory budget".into(),
+            ));
+        }
         let now = now_ms();
-        let mut map = self.entries.lock().unwrap();
-        map.retain(|_, p| p.expires_ms > now || p.applied_rev.is_some());
-        if map.len() >= MAX_STORED_PROPOSALS {
-            if let Some(oldest_id) = map
+        let mut st = self.state.lock().unwrap();
+        Self::sweep_locked(&mut st, now);
+
+        while st.pending.len() >= self.limits.max_pending_count
+            || st.pending_bytes + proposal.approx_bytes > self.limits.max_pending_bytes
+        {
+            let Some(oldest_id) = st
+                .pending
                 .values()
                 .min_by_key(|p| p.created_ms)
                 .map(|p| p.id.clone())
-            {
-                map.remove(&oldest_id);
+            else {
+                break;
+            };
+            if let Some(evicted) = st.pending.remove(&oldest_id) {
+                st.pending_bytes = st.pending_bytes.saturating_sub(evicted.approx_bytes);
             }
         }
-        map.insert(proposal.id.clone(), proposal);
+
+        st.pending_bytes += proposal.approx_bytes;
+        st.pending.insert(proposal.id.clone(), proposal);
+        Ok(())
     }
 
-    pub fn get(&self, id: &str) -> Option<StoredProposal> {
-        self.entries.lock().unwrap().get(id).cloned()
+    fn lookup(&self, id: &str, now: i64) -> (Option<PendingProposal>, Option<AppliedReceipt>) {
+        let mut st = self.state.lock().unwrap();
+        Self::sweep_locked(&mut st, now);
+        (st.pending.get(id).cloned(), st.receipts.get(id).cloned())
     }
 
-    fn set_applied_rev(&self, id: &str, rev: i64) {
-        if let Some(entry) = self.entries.lock().unwrap().get_mut(id) {
-            entry.applied_rev = Some(rev);
+    /// Promote a committed proposal to a lightweight receipt and immediately free
+    /// its `base_pages` and `proposed_pages` payloads.
+    fn mark_applied(&self, id: &str, receipt: AppliedReceipt, now: i64) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(removed) = st.pending.remove(id) {
+            st.pending_bytes = st.pending_bytes.saturating_sub(removed.approx_bytes);
         }
+        Self::sweep_locked(&mut st, now);
+        while st.receipts.len() >= self.limits.max_receipts {
+            let Some(oldest_id) = st
+                .receipts
+                .values()
+                .min_by_key(|r| r.created_ms)
+                .map(|r| r.id.clone())
+            else {
+                break;
+            };
+            st.receipts.remove(&oldest_id);
+        }
+        st.receipts.insert(id.to_string(), receipt);
     }
+}
+
+fn estimate_proposal_bytes(
+    reply: &str,
+    base_pages: &Map<String, Value>,
+    proposed_pages: &Map<String, Value>,
+) -> usize {
+    let base_len = serde_json::to_vec(base_pages).map(|v| v.len()).unwrap_or(0);
+    let prop_len = serde_json::to_vec(proposed_pages)
+        .map(|v| v.len())
+        .unwrap_or(0);
+    reply.len() + base_len + prop_len + 256
 }
 
 fn validate_page_patch(pid: &str, page: &Value) -> Result<(), StoreError> {
@@ -185,9 +368,9 @@ fn blocks_by_id(page: &Value) -> (Vec<String>, HashMap<String, Value>) {
     (order, map)
 }
 
-fn summarize_page_diff(base: &Value, proposed: &Value) -> Value {
+pub fn summarize_page_diff(base: &Value, proposed: &Value) -> Value {
     let title_changed = base.get("title") != proposed.get("title");
-    let (_, base_map) = blocks_by_id(base);
+    let (base_ord, base_map) = blocks_by_id(base);
     let (prop_ord, prop_map) = blocks_by_id(proposed);
     let mut modified = Vec::new();
     let mut added = Vec::new();
@@ -199,13 +382,23 @@ fn summarize_page_diff(base: &Value, proposed: &Value) -> Value {
             _ => {}
         }
     }
-    for id in base_map.keys() {
+    for id in &base_ord {
         if !prop_map.contains_key(id) {
             removed.push(id.clone());
         }
     }
+    let common_base: Vec<&String> = base_ord
+        .iter()
+        .filter(|id| prop_map.contains_key(*id))
+        .collect();
+    let common_prop: Vec<&String> = prop_ord
+        .iter()
+        .filter(|id| base_map.contains_key(*id))
+        .collect();
+    let order_changed = common_base != common_prop;
     serde_json::json!({
         "title_changed": title_changed,
+        "order_changed": order_changed,
         "modified_blocks": modified,
         "added_blocks": added,
         "removed_blocks": removed
@@ -219,11 +412,73 @@ pub struct PageConflict {
     pub fields: Vec<String>,
 }
 
+/// Extract maximal contiguous runs of blocks in `include_ids` from `ord`,
+/// anchored to the nearest surviving base blocks on the left and right.
+fn extract_anchored_runs<'a>(
+    ord: &'a [String],
+    surviving_base: &HashSet<&str>,
+    include_ids: &HashSet<&str>,
+) -> Vec<(Option<&'a str>, Option<&'a str>, Vec<String>)> {
+    let mut runs = Vec::new();
+    let mut last_surviving: Option<&'a str> = None;
+    let mut current_run: Vec<String> = Vec::new();
+    let mut run_left: Option<&'a str> = None;
+
+    for id in ord {
+        if surviving_base.contains(id.as_str()) {
+            if !current_run.is_empty() {
+                runs.push((run_left, Some(id.as_str()), std::mem::take(&mut current_run)));
+            }
+            last_surviving = Some(id.as_str());
+        } else if include_ids.contains(id.as_str()) {
+            if current_run.is_empty() {
+                run_left = last_surviving;
+            }
+            current_run.push(id.clone());
+        }
+        // Deleted base blocks are skipped so surviving anchors bind cleanly across deletions.
+    }
+    if !current_run.is_empty() {
+        runs.push((run_left, None, current_run));
+    }
+    runs
+}
+
+/// Resolve an anchor pair `(left_surviving, right_surviving)` to an unambiguous insertion slot
+/// `0..=skeleton.len()`. Returns `None` if a concurrent reorder separated the left and right anchors.
+fn resolve_unambiguous_slot(
+    left: Option<&str>,
+    right: Option<&str>,
+    skel_pos: &HashMap<&str, usize>,
+    skel_len: usize,
+) -> Option<usize> {
+    let left_slot = match left {
+        Some(l) => skel_pos.get(l)? + 1,
+        None => 0,
+    };
+    let right_slot = match right {
+        Some(r) => *skel_pos.get(r)?,
+        None => skel_len,
+    };
+    if left_slot == right_slot {
+        Some(left_slot)
+    } else {
+        None
+    }
+}
+
 /// 3-way merge of a page: `(base, current, proposed) -> Ok((merged_page, was_merged)) | Err(PageConflict)`.
 ///
-/// - If `current == base`, applies `proposed` directly (`was_merged = false`).
-/// - If concurrent edits touched DIFFERENT blocks or fields, cleanly merges both (`was_merged = true`).
-/// - If concurrent edits touched the SAME block or title/field differently, returns `Err(PageConflict)`.
+/// Guarantees:
+/// 1. Surviving block set is computed FIRST by block ID — a block deleted by either side
+///    is NEVER resurrected by the other side's reorder.
+/// 2. Edit-vs-delete or divergent edit-vs-edit on the same block returns `Err(PageConflict)`.
+/// 3. Surviving base blocks merge order cleanly when at most one side reordered (or both
+///    reordered identically); conflicting reorders return `Err(PageConflict { fields: ["block_order"] })`.
+/// 4. Newly inserted blocks from either side are placed using two-sided surviving anchors;
+///    if anchors remain adjacent in the merged skeleton, insertions preserve exact relative
+///    position and contiguous order; if a concurrent reorder split the anchors apart,
+///    returns `Err(PageConflict)` instead of silently moving blocks to the end.
 pub fn merge_page_three_way(
     pid: &str,
     base: &Value,
@@ -290,71 +545,88 @@ pub fn merge_page_three_way(
         }
     }
 
-    // 2. 3-way block-level merge keyed by block id
+    // 2. Step A: Determine surviving block set & content conflicts by block ID
     let (base_ord, base_map) = blocks_by_id(base);
     let (cur_ord, cur_map) = blocks_by_id(current);
     let (prop_ord, prop_map) = blocks_by_id(proposed);
 
-    let mut ai_deleted: HashSet<String> = HashSet::new();
-    let mut ai_modified: HashMap<String, Value> = HashMap::new();
-    let mut ai_added: Vec<String> = Vec::new();
+    let mut surviving_content: HashMap<String, Value> = HashMap::new();
+    let mut surviving_base: HashSet<&str> = HashSet::new();
 
     for bid in &base_ord {
         let bv = &base_map[bid];
         let cv = cur_map.get(bid);
         let pv = prop_map.get(bid);
-        let ai_changed = pv != Some(bv);
-        let cur_changed = cv != Some(bv);
-        if ai_changed && cur_changed && pv != cv {
+        let user_deleted = cv.is_none();
+        let ai_deleted = pv.is_none();
+        let user_modified = cv.is_some_and(|v| v != bv);
+        let ai_modified = pv.is_some_and(|v| v != bv);
+
+        if (user_deleted && ai_modified)
+            || (ai_deleted && user_modified)
+            || (user_modified && ai_modified && cv != pv)
+        {
             conflict_blocks.push(bid.clone());
-        } else if ai_changed {
-            match pv {
-                Some(v) => {
-                    ai_modified.insert(bid.clone(), v.clone());
-                }
-                None => {
-                    ai_deleted.insert(bid.clone());
-                }
-            }
+            continue;
+        }
+
+        if !user_deleted && !ai_deleted {
+            let chosen = if ai_modified {
+                pv.unwrap().clone()
+            } else {
+                cv.unwrap().clone()
+            };
+            surviving_base.insert(bid.as_str());
+            surviving_content.insert(bid.clone(), chosen);
         }
     }
 
-    for bid in &prop_ord {
+    let mut user_only_added: HashSet<&str> = HashSet::new();
+    let mut ai_only_added: HashSet<&str> = HashSet::new();
+    let mut both_added: HashSet<&str> = HashSet::new();
+
+    for bid in &cur_ord {
         if !base_map.contains_key(bid) {
-            if let Some(cv) = cur_map.get(bid) {
-                if Some(cv) != prop_map.get(bid) {
+            if let Some(pv) = prop_map.get(bid) {
+                if cur_map.get(bid) != Some(pv) {
                     conflict_blocks.push(bid.clone());
+                } else {
+                    both_added.insert(bid.as_str());
+                    surviving_content.insert(bid.clone(), pv.clone());
                 }
             } else {
-                ai_added.push(bid.clone());
+                user_only_added.insert(bid.as_str());
+                surviving_content.insert(bid.clone(), cur_map[bid].clone());
             }
         }
     }
+    for bid in &prop_ord {
+        if !base_map.contains_key(bid) && !cur_map.contains_key(bid) {
+            ai_only_added.insert(bid.as_str());
+            surviving_content.insert(bid.clone(), prop_map[bid].clone());
+        }
+    }
 
-    // Check conflicting reorder of surviving common base blocks
-    let common_base: HashSet<&str> = base_ord
-        .iter()
-        .filter(|id| cur_map.contains_key(*id) && prop_map.contains_key(*id))
-        .map(String::as_str)
-        .collect();
+    // 3. Step B: Merge order of surviving base blocks
     let base_seq: Vec<&str> = base_ord
         .iter()
         .map(String::as_str)
-        .filter(|id| common_base.contains(id))
+        .filter(|id| surviving_base.contains(id))
         .collect();
     let cur_seq: Vec<&str> = cur_ord
         .iter()
         .map(String::as_str)
-        .filter(|id| common_base.contains(id))
+        .filter(|id| surviving_base.contains(id))
         .collect();
     let prop_seq: Vec<&str> = prop_ord
         .iter()
         .map(String::as_str)
-        .filter(|id| common_base.contains(id))
+        .filter(|id| surviving_base.contains(id))
         .collect();
+
+    let user_reordered = cur_seq != base_seq;
     let ai_reordered = prop_seq != base_seq;
-    let cur_reordered = cur_seq != base_seq;
-    if ai_reordered && cur_reordered && prop_seq != cur_seq {
+    if user_reordered && ai_reordered && cur_seq != prop_seq {
         conflict_fields.push("block_order".into());
     }
 
@@ -366,80 +638,97 @@ pub fn merge_page_three_way(
         });
     }
 
-    // Build merged block order starting from current (preserving user's new/edited blocks)
-    // or from proposed order if only AI reordered existing blocks.
-    let mut merged_ids: Vec<String> = Vec::with_capacity(cur_ord.len() + ai_added.len());
-    let mut merged_blocks: HashMap<String, Value> = HashMap::new();
+    let skeleton: Vec<&str> = if ai_reordered { prop_seq } else { cur_seq };
+    let skel_pos: HashMap<&str, usize> = skeleton
+        .iter()
+        .enumerate()
+        .map(|(idx, id)| (*id, idx))
+        .collect();
 
-    if ai_reordered && !cur_reordered {
-        // Keep AI's order for base blocks, then insert user-added blocks at their anchor.
-        for bid in &prop_ord {
-            if let Some(v) = ai_modified.get(bid) {
-                merged_ids.push(bid.clone());
-                merged_blocks.insert(bid.clone(), v.clone());
-            } else if let Some(v) = cur_map.get(bid) {
-                merged_ids.push(bid.clone());
-                merged_blocks.insert(bid.clone(), v.clone());
-            } else if let Some(v) = prop_map.get(bid) {
-                merged_ids.push(bid.clone());
-                merged_blocks.insert(bid.clone(), v.clone());
+    // 4. Step C: Anchor & place newly inserted runs from user and AI
+    let mut user_place_set = user_only_added.clone();
+    user_place_set.extend(both_added.iter().copied());
+    let user_runs = extract_anchored_runs(&cur_ord, &surviving_base, &user_place_set);
+    let ai_runs = extract_anchored_runs(&prop_ord, &surviving_base, &ai_only_added);
+
+    let mut slot_runs: Vec<Vec<String>> = vec![Vec::new(); skeleton.len() + 1];
+    let mut order_conflict = false;
+
+    for (left, right, run) in user_runs {
+        match resolve_unambiguous_slot(left, right, &skel_pos, skeleton.len()) {
+            Some(slot) => slot_runs[slot].extend(run),
+            None => {
+                order_conflict = true;
             }
         }
-        for bid in &cur_ord {
-            if !merged_blocks.contains_key(bid) && !ai_deleted.contains(bid) {
-                if let Some(v) = cur_map.get(bid) {
-                    merged_ids.push(bid.clone());
-                    merged_blocks.insert(bid.clone(), v.clone());
-                }
+    }
+    for (left, right, run) in ai_runs {
+        match resolve_unambiguous_slot(left, right, &skel_pos, skeleton.len()) {
+            Some(slot) => slot_runs[slot].extend(run),
+            None => {
+                order_conflict = true;
             }
-        }
-    } else {
-        for bid in &cur_ord {
-            if ai_deleted.contains(bid) {
-                continue;
-            }
-            let val = ai_modified
-                .get(bid)
-                .or_else(|| cur_map.get(bid))
-                .cloned()
-                .unwrap();
-            merged_ids.push(bid.clone());
-            merged_blocks.insert(bid.clone(), val);
-        }
-        // Splice newly added AI blocks near their preceding neighbor in `prop_ord`
-        for bid in &ai_added {
-            let Some(val) = prop_map.get(bid) else {
-                continue;
-            };
-            let prop_idx = prop_ord.iter().position(|x| x == bid).unwrap_or(0);
-            let mut insert_at = merged_ids.len();
-            for prev in prop_ord[..prop_idx].iter().rev() {
-                if let Some(pos) = merged_ids.iter().position(|x| x == prev) {
-                    insert_at = pos + 1;
-                    break;
-                }
-            }
-            if prop_idx == 0 {
-                insert_at = 0;
-            }
-            merged_ids.insert(insert_at, bid.clone());
-            merged_blocks.insert(bid.clone(), val.clone());
         }
     }
 
-    let final_blocks: Vec<Value> = merged_ids
-        .into_iter()
-        .filter_map(|id| merged_blocks.remove(&id))
-        .collect();
+    // If both sides inserted the exact same block ID, also verify AI's slot matches user's slot.
+    if !both_added.is_empty() {
+        let user_both = extract_anchored_runs(&cur_ord, &surviving_base, &both_added);
+        let ai_both = extract_anchored_runs(&prop_ord, &surviving_base, &both_added);
+        let mut user_slots: HashMap<String, Option<usize>> = HashMap::new();
+        for (l, r, run) in user_both {
+            let sl = resolve_unambiguous_slot(l, r, &skel_pos, skeleton.len());
+            for id in run {
+                user_slots.insert(id, sl);
+            }
+        }
+        for (l, r, run) in ai_both {
+            let sl = resolve_unambiguous_slot(l, r, &skel_pos, skeleton.len());
+            for id in run {
+                if sl.is_none() || user_slots.get(&id).copied().flatten() != sl {
+                    order_conflict = true;
+                }
+            }
+        }
+    }
+
+    if order_conflict {
+        return Err(PageConflict {
+            page_id: pid.to_string(),
+            blocks: vec![],
+            fields: vec!["block_order".into()],
+        });
+    }
+
+    // 5. Materialize final ordered blocks
+    let mut final_blocks: Vec<Value> = Vec::with_capacity(surviving_content.len());
+    for (idx, base_id) in skeleton.iter().enumerate() {
+        for added_id in &slot_runs[idx] {
+            if let Some(v) = surviving_content.remove(added_id) {
+                final_blocks.push(v);
+            }
+        }
+        if let Some(v) = surviving_content.remove(*base_id) {
+            final_blocks.push(v);
+        }
+    }
+    for added_id in &slot_runs[skeleton.len()] {
+        if let Some(v) = surviving_content.remove(added_id) {
+            final_blocks.push(v);
+        }
+    }
+
     merged.insert("blocks".into(), Value::Array(final_blocks));
     merged.insert("updated".into(), serde_json::json!(now_ms()));
     Ok((Value::Object(merged), true))
 }
 
-/// Phase 1: Invoke the narrow AI sidecar ONCE and persist an immutable proposal for preview.
+/// Phase 1: Invoke the narrow AI sidecar ONCE and persist an immutable pending proposal.
 pub async fn handle_ai_propose(
     store: &Store,
     proposals: &ProposalStore,
+    authorizer: &dyn ScopeAuthorizer,
+    ctx: &VerifiedContext,
     ai_url: Option<&str>,
     req: AiProposeRequest,
 ) -> Result<(u16, Value), StoreError> {
@@ -465,8 +754,25 @@ pub async fn handle_ai_propose(
         ));
     }
 
-    let Some((base_rev, workspace_name, scoped_pages)) =
-        store.read_scoped_pages(&req.scope_page_ids)?
+    // Server-side write authorization check before exposing pages to AI sidecar
+    let authorized_ids = authorizer.authorize_write_scope(ctx, &req.scope_page_ids)?;
+    let unauthorized: Vec<&String> = req
+        .scope_page_ids
+        .iter()
+        .filter(|pid| !authorized_ids.contains(*pid))
+        .collect();
+    if !unauthorized.is_empty() {
+        return Ok((
+            403,
+            serde_json::json!({
+                "error": "Write permission denied for requested scope",
+                "code": "scope_forbidden",
+                "denied_pages": unauthorized
+            }),
+        ));
+    }
+
+    let Some((base_rev, _ws_name, scoped_pages)) = store.read_scoped_pages(&req.scope_page_ids)?
     else {
         return Err(StoreError::NotFound("Workspace not initialized".into()));
     };
@@ -484,7 +790,7 @@ pub async fn handle_ai_propose(
 
     let proposal = post_to_sidecar(endpoint, &payload).await?;
 
-    // Strict write-scope & schema enforcement: reject ANY patch referencing an out-of-scope page.
+    // Strict write-scope & schema enforcement: reject ANY patch outside granted scope.
     let mut diff_map = Map::new();
     for (target_pid, patch_val) in &proposal.page_patches {
         if !allowed.contains(target_pid) {
@@ -502,14 +808,16 @@ pub async fn handle_ai_propose(
     rand::rngs::OsRng.fill_bytes(&mut id_bytes);
     let proposal_id = format!("prop_{}", hex::encode(id_bytes));
     let created_ms = now_ms();
-    let expires_ms = created_ms + PROPOSAL_TTL_MS;
-    let actor = req.actor.unwrap_or_else(|| "owner".into());
+    let expires_ms = created_ms + proposals.ttl_ms();
+    let workspace_id = store.workspace_id();
     let label = req.label.unwrap_or_else(|| "AI proposal".into());
+    let approx_bytes = estimate_proposal_bytes(&proposal.reply, &scoped_pages, &proposal.page_patches);
 
-    let stored = StoredProposal {
+    let stored = PendingProposal {
         id: proposal_id.clone(),
-        actor: actor.clone(),
-        workspace_name: workspace_name.clone(),
+        principal: ctx.principal.clone(),
+        auth_channel: ctx.auth_channel.clone(),
+        workspace_id: workspace_id.clone(),
         base_rev,
         created_ms,
         expires_ms,
@@ -518,17 +826,18 @@ pub async fn handle_ai_propose(
         reply: proposal.reply.clone(),
         base_pages: scoped_pages,
         proposed_pages: proposal.page_patches.clone(),
-        applied_rev: None,
+        approx_bytes,
     };
-    proposals.insert(stored);
+    proposals.insert(stored)?;
 
     Ok((
         200,
         serde_json::json!({
             "proposal_id": proposal_id,
             "applied": false,
-            "actor": actor,
-            "workspace": workspace_name,
+            "principal": ctx.principal,
+            "auth_channel": ctx.auth_channel,
+            "workspace_id": workspace_id,
             "base_rev": base_rev,
             "expires_at": expires_ms,
             "reply": proposal.reply,
@@ -543,12 +852,41 @@ pub async fn handle_ai_propose(
 pub fn handle_ai_apply(
     store: &Store,
     proposals: &ProposalStore,
+    authorizer: &dyn ScopeAuthorizer,
+    ctx: &VerifiedContext,
     proposal_id: &str,
     req: AiApplyRequest,
 ) -> Result<(u16, Value), StoreError> {
     let _apply_guard = proposals.apply_lock.lock().unwrap();
+    let now = now_ms();
 
-    let Some(prop) = proposals.get(proposal_id) else {
+    let (pending_opt, receipt_opt) = proposals.lookup(proposal_id, now);
+
+    // Idempotent repeat confirmation via lightweight receipt (no page payloads retained!)
+    if let Some(receipt) = receipt_opt {
+        if ctx.principal != receipt.principal {
+            return Ok((
+                403,
+                serde_json::json!({
+                    "error": "Proposal principal mismatch",
+                    "code": "principal_mismatch"
+                }),
+            ));
+        }
+        return Ok((
+            200,
+            serde_json::json!({
+                "applied": true,
+                "already_applied": true,
+                "proposal_id": receipt.id,
+                "rev": receipt.applied_rev,
+                "reply": receipt.reply,
+                "patched_pages": receipt.patched_pages
+            }),
+        ));
+    }
+
+    let Some(prop) = pending_opt else {
         return Ok((
             404,
             serde_json::json!({
@@ -558,33 +896,18 @@ pub fn handle_ai_apply(
         ));
     };
 
-    let caller_actor = req.actor.as_deref().unwrap_or("owner");
-    if caller_actor != prop.actor {
+    if ctx.principal != prop.principal {
         return Ok((
             403,
             serde_json::json!({
-                "error": "Proposal actor mismatch",
-                "code": "actor_mismatch"
+                "error": "Proposal principal mismatch",
+                "code": "principal_mismatch"
             }),
         ));
     }
 
-    // Idempotent repeat confirmation: never apply twice, never self-conflict.
-    if let Some(applied_rev) = prop.applied_rev {
-        return Ok((
-            200,
-            serde_json::json!({
-                "applied": true,
-                "already_applied": true,
-                "proposal_id": prop.id,
-                "rev": applied_rev,
-                "reply": prop.reply,
-                "patched_pages": prop.proposed_pages.keys().collect::<Vec<_>>()
-            }),
-        ));
-    }
-
-    if now_ms() > prop.expires_ms {
+    if now > prop.expires_ms {
+        proposals.sweep_expired(now);
         return Ok((
             410,
             serde_json::json!({
@@ -594,13 +917,25 @@ pub fn handle_ai_apply(
         ));
     }
 
-    // Re-check live caller write scope before committing (supports revocation between propose & apply).
-    if let Some(ref live_scope) = req.current_scope_page_ids {
-        let live_set: HashSet<&str> = live_scope.iter().map(String::as_str).collect();
-        let revoked: Vec<&String> = prop
-            .proposed_pages
-            .keys()
-            .filter(|pid| !live_set.contains(pid.as_str()))
+    let cur_workspace_id = store.workspace_id();
+    if cur_workspace_id != prop.workspace_id {
+        return Ok((
+            409,
+            serde_json::json!({
+                "error": "Workspace identity changed since proposal was created",
+                "code": "workspace_mismatch",
+                "proposal_id": prop.id
+            }),
+        ));
+    }
+
+    // Re-check server-side authorization live at commit time (catches revocation between propose & apply)
+    let target_ids: Vec<String> = prop.proposed_pages.keys().cloned().collect();
+    if !target_ids.is_empty() {
+        let live_authorized = authorizer.authorize_write_scope(ctx, &target_ids)?;
+        let revoked: Vec<&String> = target_ids
+            .iter()
+            .filter(|pid| !live_authorized.contains(*pid))
             .collect();
         if !revoked.is_empty() {
             return Ok((
@@ -616,7 +951,16 @@ pub fn handle_ai_apply(
 
     if prop.proposed_pages.is_empty() {
         let cur_rev = store.current_rev()?;
-        proposals.set_applied_rev(proposal_id, cur_rev);
+        let receipt = AppliedReceipt {
+            id: prop.id.clone(),
+            principal: prop.principal.clone(),
+            applied_rev: cur_rev,
+            reply: prop.reply.clone(),
+            patched_pages: vec![],
+            created_ms: now,
+            expires_ms: now + proposals.ttl_ms(),
+        };
+        proposals.mark_applied(proposal_id, receipt, now);
         return Ok((
             200,
             serde_json::json!({
@@ -631,21 +975,9 @@ pub fn handle_ai_apply(
         ));
     }
 
-    let target_ids: Vec<String> = prop.proposed_pages.keys().cloned().collect();
-    let Some((cur_rev, cur_workspace, cur_pages)) = store.read_scoped_pages(&target_ids)? else {
+    let Some((cur_rev, _ws_name, cur_pages)) = store.read_scoped_pages(&target_ids)? else {
         return Err(StoreError::NotFound("Workspace not initialized".into()));
     };
-
-    if cur_workspace != prop.workspace_name {
-        return Ok((
-            409,
-            serde_json::json!({
-                "error": "Workspace identity changed since proposal was created",
-                "code": "workspace_mismatch",
-                "proposal_id": prop.id
-            }),
-        ));
-    }
 
     let mut final_patches = Map::new();
     let mut conflicts: Vec<PageConflict> = Vec::new();
@@ -676,6 +1008,7 @@ pub fn handle_ai_apply(
         }
     }
 
+    // Atomic across all target pages: if ANY page conflicts, ZERO pages are committed!
     if !conflicts.is_empty() {
         return Ok((
             409,
@@ -694,7 +1027,18 @@ pub fn handle_ai_apply(
         .map_err(|e| StoreError::Internal(e.to_string()))?;
     let label = req.label.as_deref().unwrap_or(&prop.label);
     let new_rev = store.commit_delta_json(cur_rev, &delta_str, label, None)?;
-    proposals.set_applied_rev(proposal_id, new_rev);
+    let patched_pages: Vec<String> = final_patches.keys().cloned().collect();
+
+    let receipt = AppliedReceipt {
+        id: prop.id.clone(),
+        principal: prop.principal.clone(),
+        applied_rev: new_rev,
+        reply: prop.reply.clone(),
+        patched_pages: patched_pages.clone(),
+        created_ms: now,
+        expires_ms: now + proposals.ttl_ms(),
+    };
+    proposals.mark_applied(proposal_id, receipt, now);
 
     Ok((
         200,
@@ -705,7 +1049,7 @@ pub fn handle_ai_apply(
             "rev": new_rev,
             "merged": any_merged,
             "reply": prop.reply,
-            "patched_pages": final_patches.keys().collect::<Vec<_>>()
+            "patched_pages": patched_pages
         }),
     ))
 }
@@ -766,10 +1110,13 @@ async fn post_to_sidecar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Limits;
+    use std::fs;
+    use std::path::PathBuf;
 
-    fn sample_page(title: &str, blocks: Vec<(&str, &str)>) -> Value {
+    fn sample_page(pid: &str, title: &str, blocks: Vec<(&str, &str)>) -> Value {
         serde_json::json!({
-            "id": "p1",
+            "id": pid,
             "title": title,
             "blocks": blocks.into_iter().map(|(id, html)| {
                 serde_json::json!({ "id": id, "type": "text", "html": html })
@@ -777,11 +1124,96 @@ mod tests {
         })
     }
 
+    fn page_seq(ids: &str) -> Value {
+        sample_page(
+            "p",
+            "t",
+            ids.chars().map(|ch| {
+                let s = Box::leak(ch.to_string().into_boxed_str());
+                (s as &str, s as &str)
+            }).collect(),
+        )
+    }
+
+    fn merged_ids(base: &str, user: &str, ai: &str) -> Result<String, PageConflict> {
+        let (out, _) = merge_page_three_way("p", &page_seq(base), &page_seq(user), &page_seq(ai))?;
+        Ok(out["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["id"].as_str().unwrap())
+            .collect())
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let mut r = [0u8; 8];
+        rand::rngs::OsRng.fill_bytes(&mut r);
+        let d = std::env::temp_dir().join(format!("boundless-ai-{tag}-{}", hex::encode(r)));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn three_way_merge_preserves_deletions_reorders_and_anchor_insertions() {
+        // Core cases from peer review: lossless merge + exact order!
+        assert_eq!(merged_ids("ABC", "AC", "CAB").unwrap(), "CA");
+        assert_eq!(merged_ids("ABC", "AXBC", "CAB").unwrap(), "CAXB");
+        assert_eq!(merged_ids("ABC", "AC", "ABXC").unwrap(), "AXC");
+
+        // Reverse direction (user reorders, AI inserts or deletes)
+        assert_eq!(merged_ids("ABC", "CAB", "AXBC").unwrap(), "CAXB");
+        assert_eq!(merged_ids("ABC", "CAB", "AC").unwrap(), "CA");
+
+        // Contiguous multi-block insertions preserve exact internal order
+        assert_eq!(merged_ids("ABC", "AXYBC", "CAB").unwrap(), "CAXYB");
+        assert_eq!(merged_ids("ABC", "CAB", "AXYBC").unwrap(), "CAXYB");
+
+        // Pure reorder shows up in diff summary
+        let diff = summarize_page_diff(&page_seq("ABC"), &page_seq("CAB"));
+        assert_eq!(diff["order_changed"], true);
+        let diff_same = summarize_page_diff(&page_seq("ABC"), &page_seq("ABC"));
+        assert_eq!(diff_same["order_changed"], false);
+    }
+
+    #[test]
+    fn three_way_merge_rejects_ambiguous_reorder_and_delete_vs_edit() {
+        // Conflicting reorders -> 409 block_order
+        let err = merged_ids("ABC", "CBA", "CAB").unwrap_err();
+        assert_eq!(err.fields, vec!["block_order"]);
+
+        // Reorder splits insertion anchors (B and C no longer adjacent) -> 409 block_order
+        let err_split = merged_ids("ABC", "ABXC", "CAB").unwrap_err();
+        assert_eq!(err_split.fields, vec!["block_order"]);
+
+        // Delete vs edit on same block -> 409 block conflict
+        let base = sample_page("p", "t", vec![("A", "a"), ("B", "b"), ("C", "c")]);
+        let user_deleted_b = sample_page("p", "t", vec![("A", "a"), ("C", "c")]);
+        let ai_edited_b = sample_page("p", "t", vec![("A", "a"), ("B", "b-ai"), ("C", "c")]);
+        let err_del_edit =
+            merge_page_three_way("p", &base, &user_deleted_b, &ai_edited_b).unwrap_err();
+        assert_eq!(err_del_edit.blocks, vec!["B"]);
+
+        // Reverse: user edited B, AI deleted B -> 409 block conflict
+        let user_edited_b = sample_page("p", "t", vec![("A", "a"), ("B", "b-user"), ("C", "c")]);
+        let ai_deleted_b = sample_page("p", "t", vec![("A", "a"), ("C", "c")]);
+        let err_edit_del =
+            merge_page_three_way("p", &base, &user_edited_b, &ai_deleted_b).unwrap_err();
+        assert_eq!(err_edit_del.blocks, vec!["B"]);
+    }
+
     #[test]
     fn three_way_merge_preserves_parallel_edits_on_different_blocks() {
-        let base = sample_page("Doc", vec![("b1", "orig 1"), ("b2", "orig 2")]);
-        let current = sample_page("Doc", vec![("b1", "orig 1"), ("b2", "user edited 2"), ("b3", "user added 3")]);
-        let proposed = sample_page("Doc", vec![("b1", "ai edited 1"), ("b2", "orig 2"), ("b4", "ai appended 4")]);
+        let base = sample_page("p1", "Doc", vec![("b1", "orig 1"), ("b2", "orig 2")]);
+        let current = sample_page(
+            "p1",
+            "Doc",
+            vec![("b1", "orig 1"), ("b2", "user edited 2"), ("b3", "user added 3")],
+        );
+        let proposed = sample_page(
+            "p1",
+            "Doc",
+            vec![("b1", "ai edited 1"), ("b2", "orig 2"), ("b4", "ai appended 4")],
+        );
 
         let (merged, was_merged) = merge_page_three_way("p1", &base, &current, &proposed).unwrap();
         assert!(was_merged);
@@ -791,21 +1223,323 @@ mod tests {
         assert_eq!(blocks[0]["html"], "ai edited 1");
         assert_eq!(blocks[1]["id"], "b2");
         assert_eq!(blocks[1]["html"], "user edited 2");
-        assert_eq!(blocks[2]["id"], "b4");
-        assert_eq!(blocks[2]["html"], "ai appended 4");
-        assert_eq!(blocks[3]["id"], "b3");
-        assert_eq!(blocks[3]["html"], "user added 3");
+        assert_eq!(blocks[2]["id"], "b3");
+        assert_eq!(blocks[2]["html"], "user added 3");
+        assert_eq!(blocks[3]["id"], "b4");
+        assert_eq!(blocks[3]["html"], "ai appended 4");
     }
 
     #[test]
-    fn three_way_merge_rejects_same_block_and_title_conflicts() {
-        let base = sample_page("Doc", vec![("b1", "orig 1"), ("b2", "orig 2")]);
-        let current = sample_page("User Title", vec![("b1", "user edit 1"), ("b2", "orig 2")]);
-        let proposed = sample_page("AI Title", vec![("b1", "ai edit 1"), ("b2", "orig 2")]);
+    fn cross_page_proposal_is_atomic_and_survives_reopen() {
+        let dir = fresh_dir("atomic");
+        let limits = Limits {
+            max_document: 64 << 20,
+            max_file: 0,
+        };
+        let store = Store::open(dir.clone(), limits.clone()).unwrap();
+        let init = serde_json::json!({
+            "base": 0,
+            "doc": {
+                "schema": 1, "name": "WS", "home": "p1", "favorites": [],
+                "pages": {
+                    "p1": sample_page("p1", "Page 1", vec![("a1", "orig-p1")]),
+                    "p2": sample_page("p2", "Page 2", vec![("b1", "orig-p2")]),
+                },
+                "dbs": {}
+            }
+        });
+        assert_eq!(store.commit_raw_request(init.to_string().as_bytes()).unwrap(), 1);
 
-        let err = merge_page_three_way("p1", &base, &current, &proposed).unwrap_err();
-        assert_eq!(err.page_id, "p1");
-        assert_eq!(err.blocks, vec!["b1"]);
-        assert_eq!(err.fields, vec!["title"]);
+        let proposals = ProposalStore::new();
+        let ctx = VerifiedContext::local_owner();
+        let mut base_pages = Map::new();
+        base_pages.insert("p1".into(), sample_page("p1", "Page 1", vec![("a1", "orig-p1")]));
+        base_pages.insert("p2".into(), sample_page("p2", "Page 2", vec![("b1", "orig-p2")]));
+        let mut proposed_pages = Map::new();
+        proposed_pages.insert("p1".into(), sample_page("p1", "Page 1", vec![("a1", "ai-p1")]));
+        proposed_pages.insert("p2".into(), sample_page("p2", "Page 2", vec![("b1", "ai-p2")]));
+
+        let now = now_ms();
+        proposals
+            .insert(PendingProposal {
+                id: "prop_xpage".into(),
+                principal: ctx.principal.clone(),
+                auth_channel: ctx.auth_channel.clone(),
+                workspace_id: store.workspace_id(),
+                base_rev: 1,
+                created_ms: now,
+                expires_ms: now + 60_000,
+                label: "xpage".into(),
+                scope_page_ids: vec!["p1".into(), "p2".into()],
+                reply: "update both".into(),
+                base_pages,
+                proposed_pages,
+                approx_bytes: 512,
+            })
+            .unwrap();
+
+        // User concurrently modifies p2's b1 -> p1 is clean, p2 conflicts!
+        let user_delta = serde_json::json!({
+            "pages": { "p2": sample_page("p2", "Page 2", vec![("b1", "user-p2")]) }
+        });
+        assert_eq!(
+            store
+                .commit_delta_json(1, &user_delta.to_string(), "user", None)
+                .unwrap(),
+            2
+        );
+
+        let (code, body) = handle_ai_apply(
+            &store,
+            &proposals,
+            &SingleOwnerAuthorizer,
+            &ctx,
+            "prop_xpage",
+            AiApplyRequest::default(),
+        )
+        .unwrap();
+        assert_eq!(code, 409);
+        assert_eq!(body["code"], "block_conflict");
+
+        // Close and reopen store: NEITHER p1 nor p2 was mutated by the rejected proposal!
+        drop(store);
+        let reopened = Store::open(dir.clone(), limits).unwrap();
+        assert_eq!(reopened.current_rev().unwrap(), 2);
+        let head: Value = serde_json::from_slice(&reopened.read_head_bytes().unwrap()).unwrap();
+        assert_eq!(head["doc"]["pages"]["p1"]["blocks"][0]["html"], "orig-p1");
+        assert_eq!(head["doc"]["pages"]["p2"]["blocks"][0]["html"], "user-p2");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proposal_store_enforces_byte_budget_frees_payload_on_apply_and_reclaims_expired() {
+        let dir = fresh_dir("memcap");
+        let limits = Limits {
+            max_document: 64 << 20,
+            max_file: 0,
+        };
+        let store = Store::open(dir.clone(), limits).unwrap();
+        let big_text = "x".repeat(4000);
+        let p_base = sample_page("p1", "Big", vec![("b1", &big_text)]);
+        let p_ai = sample_page("p1", "Big", vec![("b1", "shrunk")]);
+        let init = serde_json::json!({
+            "base": 0,
+            "doc": { "schema": 1, "name": "WS", "home": "p1", "favorites": [], "pages": { "p1": p_base }, "dbs": {} }
+        });
+        store.commit_raw_request(init.to_string().as_bytes()).unwrap();
+
+        // Tight byte budget: allows ~1 large proposal (5 KiB), rejects oversized (>10 KiB)
+        let proposals = ProposalStore::with_limits(ProposalLimits {
+            max_pending_count: 8,
+            max_pending_bytes: 10_000,
+            max_receipts: 8,
+            ttl_ms: 5_000,
+        });
+        let ctx = VerifiedContext::local_owner();
+        let now = now_ms();
+
+        // Oversized proposal (>10_000 bytes) rejected with 413 TooLarge
+        let mut huge_map = Map::new();
+        huge_map.insert("p1".into(), sample_page("p1", "Huge", vec![("b1", &"z".repeat(12_000))]));
+        let too_big = PendingProposal {
+            id: "prop_huge".into(),
+            principal: ctx.principal.clone(),
+            auth_channel: ctx.auth_channel.clone(),
+            workspace_id: store.workspace_id(),
+            base_rev: 1,
+            created_ms: now,
+            expires_ms: now + 5_000,
+            label: "huge".into(),
+            scope_page_ids: vec!["p1".into()],
+            reply: "huge".into(),
+            base_pages: huge_map.clone(),
+            proposed_pages: huge_map,
+            approx_bytes: 24_000,
+        };
+        assert!(matches!(proposals.insert(too_big), Err(StoreError::TooLarge(_))));
+
+        // Insert two 6 KiB proposals: second evicts first so pending_bytes <= 10_000
+        let make_prop = |id: &str, created: i64| {
+            let mut bm = Map::new();
+            bm.insert("p1".into(), p_base.clone());
+            let mut pm = Map::new();
+            pm.insert("p1".into(), p_ai.clone());
+            PendingProposal {
+                id: id.into(),
+                principal: ctx.principal.clone(),
+                auth_channel: ctx.auth_channel.clone(),
+                workspace_id: store.workspace_id(),
+                base_rev: 1,
+                created_ms: created,
+                expires_ms: created + 5_000,
+                label: id.into(),
+                scope_page_ids: vec!["p1".into()],
+                reply: "ok".into(),
+                base_pages: bm,
+                proposed_pages: pm,
+                approx_bytes: 6_000,
+            }
+        };
+        proposals.insert(make_prop("prop_1", now)).unwrap();
+        assert_eq!(proposals.stats().pending_count, 1);
+        proposals.insert(make_prop("prop_2", now + 1)).unwrap();
+        assert_eq!(proposals.stats().pending_count, 1);
+        assert!(proposals.stats().pending_bytes <= 10_000);
+
+        // Apply prop_2: heavy payload immediately freed (pending_bytes == 0!), tiny receipt stored
+        let (c1, b1) = handle_ai_apply(
+            &store,
+            &proposals,
+            &SingleOwnerAuthorizer,
+            &ctx,
+            "prop_2",
+            AiApplyRequest::default(),
+        )
+        .unwrap();
+        assert_eq!(c1, 200);
+        assert_eq!(b1["applied"], true);
+        assert_eq!(b1["already_applied"], false);
+        assert_eq!(
+            proposals.stats(),
+            ProposalStoreStats {
+                pending_count: 0,
+                pending_bytes: 0,
+                receipt_count: 1,
+            }
+        );
+
+        // Multiple repeat confirmations succeed idempotently from lightweight receipt
+        for _ in 0..3 {
+            let (c2, b2) = handle_ai_apply(
+                &store,
+                &proposals,
+                &SingleOwnerAuthorizer,
+                &ctx,
+                "prop_2",
+                AiApplyRequest::default(),
+            )
+            .unwrap();
+            assert_eq!(c2, 200);
+            assert_eq!(b2["already_applied"], true);
+            assert_eq!(b2["rev"], b1["rev"]);
+        }
+
+        // After TTL passes, sweep_expired reclaims lightweight receipt as well (0 retained!)
+        proposals.sweep_expired(now + 20_000);
+        assert_eq!(
+            proposals.stats(),
+            ProposalStoreStats {
+                pending_count: 0,
+                pending_bytes: 0,
+                receipt_count: 0,
+            }
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn server_side_authorizer_revocation_and_principal_isolation() {
+        struct StatefulAuthorizer {
+            allowed: Mutex<HashMap<String, HashSet<String>>>,
+        }
+        impl ScopeAuthorizer for StatefulAuthorizer {
+            fn authorize_write_scope(
+                &self,
+                ctx: &VerifiedContext,
+                requested_page_ids: &[String],
+            ) -> Result<HashSet<String>, StoreError> {
+                let guard = self.allowed.lock().unwrap();
+                let user_set = guard.get(&ctx.principal);
+                Ok(requested_page_ids
+                    .iter()
+                    .filter(|p| user_set.is_some_and(|s| s.contains(*p)))
+                    .cloned()
+                    .collect())
+            }
+        }
+
+        let dir = fresh_dir("authz");
+        let store = Store::open(
+            dir.clone(),
+            Limits {
+                max_document: 64 << 20,
+                max_file: 0,
+            },
+        )
+        .unwrap();
+        let p_base = sample_page("p1", "Title", vec![("b1", "orig")]);
+        let p_ai = sample_page("p1", "Title", vec![("b1", "ai")]);
+        let init = serde_json::json!({
+            "base": 0,
+            "doc": { "schema": 1, "name": "WS", "home": "p1", "favorites": [], "pages": { "p1": p_base }, "dbs": {} }
+        });
+        store.commit_raw_request(init.to_string().as_bytes()).unwrap();
+
+        let mut map = HashMap::new();
+        map.insert("user:alice".into(), HashSet::from(["p1".to_string()]));
+        let authz = StatefulAuthorizer {
+            allowed: Mutex::new(map),
+        };
+        let alice = VerifiedContext {
+            principal: "user:alice".into(),
+            auth_channel: "team-session".into(),
+        };
+        let bob = VerifiedContext {
+            principal: "user:bob".into(),
+            auth_channel: "team-session".into(),
+        };
+
+        let proposals = ProposalStore::new();
+        let mut bm = Map::new();
+        bm.insert("p1".into(), p_base);
+        let mut pm = Map::new();
+        pm.insert("p1".into(), p_ai);
+        let now = now_ms();
+        proposals
+            .insert(PendingProposal {
+                id: "prop_auth".into(),
+                principal: alice.principal.clone(),
+                auth_channel: alice.auth_channel.clone(),
+                workspace_id: store.workspace_id(),
+                base_rev: 1,
+                created_ms: now,
+                expires_ms: now + 60_000,
+                label: "auth".into(),
+                scope_page_ids: vec!["p1".into()],
+                reply: "ok".into(),
+                base_pages: bm,
+                proposed_pages: pm,
+                approx_bytes: 512,
+            })
+            .unwrap();
+
+        // Cross-account approval (bob attempting to confirm alice's proposal) -> 403
+        let (c_bob, b_bob) = handle_ai_apply(
+            &store,
+            &proposals,
+            &authz,
+            &bob,
+            "prop_auth",
+            AiApplyRequest::default(),
+        )
+        .unwrap();
+        assert_eq!(c_bob, 403);
+        assert_eq!(b_bob["code"], "principal_mismatch");
+
+        // Server-side revocation between propose and apply -> 403 scope_revoked
+        authz.allowed.lock().unwrap().get_mut("user:alice").unwrap().clear();
+        let (c_rev, b_rev) = handle_ai_apply(
+            &store,
+            &proposals,
+            &authz,
+            &alice,
+            "prop_auth",
+            AiApplyRequest::default(),
+        )
+        .unwrap();
+        assert_eq!(c_rev, 403);
+        assert_eq!(b_rev["code"], "scope_revoked");
+        assert_eq!(store.current_rev().unwrap(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

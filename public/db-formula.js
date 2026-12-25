@@ -45,22 +45,62 @@ function asList(v) {
   return Array.isArray(v) ? v : [v];
 }
 __name(asList, "asList");
+var DATE_ONLY_RE = /^\d{4}([-/])\d{1,2}\1\d{1,2}$/;
+var DATE_STRICT_RE = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?:(?:T|\s)(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 function dateOnly(v) {
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  return typeof v === "string" && DATE_ONLY_RE.test(v.trim());
 }
 __name(dateOnly, "dateOnly");
 function dateValue(v) {
   const raw = typeof v === "object" && v !== null && "start" in v ? v.start : v;
-  if (typeof raw === "string") {
-    const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(raw.trim());
-    if (m) {
-      const y = +m[1];
-      const mo = +m[2];
-      const day = +m[3];
-      if (mo < 1 || mo > 12 || day < 1 || day > new Date(y, mo, 0).getDate()) throw Error("\u65E5\u671F\u65E0\u6548");
-    }
+  if (raw instanceof Date) {
+    if (!Number.isFinite(+raw)) throw Error("\u65E5\u671F\u65E0\u6548");
+    return /* @__PURE__ */ new Date(+raw);
   }
-  const d = new Date(dateOnly(raw) ? raw + "T00:00:00" : String(raw));
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) throw Error("\u65E5\u671F\u65E0\u6548");
+    const d2 = new Date(raw);
+    if (!Number.isFinite(+d2)) throw Error("\u65E5\u671F\u65E0\u6548");
+    return d2;
+  }
+  if (typeof raw !== "string") throw Error("\u65E5\u671F\u65E0\u6548");
+  const s = raw.trim();
+  const m = DATE_STRICT_RE.exec(s);
+  if (!m) throw Error("\u65E5\u671F\u65E0\u6548");
+  const y = +m[1];
+  const mo = +m[3];
+  const day = +m[4];
+  if (mo < 1 || mo > 12 || day < 1 || day > new Date(y, mo, 0).getDate()) throw Error("\u65E5\u671F\u65E0\u6548");
+  if (m[5] === void 0) {
+    const d2 = new Date(y, mo - 1, day, 0, 0, 0, 0);
+    d2.setFullYear(y);
+    if (!Number.isFinite(+d2)) throw Error("\u65E5\u671F\u65E0\u6548");
+    return d2;
+  }
+  const hour = +m[5];
+  const minute = +m[6];
+  const second = m[7] !== void 0 ? +m[7] : 0;
+  if (hour > 23 || minute > 59 || second > 59) throw Error("\u65E5\u671F\u65E0\u6548");
+  const frac = m[8] ?? "";
+  const ms = frac ? +frac.slice(0, 3).padEnd(3, "0") : 0;
+  const tz = m[9];
+  if (tz) {
+    let offsetMin = 0;
+    if (tz !== "Z") {
+      const sign = tz[0] === "-" ? -1 : 1;
+      const digits = tz.slice(1).replace(":", "");
+      const th = +digits.slice(0, 2);
+      const tm = +digits.slice(2, 4);
+      if (th > 23 || tm > 59) throw Error("\u65E5\u671F\u65E0\u6548");
+      offsetMin = sign * (th * 60 + tm);
+    }
+    const utcMs = Date.UTC(y, mo - 1, day, hour, minute, second, ms) - offsetMin * 6e4;
+    const d2 = new Date(utcMs);
+    if (!Number.isFinite(+d2)) throw Error("\u65E5\u671F\u65E0\u6548");
+    return d2;
+  }
+  const d = new Date(y, mo - 1, day, hour, minute, second, ms);
+  d.setFullYear(y);
   if (!Number.isFinite(+d)) throw Error("\u65E5\u671F\u65E0\u6548");
   return d;
 }

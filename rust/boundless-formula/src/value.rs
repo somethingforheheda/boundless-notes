@@ -318,28 +318,105 @@ fn measure_value(v: &Value, capacity: &mut i64) -> FResult<()> {
     Ok(())
 }
 
+/// Exact ECMAScript WhiteSpace + LineTerminator set (matches JS `String.prototype.trim`
+/// and `Number(...)` whitespace stripping; notably excludes U+0085 NEL).
+pub fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'
+            | '\u{000A}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+/// Exact IEEE-754 round-to-nearest-even conversion of an unsigned base-2/8/16 integer
+/// string of arbitrary length to `f64` (matching ECMAScript `Number("0x...")` / `0b` / `0o`).
+fn parse_pow2_radix_f64(digits: &str, radix_bits: u32) -> Option<f64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let radix = 1u32 << radix_bits;
+    let mut vals = Vec::with_capacity(digits.len());
+    for ch in digits.chars() {
+        let d = ch.to_digit(radix)?;
+        vals.push(d);
+    }
+    let first_nz = match vals.iter().position(|&d| d != 0) {
+        Some(idx) => idx,
+        None => return Some(0.0),
+    };
+    let slice = &vals[first_nz..];
+    let first_bits = (32 - slice[0].leading_zeros()) as usize;
+    let total_bits = first_bits + (slice.len() - 1) * (radix_bits as usize);
+    if total_bits > 1024 {
+        return Some(f64::INFINITY);
+    }
+
+    let mut sig: u64 = 0;
+    let mut bits_taken: usize = 0;
+    let mut guard = false;
+    let mut sticky = false;
+
+    for (idx, &d) in slice.iter().enumerate() {
+        let width = if idx == 0 { first_bits } else { radix_bits as usize };
+        for shift in (0..width).rev() {
+            let bit = ((d >> shift) & 1) as u64;
+            if bits_taken < 53 {
+                sig = (sig << 1) | bit;
+            } else if bits_taken == 53 {
+                guard = bit == 1;
+            } else if bit == 1 {
+                sticky = true;
+            }
+            bits_taken += 1;
+        }
+    }
+
+    if total_bits <= 53 {
+        return Some(sig as f64);
+    }
+    if guard && (sticky || (sig & 1) == 1) {
+        sig += 1;
+    }
+    let mut exp = (total_bits - 53) as i32;
+    if sig == (1u64 << 53) {
+        sig >>= 1;
+        exp += 1;
+    }
+    let unbiased_exp = exp + 52;
+    if unbiased_exp >= 1024 {
+        return Some(f64::INFINITY);
+    }
+    let biased_exp = (unbiased_exp + 1023) as u64;
+    let mantissa = sig & ((1u64 << 52) - 1);
+    Some(f64::from_bits((biased_exp << 52) | mantissa))
+}
+
 pub fn parse_js_number_str(s: &str) -> Option<f64> {
-    let t = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
+    let t = s.trim_matches(is_js_whitespace);
     if t.is_empty() {
         return Some(0.0);
     }
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        if !hex.is_empty() && !hex.starts_with('+') && !hex.starts_with('-') {
-            return u128::from_str_radix(hex, 16).ok().map(|v| v as f64);
-        }
-        return None;
+        return parse_pow2_radix_f64(hex, 4);
     }
     if let Some(bin) = t.strip_prefix("0b").or_else(|| t.strip_prefix("0B")) {
-        if !bin.is_empty() && !bin.starts_with('+') && !bin.starts_with('-') {
-            return u128::from_str_radix(bin, 2).ok().map(|v| v as f64);
-        }
-        return None;
+        return parse_pow2_radix_f64(bin, 1);
     }
     if let Some(oct) = t.strip_prefix("0o").or_else(|| t.strip_prefix("0O")) {
-        if !oct.is_empty() && !oct.starts_with('+') && !oct.starts_with('-') {
-            return u128::from_str_radix(oct, 8).ok().map(|v| v as f64);
-        }
-        return None;
+        return parse_pow2_radix_f64(oct, 3);
     }
     t.parse::<f64>().ok()
 }
@@ -359,9 +436,8 @@ pub fn format_js_number(n: f64) -> String {
         }
         return raw;
     }
-    if n.fract() == 0.0 && abs < 1e21 {
-        return format!("{}", n as i128);
-    }
+    // Rust stdlib `{n}` uses shortest round-trip decimal formatting (Dragonbox/Grisu3)
+    // without switching to scientific notation, matching ECMAScript Number::toString for 1e-6 <= |n| < 1e21.
     format!("{n}")
 }
 

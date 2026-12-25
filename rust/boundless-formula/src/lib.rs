@@ -151,14 +151,23 @@ mod tests {
         assert_eq!(eval_source(r#"replaceAll("🐱","","x")"#, &resolver, ctx).unwrap(), Value::Str("x🐱x".into()));
         assert_eq!(eval_source(r#"replaceAll("","","x")"#, &resolver, ctx).unwrap(), Value::Str("x".into()));
         assert_eq!(eval_source("trim(\"\u{FEFF}abc\")", &resolver, ctx).unwrap(), Value::Str("abc".into()));
+        assert_eq!(eval_source("trim(\"\u{0085}abc\")", &resolver, ctx).unwrap(), Value::Str("\u{0085}abc".into()));
         assert_eq!(eval_source("format(0.0000001)", &resolver, ctx).unwrap(), Value::Str("1e-7".into()));
         assert_eq!(eval_source("format(1e21)", &resolver, ctx).unwrap(), Value::Str("1e+21".into()));
+        assert_eq!(eval_source("format(1000000000000000100)", &resolver, ctx).unwrap(), Value::Str("1000000000000000100".into()));
+        assert_eq!(eval_source("format(12345678901234567000)", &resolver, ctx).unwrap(), Value::Str("12345678901234567000".into()));
         assert_eq!(eval_source(r#"toNumber("0x10")"#, &resolver, ctx).unwrap(), Value::Number(16.0));
+        assert_eq!(eval_source(r#"toNumber("0x100000000000000000000000000000000")"#, &resolver, ctx).unwrap(), Value::Number(3.402823669209385e38));
         assert_eq!(eval_source(r#"toNumber("0b101")"#, &resolver, ctx).unwrap(), Value::Number(5.0));
         assert_eq!(eval_source(r#"toNumber("0o17")"#, &resolver, ctx).unwrap(), Value::Number(15.0));
         assert!(eval_source(r#"toNumber("1,234")"#, &resolver, ctx).is_err());
         assert!(eval_source(r#"parseDate("2026-02-30")"#, &resolver, ctx).is_err());
+        assert!(eval_source(r#"parseDate("2026-2-30")"#, &resolver, ctx).is_err());
+        assert!(eval_source(r#"parseDate("2026/02/30")"#, &resolver, ctx).is_err());
+        assert!(eval_source(r#"parseDate("2026-02-30T00:00:00Z")"#, &resolver, ctx).is_err());
         assert!(eval_source(r#"parseDate("2025-02-29")"#, &resolver, ctx).is_err());
         assert_eq!(eval_source(r#"parseDate("2024-02-29")"#, &resolver, ctx).unwrap(), Value::Str("2024-02-29".into()));
+        assert_eq!(eval_source(r#"parseDate("2026-2-5")"#, &resolver, ctx).unwrap(), Value::Str("2026-02-05".into()));
+        assert_eq!(eval_source(r#"parseDate("2026/02/28")"#, &resolver, ctx).unwrap(), Value::Str("2026-02-28".into()));
     }
 }

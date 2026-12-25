@@ -289,10 +289,21 @@ test('unified formula edge-case semantics (Unicode codepoints, strict dates, hex
   assert.equal(evalBoth('toNumber("-0x10")').ok, false)
   assert.equal(evalBoth('toNumber("1,234")').ok, false)
 
-  // Strict calendar date validation (no silent rollover)
+  // Strict calendar date validation (no silent rollover across '-' or '/' formats)
   assert.equal(evalBoth('parseDate("2026-02-30")').ok, false)
+  assert.equal(evalBoth('parseDate("2026-2-30")').ok, false)
+  assert.equal(evalBoth('parseDate("2026/02/30")').ok, false)
+  assert.equal(evalBoth('parseDate("2026-02-30T00:00:00Z")').ok, false)
   assert.equal(evalBoth('parseDate("2025-02-29")').ok, false)
   assert.equal(evalBoth('parseDate("2026-04-31")').ok, false)
   assert.deepEqual(evalBoth('parseDate("2024-02-29")'), { ok: true, value: '2024-02-29' })
   assert.deepEqual(evalBoth('parseDate("2026-02-28")'), { ok: true, value: '2026-02-28' })
+  assert.deepEqual(evalBoth('parseDate("2026-2-5")'), { ok: true, value: '2026-02-05' })
+  assert.deepEqual(evalBoth('parseDate("2026/02/28")'), { ok: true, value: '2026-02-28' })
+
+  // Round-trip large integer formatting, big hex literals, and U+0085 NEL preservation
+  assert.deepEqual(evalBoth('format(1000000000000000100)'), { ok: true, value: '1000000000000000100' })
+  assert.deepEqual(evalBoth('format(12345678901234567000)'), { ok: true, value: '12345678901234567000' })
+  assert.deepEqual(evalBoth('toNumber("0x100000000000000000000000000000000")'), { ok: true, value: 3.402823669209385e38 })
+  assert.deepEqual(evalBoth('trim("\u0085abc")'), { ok: true, value: '\u0085abc' })
 })

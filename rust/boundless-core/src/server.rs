@@ -6,8 +6,9 @@
 use crate::access::{extract_cookie_digest, AccessGate, AuthReply};
 use crate::ai_boundary::{
     handle_ai_apply, handle_ai_propose, AiApplyRequest, AiProposeRequest, ProposalStore,
+    ScopeAuthorizer, SingleOwnerAuthorizer, VerifiedContext,
 };
-use crate::store::{Limits, Store, StoreError, PART_BYTES};
+use crate::store::{now_ms, Limits, Store, StoreError, PART_BYTES};
 use crate::tools;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as AxPath, Request, State};
@@ -65,8 +66,19 @@ struct AppState {
     settings_json: Bytes,
     ai_url: Option<String>,
     proposals: Arc<ProposalStore>,
+    authorizer: Arc<dyn ScopeAuthorizer>,
     gate: Option<Arc<AccessGate>>,
     setup: Option<Arc<AccessGate>>,
+}
+
+fn verified_context_from_request(st: &AppState, headers: &HeaderMap) -> Result<VerifiedContext, StoreError> {
+    if st.gate.is_some() {
+        let digest = extract_cookie_digest(headers.get(header::COOKIE).and_then(|v| v.to_str().ok()))
+            .ok_or_else(|| StoreError::BadRequest("Authenticated session required".into()))?;
+        Ok(VerifiedContext::web_session(&digest))
+    } else {
+        Ok(VerifiedContext::local_owner())
+    }
 }
 
 fn is_private_host(host: &str) -> bool {
@@ -775,11 +787,24 @@ async fn post_ai_propose(State(st): State<Arc<AppState>>, headers: HeaderMap, bo
     let Some(ref store) = st.store else {
         return json_val(StatusCode::NOT_FOUND, &serde_json::json!({"error": "Not found"}), &headers, pc);
     };
+    let ctx = match verified_context_from_request(&st, &headers) {
+        Ok(c) => c,
+        Err(e) => return err_resp(e, &headers, pc),
+    };
     let req: AiProposeRequest = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => return err_resp(StoreError::BadRequest("Invalid AI request".into()), &headers, pc),
     };
-    match handle_ai_propose(store, &st.proposals, st.ai_url.as_deref(), req).await {
+    match handle_ai_propose(
+        store,
+        &st.proposals,
+        st.authorizer.as_ref(),
+        &ctx,
+        st.ai_url.as_deref(),
+        req,
+    )
+    .await
+    {
         Ok((code, val)) => json_val(
             StatusCode::from_u16(code).unwrap_or(StatusCode::OK),
             &val,
@@ -803,6 +828,10 @@ async fn post_ai_proposal_apply(
     let Some(ref store) = st.store else {
         return json_val(StatusCode::NOT_FOUND, &serde_json::json!({"error": "Not found"}), &headers, pc);
     };
+    let ctx = match verified_context_from_request(&st, &headers) {
+        Ok(c) => c,
+        Err(e) => return err_resp(e, &headers, pc),
+    };
     let req: AiApplyRequest = if body.is_empty() {
         AiApplyRequest::default()
     } else {
@@ -819,8 +848,16 @@ async fn post_ai_proposal_apply(
     };
     let store_clone = Arc::clone(store);
     let prop_clone = Arc::clone(&st.proposals);
+    let authz_clone = Arc::clone(&st.authorizer);
     let res = tokio::task::spawn_blocking(move || {
-        handle_ai_apply(&store_clone, &prop_clone, &proposal_id, req)
+        handle_ai_apply(
+            &store_clone,
+            &prop_clone,
+            authz_clone.as_ref(),
+            &ctx,
+            &proposal_id,
+            req,
+        )
     })
     .await
     .unwrap_or_else(|e| Err(StoreError::Internal(e.to_string())));
@@ -925,6 +962,16 @@ fn build_settings(cfg: &ServerConfig, authenticated: bool) -> Bytes {
     Bytes::from(serde_json::to_vec(&obj).unwrap())
 }
 
+fn spawn_proposal_sweeper(proposals: Arc<ProposalStore>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            proposals.sweep_expired(now_ms());
+        }
+    });
+}
+
 /// Start Boundless Core embedded inside a desktop host (e.g. Tauri 2.0 on Windows/macOS).
 /// Pass `port: 0` to bind an OS-assigned loopback port (`127.0.0.1:<ephemeral>`).
 pub async fn start_embedded(cfg: ServerConfig) -> Result<EmbeddedHandle, String> {
@@ -937,13 +984,16 @@ pub async fn start_embedded(cfg: ServerConfig) -> Result<EmbeddedHandle, String>
     } else {
         None
     };
+    let proposals = Arc::new(ProposalStore::new());
+    spawn_proposal_sweeper(Arc::clone(&proposals));
     let state = Arc::new(AppState {
         mode: cfg.mode.clone(),
         store,
         web_dir: cfg.web_dir.clone(),
         settings_json: build_settings(&cfg, false),
         ai_url: cfg.ai_url.clone(),
-        proposals: Arc::new(ProposalStore::new()),
+        proposals,
+        authorizer: Arc::new(SingleOwnerAuthorizer),
         gate: None,
         setup: None,
     });
@@ -991,6 +1041,8 @@ pub async fn serve_standalone(cfg: ServerConfig) -> Result<(), String> {
     };
 
     let proposals = Arc::new(ProposalStore::new());
+    spawn_proposal_sweeper(Arc::clone(&proposals));
+    let authorizer: Arc<dyn ScopeAuthorizer> = Arc::new(SingleOwnerAuthorizer);
     let primary_state = Arc::new(AppState {
         mode: cfg.mode.clone(),
         store: store.clone(),
@@ -998,6 +1050,7 @@ pub async fn serve_standalone(cfg: ServerConfig) -> Result<(), String> {
         settings_json: build_settings(&cfg, false),
         ai_url: cfg.ai_url.clone(),
         proposals: Arc::clone(&proposals),
+        authorizer: Arc::clone(&authorizer),
         gate: None,
         setup: access_gate.clone(),
     });
@@ -1020,6 +1073,7 @@ pub async fn serve_standalone(cfg: ServerConfig) -> Result<(), String> {
             settings_json: build_settings(&cfg, true),
             ai_url: cfg.ai_url.clone(),
             proposals: Arc::clone(&proposals),
+            authorizer: Arc::clone(&authorizer),
             gate: Some(gate),
             setup: None,
         });

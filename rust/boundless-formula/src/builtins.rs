@@ -199,7 +199,7 @@ pub fn call_builtin(name: &str, args: &[Value], ctx: RuntimeContext) -> FResult<
         "trim" => Ok(Value::Str(
             arg_or_null(args, 0)
                 .scalar()
-                .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+                .trim_matches(crate::value::is_js_whitespace)
                 .to_string(),
         )),
         "substring" => {

@@ -74,13 +74,28 @@ pub fn iso_week_number(y: i32, m: u32, d: u32) -> i64 {
 }
 
 pub fn is_date_only_str(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[0..4].iter().all(u8::is_ascii_digit)
-        && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..10].iter().all(u8::is_ascii_digit)
+    let t = s.trim();
+    let sep = if t.len() >= 5 {
+        let b = t.as_bytes()[4];
+        if b == b'-' || b == b'/' {
+            b as char
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    };
+    let mut parts = t.split(sep);
+    let (Some(y), Some(m), Some(d), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    y.len() == 4
+        && (1..=2).contains(&m.len())
+        && (1..=2).contains(&d.len())
+        && y.bytes().all(|b| b.is_ascii_digit())
+        && m.bytes().all(|b| b.is_ascii_digit())
+        && d.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl LocalDateTime {
@@ -148,20 +163,41 @@ pub fn parse_date_value(v: &Value, tz_offset_min: i32) -> FResult<LocalDateTime>
 
 pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
     let s = raw.trim();
-    if s.len() < 10 {
+    if s.len() < 8 {
         return Err(FormulaError::runtime("日期无效"));
     }
-    let b = s.as_bytes();
-    if b[4] != b'-' || b[7] != b'-' {
+    let sep_pos = s.find(['T', ' ']);
+    let (date_part, time_part_opt) = match sep_pos {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
+    };
+    let db = date_part.as_bytes();
+    if db.len() < 8 || (db[4] != b'-' && db[4] != b'/') {
         return Err(FormulaError::runtime("日期无效"));
     }
-    let year: i32 = s[0..4].parse().map_err(|_| FormulaError::runtime("日期无效"))?;
-    let month: u32 = s[5..7].parse().map_err(|_| FormulaError::runtime("日期无效"))?;
-    let day: u32 = s[8..10].parse().map_err(|_| FormulaError::runtime("日期无效"))?;
+    let sep = db[4] as char;
+    let mut dparts = date_part.split(sep);
+    let (Some(ys), Some(ms), Some(ds), None) =
+        (dparts.next(), dparts.next(), dparts.next(), dparts.next())
+    else {
+        return Err(FormulaError::runtime("日期无效"));
+    };
+    if ys.len() != 4
+        || !(1..=2).contains(&ms.len())
+        || !(1..=2).contains(&ds.len())
+        || !ys.bytes().all(|b| b.is_ascii_digit())
+        || !ms.bytes().all(|b| b.is_ascii_digit())
+        || !ds.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(FormulaError::runtime("日期无效"));
+    }
+    let year: i32 = ys.parse().map_err(|_| FormulaError::runtime("日期无效"))?;
+    let month: u32 = ms.parse().map_err(|_| FormulaError::runtime("日期无效"))?;
+    let day: u32 = ds.parse().map_err(|_| FormulaError::runtime("日期无效"))?;
     if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
         return Err(FormulaError::runtime("日期无效"));
     }
-    if s.len() == 10 {
+    let Some(time_part) = time_part_opt else {
         return Ok(LocalDateTime {
             year,
             month,
@@ -172,13 +208,8 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
             ms: 0,
             date_only: true,
         });
-    }
-    let rest = &s[10..];
-    if !rest.starts_with('T') && !rest.starts_with(' ') {
-        return Err(FormulaError::runtime("日期无效"));
-    }
-    let time_part = &rest[1..];
-    // Split timezone suffix if present (Z or +HH:MM / -HH:MM)
+    };
+    // Split timezone suffix if present (Z or +HH:MM / -HH:MM / +HHMM / -HHMM)
     let (clock, explicit_tz_min) = if let Some(stripped) = time_part.strip_suffix('Z') {
         (stripped, Some(0i32))
     } else if let Some(pos) = time_part.rfind(['+', '-']) {
@@ -198,6 +229,9 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
         } else {
             return Err(FormulaError::runtime("日期无效"));
         };
+        if !(0..=23).contains(&th) || !(0..=59).contains(&tm) {
+            return Err(FormulaError::runtime("日期无效"));
+        }
         (&time_part[..pos], Some(sign * (th * 60 + tm)))
     } else {
         (time_part, None)
@@ -205,8 +239,10 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
 
     let (hms, ms) = if let Some(dot) = clock.find('.') {
         let frac = &clock[dot + 1..];
+        if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(FormulaError::runtime("日期无效"));
+        }
         let ms_val = match frac.len() {
-            0 => 0,
             1 => frac.parse::<u32>().unwrap_or(0) * 100,
             2 => frac.parse::<u32>().unwrap_or(0) * 10,
             _ => frac[..3].parse::<u32>().unwrap_or(0),
@@ -217,9 +253,30 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
     };
 
     let mut parts = hms.split(':');
-    let hour: u32 = parts.next().and_then(|x| x.parse().ok()).ok_or_else(|| FormulaError::runtime("日期无效"))?;
-    let minute: u32 = parts.next().and_then(|x| x.parse().ok()).ok_or_else(|| FormulaError::runtime("日期无效"))?;
-    let second: u32 = parts.next().map(|x| x.parse().map_err(|_| FormulaError::runtime("日期无效"))).transpose()?.unwrap_or(0);
+    let h_s = parts.next().ok_or_else(|| FormulaError::runtime("日期无效"))?;
+    let m_s = parts.next().ok_or_else(|| FormulaError::runtime("日期无效"))?;
+    let s_opt = parts.next();
+    if parts.next().is_some() {
+        return Err(FormulaError::runtime("日期无效"));
+    }
+    if !(1..=2).contains(&h_s.len())
+        || !(1..=2).contains(&m_s.len())
+        || !h_s.bytes().all(|b| b.is_ascii_digit())
+        || !m_s.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(FormulaError::runtime("日期无效"));
+    }
+    let hour: u32 = h_s.parse().map_err(|_| FormulaError::runtime("日期无效"))?;
+    let minute: u32 = m_s.parse().map_err(|_| FormulaError::runtime("日期无效"))?;
+    let second: u32 = match s_opt {
+        Some(ss) => {
+            if !(1..=2).contains(&ss.len()) || !ss.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(FormulaError::runtime("日期无效"));
+            }
+            ss.parse().map_err(|_| FormulaError::runtime("日期无效"))?
+        }
+        None => 0,
+    };
     if hour > 23 || minute > 59 || second > 59 {
         return Err(FormulaError::runtime("日期无效"));
     }

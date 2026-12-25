@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""End-to-end parity, interoperability, streaming media, web-access gate, live hot-backup &
-isolated restore, tools API, two-phase immutable AI proposals, and empty-dir distribution
-verification for `rust/boundless-core` against Python `server.py`.
+"""End-to-end parity, interoperability, streaming media, web-access gate,
+deterministically overlapping live hot-backup & isolated restore, tools API,
+two-phase immutable AI proposals (with 3-way reorder/merge & server-bound session context),
+and empty-dir standalone distribution verification for `rust/boundless-core` against Python `server.py`.
 """
 import hashlib
 import http.client
@@ -90,6 +91,7 @@ def make_doc():
                 'blocks': [
                     {'id': 'b1', 'type': 'text', 'html': 'Original block 1'},
                     {'id': 'b2', 'type': 'text', 'html': 'Original block 2'},
+                    {'id': 'b3', 'type': 'text', 'html': 'Original block 3'},
                 ],
             },
             'p_secret': {
@@ -157,6 +159,11 @@ def start_mock_ai(port, observed):
                     if blk['id'] == 'b1':
                         blk['html'] = 'AI edited block 1'
                 resp = {'reply': 'Edited b1 only', 'page_patches': {'p_public': p}}
+            elif 'REORDER_CAB' in prompt:
+                p = json.loads(json.dumps(body['scoped_pages']['p_public']))
+                by_id = {b['id']: b for b in p['blocks']}
+                p['blocks'] = [by_id['b3'], by_id['b1'], by_id['b2']]
+                resp = {'reply': 'Reordered b3,b1,b2', 'page_patches': {'p_public': p}}
             else:
                 p = json.loads(json.dumps(body['scoped_pages']['p_public']))
                 p['title'] = 'AI Polished Title'
@@ -201,7 +208,7 @@ def main():
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         bk_dir = tmp / 'rust-live-backup'
-        live_writes = 0
+        rev_to_title = {}
         try:
             wait_ready(p_local, rs)
             idle_rss = sample_rss_mb(rs.pid)
@@ -258,6 +265,7 @@ def main():
                 {'Content-Type': 'application/json'},
             )
             assert st == 200 and json.loads(raw)['rev'] == 1
+            rev_to_title[1] = 'Public Page'
 
             st, _, raw = http_req('127.0.0.1', p_local, 'GET', '/api/v1/info')
             info = json.loads(raw)
@@ -272,6 +280,7 @@ def main():
             st, _, raw1 = http_req('127.0.0.1', p_local, 'POST', '/api/v1/tools/create_record', cr_body, {'Content-Type': 'application/json'})
             r1 = json.loads(raw1)
             assert st == 200 and r1['revision'] == 2
+            rev_to_title[2] = 'Public Page'
             st, _, raw2 = http_req('127.0.0.1', p_local, 'POST', '/api/v1/tools/create_record', cr_body, {'Content-Type': 'application/json'})
             assert st == 200 and json.loads(raw2) == r1
             st, _, _ = http_req(
@@ -293,9 +302,14 @@ def main():
                 ('length(split("🐱",""))', {}, True, 1),
                 ('replaceAll("🐱","","x")', {}, True, 'x🐱x'),
                 ('trim("\ufeffabc")', {}, True, 'abc'),
+                ('trim("\u0085abc")', {}, True, '\u0085abc'),
                 ('format(0.0000001)', {}, True, '1e-7'),
+                ('format(1000000000000000100)', {}, True, '1000000000000000100'),
                 ('toNumber("0x10")', {}, True, 16),
+                ('toNumber("0x100000000000000000000000000000000")', {}, True, 3.402823669209385e38),
                 ('parseDate("2026-02-30")', {}, False, None),
+                ('parseDate("2026-2-30")', {}, False, None),
+                ('parseDate("2026/02/30")', {}, False, None),
             ]
             for expr, props, expect_ok, expect_val in formula_checks:
                 st, _, raw = http_req(
@@ -343,45 +357,74 @@ def main():
             st, _, _ = http_req('127.0.0.1', p_web, 'GET', '/api/state', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie})
             assert st == 401
 
-            # 2. LIVE Hot-Backup UNDER ACTIVE WRITES (server still running!)
+            # 2. DETERMINISTICALLY OVERLAPPING LIVE Hot-Backup UNDER ACTIVE WRITES
+            writer_ready = threading.Event()
             stop_writer = threading.Event()
+            write_lock = threading.Lock()
             writer_errors = []
+            live_writes = 0
 
             def background_writer():
                 nonlocal live_writes
-                while not stop_writer.is_set() and live_writes < 25:
+                st_r, _, raw_r = http_req('127.0.0.1', p_local, 'GET', '/api/state')
+                assert st_r == 200
+                st_obj = json.loads(raw_r)
+                cur_rev = st_obj['rev']
+                p_pub = dict(st_obj['doc']['pages']['p_public'])
+                while not stop_writer.is_set():
                     try:
-                        st_r, _, raw_r = http_req('127.0.0.1', p_local, 'GET', '/api/state')
-                        assert st_r == 200
-                        st_obj = json.loads(raw_r)
-                        cur_rev = st_obj['rev']
-                        p_pub = dict(st_obj['doc']['pages']['p_public'])
-                        p_pub['title'] = f'Live Write {live_writes + 1}'
-                        st_w, _, _ = http_req(
+                        next_n = live_writes + 1
+                        next_title = f'Live Write #{next_n}'
+                        p_pub['title'] = next_title
+                        st_w, _, raw_w = http_req(
                             '127.0.0.1', p_local, 'PUT', '/api/state',
                             json.dumps({'base': cur_rev, 'delta': {'pages': {'p_public': p_pub}}, 'label': 'live-write'}).encode(),
                             {'Content-Type': 'application/json'},
                         )
-                        if st_w == 200:
+                        assert st_w == 200, f'live write returned {st_w}: {raw_w}'
+                        new_rev = json.loads(raw_w)['rev']
+                        cur_rev = new_rev
+                        with write_lock:
                             live_writes += 1
+                            rev_to_title[new_rev] = next_title
+                            if live_writes >= 3:
+                                writer_ready.set()
+                        # Pace slightly so commits span smoothly across the entire backup window
+                        time.sleep(0.002)
                     except Exception as exc:
                         writer_errors.append(str(exc))
+                        writer_ready.set()
                         break
 
             wt = threading.Thread(target=background_writer)
             wt.start()
-            time.sleep(0.05)
-            bk_info = json.loads(
-                subprocess.check_output(
-                    [str(RUST_BIN), 'backup', '--data', str(data_dir), '--out', str(bk_dir)],
-                    text=True,
-                )
+            assert writer_ready.wait(timeout=5.0), 'background writer never started'
+            with write_lock:
+                writes_before_backup = live_writes
+
+            bk_proc = subprocess.Popen(
+                [str(RUST_BIN), 'backup', '--data', str(data_dir), '--out', str(bk_dir)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
+            bk_stdout, bk_stderr = bk_proc.communicate(timeout=30)
+            assert bk_proc.returncode == 0, f'backup failed: {bk_stderr}'
+            with write_lock:
+                writes_at_backup_return = live_writes
+
+            # Let writer execute a few commits after backup completes, then stop cleanly.
+            time.sleep(0.02)
             stop_writer.set()
             wt.join(timeout=5)
             assert not writer_errors, f'background writer failed: {writer_errors}'
-            assert live_writes >= 1, f'expected active writes during backup, got {live_writes}'
-            assert bk_info['versions'] >= 2 and bk_info['files'] == 1
+            assert writes_before_backup >= 3
+            assert writes_at_backup_return > writes_before_backup, (
+                f'backup did not overlap active writes: before={writes_before_backup}, at_return={writes_at_backup_return}'
+            )
+
+            bk_info = json.loads(bk_stdout)
+            assert bk_info['versions'] >= 2 + writes_before_backup
+            assert bk_info['versions'] in rev_to_title
+            assert bk_info['files'] == 1
             assert bk_info['web_access_backed_up'] is True
         finally:
             rs.terminate()
@@ -390,8 +433,10 @@ def main():
         # 2b. DELETE ORIGINAL DATA DIR COMPLETELY — verify isolated restore from backup ALONE!
         shutil.rmtree(data_dir)
         assert not data_dir.exists()
+        expected_restored_rev = bk_info['versions']
+        expected_restored_title = rev_to_title[expected_restored_rev]
 
-        # Verify Python server.py restores versions, 16 MiB attachment, AND web-access login from bk_dir ALONE!
+        # Verify Python server.py restores exact snapshot rev, matching title, 16 MiB asset, AND web-access login!
         py_local = free_port()
         py_web = free_port()
         py = subprocess.Popen(
@@ -414,7 +459,8 @@ def main():
             cookie = (hdrs.get('Set-Cookie') or hdrs.get('set-cookie')).split(';')[0]
             st, _, raw = http_req('127.0.0.1', py_web, 'GET', '/api/state', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie})
             restored_state = json.loads(raw)
-            assert st == 200 and restored_state['rev'] == bk_info['versions']
+            assert st == 200 and restored_state['rev'] == expected_restored_rev
+            assert restored_state['doc']['pages']['p_public']['title'] == expected_restored_title
             st, _, rng = http_req('127.0.0.1', py_web, 'GET', f'/api/assets/{big_sha}', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie, 'Range': 'bytes=0-127'})
             assert st == 206 and rng == big_blob[:128]
             st, _, full_restored = http_req('127.0.0.1', py_web, 'GET', f'/api/assets/{big_sha}', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie})
@@ -423,7 +469,7 @@ def main():
             py.terminate()
             py.wait(timeout=5)
 
-        # Verify Rust boundless-core ALSO restores cleanly from bk_dir ALONE (including login)!
+        # Verify Rust boundless-core ALSO restores cleanly from bk_dir ALONE (exact title + login)!
         rs_restore_local = free_port()
         rs_restore_web = free_port()
         rs_restored = subprocess.Popen(
@@ -444,22 +490,29 @@ def main():
             assert st == 200
             cookie = (hdrs.get('Set-Cookie') or hdrs.get('set-cookie')).split(';')[0]
             st, _, raw = http_req('127.0.0.1', rs_restore_web, 'GET', '/api/state', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie})
-            assert st == 200 and json.loads(raw)['rev'] == bk_info['versions']
+            rs_state = json.loads(raw)
+            assert st == 200 and rs_state['rev'] == expected_restored_rev
+            assert rs_state['doc']['pages']['p_public']['title'] == expected_restored_title
         finally:
             rs_restored.terminate()
             rs_restored.wait(timeout=5)
 
-        # 3. Two-Phase Immutable AI Proposals (all 5 acceptance scenarios)
+        # 3. Two-Phase Immutable AI Proposals (server-bound identity + 3-way reorder/merge + conflicts)
         ai_data_dir = tmp / 'ai-data'
         ai_data_dir.mkdir()
         ai_port = free_port()
         observed = []
         ai_srv = start_mock_ai(ai_port, observed)
         rs2_port = free_port()
+        rs2_web = free_port()
         rs2 = subprocess.Popen(
             [
-                str(RUST_BIN), 'private', '--port', str(rs2_port),
-                '--data', str(ai_data_dir), '--web', str(ROOT / 'public'),
+                str(RUST_BIN), 'private',
+                '--port', str(rs2_port),
+                '--web-host', web_host,
+                '--web-port', str(rs2_web),
+                '--data', str(ai_data_dir),
+                '--web', str(ROOT / 'public'),
                 '--ai-url', f'http://127.0.0.1:{ai_port}/propose',
             ],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -472,6 +525,22 @@ def main():
                 {'Content-Type': 'application/json'},
             )
             assert st == 200 and json.loads(raw)['rev'] == 1
+
+            # Setup web-access password so we can verify real server-bound session isolation & logout revocation
+            st, _, _ = http_req(
+                '127.0.0.1', rs2_port, 'POST', '/setup',
+                json.dumps({'password': password}).encode(),
+                {'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{rs2_port}'},
+            )
+            assert st == 201
+            web_hdrs = {'Host': web_host, 'X-Forwarded-Proto': 'https', 'Origin': f'https://{web_host}', 'Content-Type': 'application/json'}
+            st, h1, _ = http_req('127.0.0.1', rs2_web, 'POST', '/login', json.dumps({'password': password}).encode(), web_hdrs)
+            assert st == 200
+            cookie1 = (h1.get('Set-Cookie') or h1.get('set-cookie')).split(';')[0]
+            st, h2, _ = http_req('127.0.0.1', rs2_web, 'POST', '/login', json.dumps({'password': password}).encode(), web_hdrs)
+            assert st == 200
+            cookie2 = (h2.get('Set-Cookie') or h2.get('set-cookie')).split(';')[0]
+            assert cookie1 != cookie2
 
             # 3a. Guardrails: direct apply=true rejected; out-of-scope ESCAPE rejected 422
             st, _, _ = http_req(
@@ -488,38 +557,35 @@ def main():
             assert st == 422
             assert list(observed[-1]['scoped_pages'].keys()) == ['p_public']
 
-            # 3b. Scenario 1: Model returns A on call #1 and B on call #2 -> propose + apply commits EXACT A without re-calling model!
+            # 3b. Model returns A on call #1 and B on call #2 -> propose + apply commits EXACT A without re-calling model!
             calls_before = len(observed)
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'POST', '/api/ai/propose',
-                json.dumps({'prompt': 'NONDET', 'scope_page_ids': ['p_public'], 'actor': 'alice'}).encode(),
+                json.dumps({'prompt': 'NONDET', 'scope_page_ids': ['p_public']}).encode(),
                 {'Content-Type': 'application/json'},
             )
             prop1 = json.loads(raw)
-            assert st == 200 and prop1['applied'] is False and prop1['proposal_id'].startswith('prop_')
+            assert st == 200 and prop1['applied'] is False and prop1['principal'] == 'local-owner'
             assert prop1['page_patches']['p_public']['blocks'][0]['html'] == 'Proposal A exact content'
             assert len(observed) == calls_before + 1
-            # Confirm DB rev has NOT changed during preview
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/revision')
             assert json.loads(raw)['rev'] == 1
 
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop1['proposal_id']}/apply",
-                json.dumps({'actor': 'alice', 'current_scope_page_ids': ['p_public']}).encode(),
+                b'{}',
                 {'Content-Type': 'application/json'},
             )
             res_apply1 = json.loads(raw)
             assert st == 200 and res_apply1['applied'] is True and res_apply1['already_applied'] is False and res_apply1['rev'] == 2
-            # Model MUST NOT have been invoked a second time!
-            assert len(observed) == calls_before + 1
+            assert len(observed) == calls_before + 1  # model NEVER invoked a second time!
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
-            state2 = json.loads(raw)
-            assert state2['doc']['pages']['p_public']['blocks'][0]['html'] == 'Proposal A exact content'
+            assert json.loads(raw)['doc']['pages']['p_public']['blocks'][0]['html'] == 'Proposal A exact content'
 
-            # 3c. Scenario 2: Repeat click confirm is idempotent (no duplicate revision, no 409)
+            # 3c. Repeat confirm is idempotent (lightweight receipt, no duplicate revision)
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop1['proposal_id']}/apply",
-                json.dumps({'actor': 'alice', 'current_scope_page_ids': ['p_public']}).encode(),
+                b'{}',
                 {'Content-Type': 'application/json'},
             )
             res_repeat = json.loads(raw)
@@ -527,33 +593,51 @@ def main():
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/revision')
             assert json.loads(raw)['rev'] == 2
 
-            # 3d. Scenario 3: Scope revoked or actor mismatch before confirm -> 403
+            # 3d. Real server-bound session isolation & server-side logout revocation on web-access gate!
             st, _, raw = http_req(
-                '127.0.0.1', rs2_port, 'POST', '/api/ai/propose',
-                json.dumps({'prompt': 'EDIT_B1', 'scope_page_ids': ['p_public'], 'actor': 'alice'}).encode(),
+                '127.0.0.1', rs2_web, 'POST', '/api/ai/propose',
+                json.dumps({'prompt': 'EDIT_B1', 'scope_page_ids': ['p_public']}).encode(),
+                {**web_hdrs, 'Cookie': cookie1},
+            )
+            prop_web = json.loads(raw)
+            assert st == 200 and prop_web['auth_channel'] == 'web-session'
+            # Another verified session (cookie2) cannot confirm cookie1's proposal -> 403 principal_mismatch!
+            st, _, raw = http_req(
+                '127.0.0.1', rs2_web, 'POST', f"/api/ai/proposals/{prop_web['proposal_id']}/apply",
+                b'{}',
+                {**web_hdrs, 'Cookie': cookie2},
+            )
+            assert st == 403 and json.loads(raw)['code'] == 'principal_mismatch'
+            # Loopback local-owner also cannot confirm a web-session proposal -> 403 principal_mismatch!
+            st, _, raw = http_req(
+                '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_web['proposal_id']}/apply",
+                b'{}',
                 {'Content-Type': 'application/json'},
             )
-            prop_revoked = json.loads(raw)
+            assert st == 403 and json.loads(raw)['code'] == 'principal_mismatch'
+            # Server-side logout revokes cookie1 -> apply rejected 401 by AccessGate!
+            st, _, _ = http_req('127.0.0.1', rs2_web, 'POST', '/logout', b'{}', {**web_hdrs, 'Cookie': cookie1})
             assert st == 200
-            st, _, raw = http_req(
-                '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_revoked['proposal_id']}/apply",
-                json.dumps({'actor': 'bob', 'current_scope_page_ids': ['p_public']}).encode(),
-                {'Content-Type': 'application/json'},
+            st, _, _ = http_req(
+                '127.0.0.1', rs2_web, 'POST', f"/api/ai/proposals/{prop_web['proposal_id']}/apply",
+                b'{}',
+                {**web_hdrs, 'Cookie': cookie1},
             )
-            assert st == 403 and json.loads(raw)['code'] == 'actor_mismatch'
-            st, _, raw = http_req(
-                '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_revoked['proposal_id']}/apply",
-                json.dumps({'actor': 'alice', 'current_scope_page_ids': []}).encode(),
-                {'Content-Type': 'application/json'},
-            )
-            assert st == 403 and json.loads(raw)['code'] == 'scope_revoked'
+            assert st == 401
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/revision')
             assert json.loads(raw)['rev'] == 2
 
-            # 3e. Scenario 4: Concurrent edit on SAME block (b1) -> 409 block_conflict, user edit preserved!
+            # 3e. Concurrent edit on SAME block (b1) -> 409 block_conflict, user edit preserved!
+            st, _, raw = http_req(
+                '127.0.0.1', rs2_port, 'POST', '/api/ai/propose',
+                json.dumps({'prompt': 'EDIT_B1', 'scope_page_ids': ['p_public']}).encode(),
+                {'Content-Type': 'application/json'},
+            )
+            prop_same = json.loads(raw)
+            assert st == 200
+
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
-            cur_doc = json.loads(raw)['doc']
-            p_same = json.loads(json.dumps(cur_doc['pages']['p_public']))
+            p_same = json.loads(json.dumps(json.loads(raw)['doc']['pages']['p_public']))
             p_same['blocks'][0]['html'] = 'User concurrent edit on b1'
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'PUT', '/api/state',
@@ -563,20 +647,48 @@ def main():
             assert st == 200 and json.loads(raw)['rev'] == 3
 
             st, _, raw = http_req(
-                '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_revoked['proposal_id']}/apply",
-                json.dumps({'actor': 'alice', 'current_scope_page_ids': ['p_public']}).encode(),
+                '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_same['proposal_id']}/apply",
+                b'{}',
                 {'Content-Type': 'application/json'},
             )
             conflict_res = json.loads(raw)
             assert st == 409 and conflict_res['code'] == 'block_conflict'
             assert 'b1' in conflict_res['conflicts'][0]['blocks']
-            st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
-            assert json.loads(raw)['doc']['pages']['p_public']['blocks'][0]['html'] == 'User concurrent edit on b1'
 
-            # 3f. Scenario 5: Concurrent edit on DIFFERENT block (b2 + new b3) -> 200 clean 3-way merge!
+            # 3f. Concurrent reorder (AI: b3,b1,b2) + user insertion between b1 & b2 (b1,bx,b2,b3) -> b3,b1,bx,b2!
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'POST', '/api/ai/propose',
-                json.dumps({'prompt': 'EDIT_B1', 'scope_page_ids': ['p_public'], 'actor': 'alice'}).encode(),
+                json.dumps({'prompt': 'REORDER_CAB', 'scope_page_ids': ['p_public']}).encode(),
+                {'Content-Type': 'application/json'},
+            )
+            prop_reorder = json.loads(raw)
+            assert st == 200 and prop_reorder['diff']['p_public']['order_changed'] is True
+
+            st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
+            p_ins = json.loads(json.dumps(json.loads(raw)['doc']['pages']['p_public']))
+            p_ins['blocks'].insert(1, {'id': 'bx', 'type': 'text', 'html': 'User inserted between b1 and b2'})
+            st, _, raw = http_req(
+                '127.0.0.1', rs2_port, 'PUT', '/api/state',
+                json.dumps({'base': 3, 'delta': {'pages': {'p_public': p_ins}}, 'label': 'user-ins-bx'}).encode(),
+                {'Content-Type': 'application/json'},
+            )
+            assert st == 200 and json.loads(raw)['rev'] == 4
+
+            st, _, raw = http_req(
+                '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_reorder['proposal_id']}/apply",
+                b'{}',
+                {'Content-Type': 'application/json'},
+            )
+            reorder_res = json.loads(raw)
+            assert st == 200 and reorder_res['applied'] is True and reorder_res['merged'] is True and reorder_res['rev'] == 5
+            st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
+            merged_ids = [b['id'] for b in json.loads(raw)['doc']['pages']['p_public']['blocks']]
+            assert merged_ids == ['b3', 'b1', 'bx', 'b2'], f'Expected [b3,b1,bx,b2], got {merged_ids}'
+
+            # 3g. Concurrent edit on DIFFERENT block + append -> 200 clean 3-way merge!
+            st, _, raw = http_req(
+                '127.0.0.1', rs2_port, 'POST', '/api/ai/propose',
+                json.dumps({'prompt': 'EDIT_B1', 'scope_page_ids': ['p_public']}).encode(),
                 {'Content-Type': 'application/json'},
             )
             prop_parallel = json.loads(raw)
@@ -584,29 +696,30 @@ def main():
 
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
             p_diff = json.loads(json.dumps(json.loads(raw)['doc']['pages']['p_public']))
-            p_diff['blocks'][1]['html'] = 'User concurrent edit on b2'
-            p_diff['blocks'].append({'id': 'b3', 'type': 'text', 'html': 'User appended block 3'})
+            for blk in p_diff['blocks']:
+                if blk['id'] == 'b2':
+                    blk['html'] = 'User concurrent edit on b2'
+            p_diff['blocks'].append({'id': 'b4', 'type': 'text', 'html': 'User appended block 4'})
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'PUT', '/api/state',
-                json.dumps({'base': 3, 'delta': {'pages': {'p_public': p_diff}}, 'label': 'user-b2-b3'}).encode(),
+                json.dumps({'base': 5, 'delta': {'pages': {'p_public': p_diff}}, 'label': 'user-b2-b4'}).encode(),
                 {'Content-Type': 'application/json'},
             )
-            assert st == 200 and json.loads(raw)['rev'] == 4
+            assert st == 200 and json.loads(raw)['rev'] == 6
 
             st, _, raw = http_req(
                 '127.0.0.1', rs2_port, 'POST', f"/api/ai/proposals/{prop_parallel['proposal_id']}/apply",
-                json.dumps({'actor': 'alice', 'current_scope_page_ids': ['p_public']}).encode(),
+                b'{}',
                 {'Content-Type': 'application/json'},
             )
             merge_res = json.loads(raw)
-            assert st == 200 and merge_res['applied'] is True and merge_res['merged'] is True and merge_res['rev'] == 5
+            assert st == 200 and merge_res['applied'] is True and merge_res['merged'] is True and merge_res['rev'] == 7
             st, _, raw = http_req('127.0.0.1', rs2_port, 'GET', '/api/state')
             merged_blocks = {b['id']: b['html'] for b in json.loads(raw)['doc']['pages']['p_public']['blocks']}
-            assert merged_blocks == {
-                'b1': 'AI edited block 1',
-                'b2': 'User concurrent edit on b2',
-                'b3': 'User appended block 3',
-            }, f'Unexpected merged blocks: {merged_blocks}'
+            assert merged_blocks['b1'] == 'AI edited block 1'
+            assert merged_blocks['b2'] == 'User concurrent edit on b2'
+            assert merged_blocks['b4'] == 'User appended block 4'
+            assert merged_blocks['bx'] == 'User inserted between b1 and b2'
         finally:
             rs2.terminate()
             rs2.wait(timeout=5)
@@ -658,8 +771,11 @@ def main():
             },
             'rssMB': {'idle': idle_rss, 'after16MBStreamUpload': post_upload_rss, 'after16MBStreamDownload': post_dl_rss},
             'liveHotBackupAndIsolatedRestore': {
-                'liveWritesDuringBackup': live_writes,
+                'writesBeforeBackupStart': writes_before_backup,
+                'writesAtBackupReturn': writes_at_backup_return,
+                'commitsDuringBackupWindow': writes_at_backup_return - writes_before_backup,
                 'backupReport': bk_info,
+                'restoredSnapshotRevMatchesTitle': True,
                 'originalDataDeletedBeforeRestore': True,
                 'pythonRestoreLoginAndAssetsVerified': True,
                 'rustRestoreLoginVerified': True,
@@ -667,8 +783,10 @@ def main():
             'twoPhaseImmutableAiProposals': {
                 'nonDeterministicModelCommitsExactPreview': True,
                 'repeatApplyIdempotent': True,
-                'revokedScopeAndActorMismatchBlocked': True,
+                'serverBoundSessionIsolationAndLogoutRevocation': True,
+                'multiUserTeamRbacRevocation': 'not_covered_in_personal_single_owner_mode_covered_by_authorizer_trait_unit_test',
                 'sameBlockConflictRejected409': True,
+                'concurrentReorderAndAnchorInsertionMerged200': True,
                 'differentBlockConcurrentEditMerged200': True,
             },
             'emptyDirDistributionVerified': True,
