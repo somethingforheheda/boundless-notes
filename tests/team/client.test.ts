@@ -1440,3 +1440,177 @@ test('Iter 10 (Wave 17): UI primitives harden modal focus trap, menu Home/End, p
   const panelsTs = readFileSync('web/panels.ts', 'utf8')
   assert.match(panelsTs, /const el=target instanceof Element\?target:\(target as any\)\?\.parentElement/)
 })
+
+test('Sidebar scroll preservation: renderSidebar captures scrollTop before replaceChildren detaches previous list', async (t) => {
+  const saved: Record<string, any> = {
+    document: globalThis.document,
+    window: globalThis.window,
+    matchMedia: globalThis.matchMedia,
+    localStorage: globalThis.localStorage,
+    location: globalThis.location,
+    Node: globalThis.Node,
+  }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete (globalThis as any)[k]
+      else (globalThis as any)[k] = v
+    }
+  })
+
+  class FakeNode {}
+  ;(globalThis as any).Node = FakeNode
+  function makeEl(tag: string) {
+    const el: any = Object.assign(new FakeNode(), {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      style: { setProperty() {} },
+      attributes: {} as Record<string, string>,
+      children: [] as any[],
+      scrollTop: 0,
+      setAttribute(k: string, v: string) {
+        this.attributes[k] = String(v)
+        if (k === 'class') this.className = String(v)
+        if (k.startsWith('data-')) {
+          const prop = k.slice(5).replace(/-([a-z])/g, (_: string, c: string) => c.toUpperCase())
+          this.dataset[prop] = String(v)
+        }
+      },
+      getAttribute(k: string) { return this.attributes[k] ?? null },
+      removeAttribute(k: string) { delete this.attributes[k] },
+      hasAttribute(k: string) { return k in this.attributes },
+      toggleAttribute(k: string, force?: boolean) {
+        if (force === false) delete this.attributes[k]
+        else this.attributes[k] = ''
+      },
+      classList: {
+        add() {},
+        remove() {},
+        toggle() {},
+        contains() { return false },
+      },
+      append(...nodes: any[]) {
+        for (const n of nodes.flat(Infinity)) {
+          if (n == null || n === false) continue
+          if (typeof n === 'object') n.parentElement = el
+          this.children.push(n)
+        }
+      },
+      replaceChildren(...nodes: any[]) {
+        // Simulate real browser behavior: detaching an element resets its scrollTop to 0!
+        for (const child of this.children) {
+          if (child && typeof child === 'object') {
+            child.parentElement = null
+            child.scrollTop = 0
+          }
+        }
+        this.children = []
+        this.append(...nodes)
+      },
+      querySelector(sel: string): any {
+        const cls = sel.startsWith('.') ? sel.slice(1) : null
+        for (const child of this.children) {
+          if (!child || typeof child !== 'object') continue
+          if (cls && String(child.className || '').split(/\s+/).includes(cls)) return child
+          const hit = child.querySelector?.(sel)
+          if (hit) return hit
+        }
+        return null
+      },
+      querySelectorAll() { return [] },
+      getClientRects() { return [] },
+      addEventListener() {},
+      removeEventListener() {},
+    })
+    return el
+  }
+
+  const sidebarRoot = makeEl('aside')
+  const docEl = makeEl('html')
+  ;(globalThis as any).localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
+  ;(globalThis as any).matchMedia = () => ({ matches: false })
+  ;(globalThis as any).location = { origin: 'http://localhost', pathname: '/', hash: '', href: 'http://localhost/' }
+  ;(globalThis as any).window = globalThis
+  ;(globalThis as any).document = {
+    hidden: false,
+    documentElement: docEl,
+    body: makeEl('body'),
+    createElement: (tag: string) => makeEl(tag),
+    createElementNS: (_ns: string, tag: string) => makeEl(tag),
+    createTextNode: (text: string) => Object.assign(new FakeNode(), { nodeType: 3, textContent: text }),
+    querySelector: (sel: string) => (sel === '#sidebar' ? sidebarRoot : null),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  }
+
+  const { S } = await import('../../public/state.js')
+  const { renderSidebar } = await import('../../public/navigation.js')
+
+  const savedDoc = S.doc
+  const savedTeam = S.team
+  const savedPageId = S.pageId
+  t.after(() => {
+    S.doc = savedDoc
+    S.team = savedTeam
+    S.pageId = savedPageId
+  })
+
+  S.doc = {
+    version: 1,
+    workspace: 'Test',
+    home: 'p1',
+    favorites: [],
+    pages: {
+      p1: { id: 'p1', title: 'Page 1', parent: null, blocks: [], order: 0 },
+      p2: { id: 'p2', title: 'Page 2', parent: null, blocks: [], order: 1 },
+    },
+    dbs: {},
+  }
+  S.pageId = 'p1'
+
+  let activeTab = 'home'
+  S.team = {
+    public: false,
+    info: { areas: { p1: 'private', p2: 'private' }, canCreate: true },
+    workspaceButton: () => makeEl('button'),
+    profileButton: () => makeEl('button'),
+    sidebar: () => {
+      const list = makeEl('div')
+      list.className = 'side-list bl-side-list'
+      list.dataset.tab = activeTab
+      return { list, tabs: makeEl('div') }
+    },
+  }
+
+  // Initial render on 'home' tab
+  renderSidebar()
+  const firstList = sidebarRoot.querySelector('.side-list')
+  assert.ok(firstList)
+  firstList.scrollTop = 380
+
+  // Clicking another page re-renders sidebar on the same tab -> must keep scrollTop = 380
+  S.pageId = 'p2'
+  renderSidebar()
+  const secondList = sidebarRoot.querySelector('.side-list')
+  assert.ok(secondList)
+  assert.notEqual(secondList, firstList)
+  assert.equal(firstList.scrollTop, 0) // detached list was zeroed by browser
+  assert.equal(secondList.scrollTop, 380)
+
+  // Switching to another tab ('chat') -> must reset scrollTop to 0
+  activeTab = 'chat'
+  renderSidebar()
+  const chatList = sidebarRoot.querySelector('.side-list')
+  assert.equal(chatList.scrollTop, 0)
+
+  // Standalone mode (no S.team, undefined dataset.tab) also preserves scrollTop
+  S.team = null
+  renderSidebar()
+  const localFirst = sidebarRoot.querySelector('.side-list')
+  localFirst.scrollTop = 240
+  renderSidebar()
+  const localSecond = sidebarRoot.querySelector('.side-list')
+  assert.equal(localFirst.scrollTop, 0)
+  assert.equal(localSecond.scrollTop, 240)
+})

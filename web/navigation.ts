@@ -505,6 +505,7 @@ export function sidebarClosed(value,instant=false){
 export function renderSidebar(){
   const root=$('#sidebar'),previous=$('.side-list',root)
   if(S.team?.public){root.replaceChildren();return}
+  const prevTab=previous?.dataset.tab,prevScroll=previous?.scrollTop||0
   const oldRows=positions(root,'.side-page','motionId')
   const size=div('sidebar-resize')
   size.onpointerdown=e=>{
@@ -537,7 +538,7 @@ export function renderSidebar(){
         ?S.team.profileButton()
         :btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size].filter(Boolean))
-  if(previous?.dataset.tab===list.dataset.tab)list.scrollTop=previous?.scrollTop||0
+  if(previous&&prevTab===list.dataset.tab)list.scrollTop=prevScroll
   reorder(oldRows,root,'.side-page','motionId',245)
 }
 export function topActions(p){

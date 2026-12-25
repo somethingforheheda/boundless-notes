@@ -680,6 +680,7 @@ function renderSidebar() {
     root.replaceChildren();
     return;
   }
+  const prevTab = previous?.dataset.tab, prevScroll = previous?.scrollTop || 0;
   const oldRows = positions(root, ".side-page", "motionId");
   const size = div("sidebar-resize");
   size.onpointerdown = (e) => {
@@ -724,7 +725,7 @@ function renderSidebar() {
     ),
     size
   ].filter(Boolean));
-  if (previous?.dataset.tab === list.dataset.tab) list.scrollTop = previous?.scrollTop || 0;
+  if (previous && prevTab === list.dataset.tab) list.scrollTop = prevScroll;
   reorder(oldRows, root, ".side-page", "motionId", 245);
 }
 function topActions(p) {
