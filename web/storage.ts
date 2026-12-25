@@ -297,8 +297,12 @@ export function mergeChanges(base,mine,theirs){
       const byId=merge(index(a),index(b),index(c),[...path,'items'])
       const ids=x=>x.map(y=>y.id).filter(id=>has(byId,id))
       const orig=ids(a),local=ids(b),remote=ids(c)
-      const arr=same(orig,local.filter(id=>orig.includes(id)))?remote:local
-      for(const order of [local,remote])for(let i=0;i<order.length;i++){
+      const sharedLocal=local.filter(id=>orig.includes(id))
+      const sharedRemote=remote.filter(id=>orig.includes(id))
+      const localMoved=!same(orig,sharedLocal),remoteMoved=!same(orig,sharedRemote)
+      if(localMoved&&remoteMoved&&!same(sharedLocal,sharedRemote))conflicts.push(path.join('.'))
+      const arr=[...(localMoved?local:remote)]
+      for(const order of localMoved?[remote]:[local])for(let i=0;i<order.length;i++){
         if(arr.includes(order[i]))continue
         const prev=arr.indexOf(order[i-1])
         arr.splice(prev+1,0,order[i])

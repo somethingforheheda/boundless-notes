@@ -14,23 +14,27 @@ export function softUndo(
   )
   for (const id of made) {
     const p = after.pages[id]
+    if (!p) continue
     before.pages[id] = { ...structuredClone(p), trash: stamp }
     if (!p.db || !before.dbs[p.db]) continue
     const db = before.dbs[p.db],
       next = after.dbs[p.db]
     // Record numbers are monotonic. Keep the reserved number and original position.
-    db.seq = Math.max(db.seq, next.seq)
+    db.seq = Math.max(db.seq, next?.seq || 0)
     const key = p.template ? 'templates' : 'order'
-    if (!db[key].includes(id)) db[key].splice(next[key].indexOf(id), 0, id)
+    if (!db[key].includes(id)) {
+      const pos = next?.[key]?.indexOf(id) ?? -1
+      db[key].splice(pos < 0 ? db[key].length : pos, 0, id)
+    }
   }
   for (const id in reverse.dbs) {
     if (reverse.dbs[id] !== null || !stored('dbs', id)) continue
     const db = (before.dbs[id] = structuredClone(after.dbs[id]))
     if (made.has(db.page)) continue
-    const blocks = after.pages[db.page].blocks
+    const blocks = after.pages[db.page]?.blocks || []
     const index = blocks.findIndex((b: Data) => b.db === id && !b.linked)
     db.trash = stamp
-    db.removed = { block: blocks[index], index, rows: [...db.order, ...db.templates] }
+    if (index >= 0) db.removed = { block: blocks[index], index, rows: [...db.order, ...db.templates] }
   }
 }
 // A workspace backup belongs to its source instance. Remap page and database
@@ -50,12 +54,50 @@ export function privateCopy(source: Data, fresh: () => string) {
         /(href=["']#\/|data-ref=["'])([\w-]+)/g,
         (_: string, k: string, id: string) => k + (pids.get(id) ?? 'unavailable'),
       )
+  const colTypes = new Map<string, Map<string, string>>()
+  for (const [id, val] of Object.entries<Data>(source.dbs)) {
+    colTypes.set(dids.get(id)!, new Map((val.columns || []).map((c: Data) => [c.id, c.type])))
+  }
+  const remapRules = (rules: Data[], typesByCol: Map<string, string>): Data[] => {
+    const out: Data[] = []
+    for (const f of rules || []) {
+      if (Array.isArray(f.filters)) {
+        const nested = remapRules(f.filters, typesByCol)
+        if (nested.length) out.push({ ...f, filters: nested })
+        continue
+      }
+      const kind = typesByCol.get(f.col)
+      if (kind === 'person') {
+        if (['empty', 'notEmpty'].includes(f.op)) out.push(f)
+        continue
+      }
+      if (kind === 'relation' && !['empty', 'notEmpty'].includes(f.op)) {
+        if (Array.isArray(f.value)) {
+          const next = list(f.value)
+          if (next.length) out.push({ ...f, value: next })
+        } else if (typeof f.value === 'string' && f.value) {
+          const next = pids.get(f.value)
+          if (next) out.push({ ...f, value: next })
+        }
+        continue
+      }
+      out.push(f)
+    }
+    return out
+  }
   const remap = (block: Data) => {
     delete block.agentId
     if (block.type === 'table') block.cells = block.cells.map((row: string[]) => row.map(html))
     if (block.page) block.page = pids.get(block.page)
     if (block.db) block.db = dids.get(block.db)
     if (block.html) block.html = html(block.html)
+    if (block.type === 'database' && block.db && Array.isArray(block.views)) {
+      const typesByCol = colTypes.get(block.db) || new Map()
+      for (const v of block.views) {
+        if (Array.isArray(v.filters)) v.filters = remapRules(v.filters, typesByCol)
+        if (Array.isArray(v.colors)) v.colors = remapRules(v.colors, typesByCol)
+      }
+    }
     return !((['page', 'link'].includes(block.type) && !block.page) || (block.type === 'database' && !block.db))
   }
   for (const [id, val] of Object.entries<Data>(source.dbs)) {
@@ -67,7 +109,14 @@ export function privateCopy(source: Data, fresh: () => string) {
     d.templates = list(d.templates)
     if (d.default) d.default = pids.get(d.default)
     for (const col of d.columns) {
-      if (col.target) col.target = dids.get(col.target)
+      if (col.target) {
+        const nextTarget = dids.get(col.target)
+        if (nextTarget) col.target = nextTarget
+        else {
+          delete col.target
+          delete col.mirror
+        }
+      }
     }
     if (d.removed) {
       if (d.removed.block) remap(d.removed.block)

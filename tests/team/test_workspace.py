@@ -322,3 +322,32 @@ def test_mcp_nested_delete_preview_commit_and_recover(server):
     assert after["doc"]["pages"][child["id"]]["trash"]
     assert after["doc"]["pages"][pid]["blocks"] == [page["blocks"][0], page["blocks"][-1]]
     assert post(c, "history", page=pid, rev=before["rev"])["history"]["blocks"] == page["blocks"]
+
+
+def test_iter6_nested_span_merge_revise_and_safe_view_chart_value():
+    from team.rich import concurrent, revise
+    from team.workspace import safe_view
+
+    base = '<span data-mark="red" class="color-red fg-mark">外层 <span data-mark="yellow" class="color-yellow bg-mark">内层</span> 后半段</span>'
+    local = '<span data-mark="red" class="color-red fg-mark">外层A <span data-mark="yellow" class="color-yellow bg-mark">内层</span> 后半段</span>'
+    remote = '<span data-mark="red" class="color-red fg-mark">外层 <span data-mark="yellow" class="color-yellow bg-mark">内层</span> 后半段B</span>'
+    merged = concurrent(base, local, remote)
+    assert '外层A ' in merged
+    assert '后半段B</span>' in merged
+    assert merged.count('color-red fg-mark') >= 2
+    assert 'color-yellow bg-mark' in merged
+
+    revised = revise(base, [("内层", "新内层")])
+    assert 'color-red fg-mark' in revised
+    assert 'color-yellow bg-mark' in revised
+    assert '后半段</span>' in revised
+
+    cross = revise(base, [("外层 内层", "合并词")])
+    assert cross.startswith('<span') and 'color-red fg-mark' in cross
+    assert '合并词' in cross and '后半段' in cross
+
+    view = {"id": "v1", "layout": "chart", "group": "c_pub", "chartValue": "c_secret", "widths": {"c_secret": 120}}
+    safe_view(view, {"c_secret"})
+    assert "chartValue" not in view
+    assert view["group"] == "c_pub"
+    assert view["widths"] == {}

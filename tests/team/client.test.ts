@@ -1282,3 +1282,72 @@ test('Iter 5 (Wave 12): transfer sanitizes filenames, strips BOM on markdown/CSV
   assert.match(transferTs, /if\(!p\.blocks\.length\)p\.blocks=\[block\(\)\]/)
   assert.match(transferTs, /if\(S\.team&&!S\.team\.canNew\(null\)\)/)
 })
+
+test('Iter 6 (Wave 13): privateCopy remaps relation view filters/colors, strips foreign person filters & dangling targets; softUndo guards missing indices/blocks', () => {
+  let seq = 0
+  const src = {
+    home: 'p1',
+    dbs: {
+      d1: {
+        id: 'd1', page: 'p1', order: ['r1'], templates: [], seq: 1,
+        columns: [
+          { id: 'title', type: 'title', name: 'Name', options: [] },
+          { id: 'rel', type: 'relation', name: 'Rel', target: 'd1', options: [] },
+          { id: 'dangling', type: 'relation', name: 'Gone', target: 'd_missing', mirror: 'm1', options: [] },
+          { id: 'per', type: 'person', name: 'Owner', options: [] },
+        ],
+      },
+    },
+    pages: {
+      p1: {
+        id: 'p1', parent: null, title: 'DB', props: {},
+        blocks: [{
+          id: 'b1', type: 'database', db: 'd1',
+          views: [{
+            id: 'v1', layout: 'table',
+            filters: [
+              { col: 'rel', op: 'contains', value: 'r1' },
+              { col: 'per', op: 'contains', value: 'foreign_u1' },
+              { col: 'per', op: 'empty', value: '' },
+              { logic: 'or', filters: [{ col: 'rel', op: 'contains', value: ['r1', 'missing_row'] }] },
+            ],
+            colors: [
+              { col: 'rel', op: 'contains', value: 'r1', color: 'blue' },
+              { col: 'per', op: 'contains', value: 'foreign_u1', color: 'red' },
+            ],
+          }],
+        }],
+      },
+      r1: { id: 'r1', parent: null, db: 'd1', title: 'Row 1', blocks: [], props: { rel: ['r1'], per: ['foreign_u1'] } },
+    },
+  }
+  const copied = privateCopy(src, () => 'cp_' + ++seq)
+  const copiedPage: any = Object.values(copied.pages).find((x: any) => x.title === 'DB')
+  const copiedRow: any = Object.values(copied.pages).find((x: any) => x.title === 'Row 1')
+  const copiedDb: any = Object.values(copied.dbs)[0]
+  const v = copiedPage.blocks[0].views[0]
+  assert.equal(v.filters.length, 3)
+  assert.equal(v.filters[0].value, copiedRow.id)
+  assert.equal(v.filters[1].op, 'empty')
+  assert.deepEqual(v.filters[2].filters[0].value, [copiedRow.id])
+  assert.equal(v.colors.length, 1)
+  assert.equal(v.colors[0].value, copiedRow.id)
+  assert.equal('target' in copiedDb.columns[2], false)
+  assert.equal('mirror' in copiedDb.columns[2], false)
+
+  const after: any = {
+    pages: { p1: { id: 'p1', blocks: [] }, r3: { id: 'r3', db: 'd1', blocks: [], props: {} } },
+    dbs: { d1: { id: 'd1', page: 'p1', order: ['r1', 'r2'], templates: [], seq: 3 } },
+  }
+  const before: any = {
+    pages: { p1: { id: 'p1', blocks: [] } },
+    dbs: { d1: { id: 'd1', page: 'p1', order: ['r1', 'r2'], templates: [], seq: 2 } },
+  }
+  softUndo(after, before, { pages: { r3: null } }, () => true)
+  assert.deepEqual(before.dbs.d1.order, ['r1', 'r2', 'r3'])
+
+  const after2: any = { pages: { p1: { id: 'p1', blocks: [] } }, dbs: { d2: { id: 'd2', page: 'p1', order: [], templates: [] } } }
+  const before2: any = { pages: { p1: { id: 'p1', blocks: [] } }, dbs: {} }
+  softUndo(after2, before2, { dbs: { d2: null } }, () => true)
+  assert.equal(before2.dbs.d2.removed, undefined)
+})

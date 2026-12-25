@@ -37,7 +37,7 @@ class Runs(HTMLParser):
         super().__init__()
         self.content = []
         self.attrs = []
-        self.stack = {}
+        self.stacks = {}
         self.feed(source)
         self.close()
 
@@ -58,14 +58,19 @@ class Runs(HTMLParser):
                 or (k == "style" and re.fullmatch(r"[-a-zA-Z0-9#%(), .:;]+", v) and "url" not in v.lower())
             ):
                 data += " " + k + '="' + escape(v, quote=True) + '"'
-        self.stack[tag] = data or " "
+        self.stacks.setdefault(tag, []).append(data or " ")
 
     def handle_endtag(self, tag):
-        self.stack.pop(tag, None)
+        layers = self.stacks.get(tag)
+        if layers:
+            layers.pop()
+            if not layers:
+                del self.stacks[tag]
 
     def handle_data(self, data):
+        snap = {k: "\x1f".join(v) for k, v in self.stacks.items()}
         self.content.extend(data)
-        self.attrs.extend([self.stack.copy()] * len(data))
+        self.attrs.extend([snap] * len(data))
 
     def runs(self, start, end):
         while start < end:
@@ -77,13 +82,21 @@ class Runs(HTMLParser):
             start = i
 
 
+def _emit_run(out, part, attrs):
+    names = sorted((attrs or {}).keys())
+    for tag in names:
+        for attr in attrs[tag].split("\x1f"):
+            out.append("<" + tag + attr.rstrip() + ">")
+    out.append(escape(part, quote=False).replace("\n", "<br>"))
+    for tag in reversed(names):
+        for _ in attrs[tag].split("\x1f"):
+            out.append("</" + tag + ">")
+
+
 def render(content):
     out = []
     for part, attrs in content.diff():
-        names = sorted((attrs or {}).keys())
-        out.extend("<" + tag + attrs[tag].rstrip() + ">" for tag in names)
-        out.append(escape(part, quote=False).replace("\n", "<br>"))
-        out.extend("</" + tag + ">" for tag in reversed(names))
+        _emit_run(out, part, attrs)
     return "".join(out)
 
 
@@ -236,17 +249,26 @@ def revise(source, edits):
     for start, end, replacement in sorted(swaps, reverse=True):
         need(end <= edge, "多条建议修改了同一处文字，请逐条处理", 409)
         edge = start
-        common = original.attrs[start].copy()
+        common = original.attrs[start].copy() if start < end else {}
         for attrs in original.attrs[start + 1 : end]:
             for k in list(common):
-                if attrs.get(k) != common[k]:
-                    common.pop(k)
+                other = attrs.get(k)
+                if other == common[k]:
+                    continue
+                if isinstance(other, str) and isinstance(common[k], str) and ("\x1f" in common[k] or "\x1f" in other):
+                    shared = []
+                    for x, y in zip(common[k].split("\x1f"), other.split("\x1f")):
+                        if x == y:
+                            shared.append(x)
+                        else:
+                            break
+                    if shared:
+                        common[k] = "\x1f".join(shared)
+                        continue
+                common.pop(k)
         original.content[start:end] = list(replacement)
         original.attrs[start:end] = [common.copy() for _ in replacement]
     result = []
     for chars, attrs in original.runs(0, len(original.content)):
-        names = sorted(attrs.keys())
-        result.extend("<" + tag + attrs[tag].rstrip() + ">" for tag in names)
-        result.append(escape(chars, quote=False).replace("\n", "<br>"))
-        result.extend("</" + tag + ">" for tag in reversed(names))
+        _emit_run(result, chars, attrs)
     return "".join(result)

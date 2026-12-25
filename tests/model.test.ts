@@ -404,3 +404,29 @@ test('Iter 5: normalizeDateText, parseCell date/time/range & parsePersonCell', (
   assert.deepEqual(parsePersonCell('王宁，alice@example.com, Guest, 王宁', people), ['u1', 'u2'])
   assert.deepEqual(parseCell(doc, { type: 'person' }, 'Alice, u1', { people }), ['u2', 'u1'])
 })
+
+test('Iter 6: mergeChanges reports conflicts on opposite concurrent block reorders and preserves one-sided reorder', () => {
+  const base = workspace()
+  const p = newPage('Page', null)
+  const b1 = { id: 'b1', type: 'text', html: 'A' }
+  const b2 = { id: 'b2', type: 'text', html: 'B' }
+  const b3 = { id: 'b3', type: 'text', html: 'C' }
+  p.blocks = [b1, b2, b3]
+  base.pages[p.id] = p
+
+  const mine = clone(base)
+  mine.pages[p.id].blocks = [b2, b1, b3]
+  const theirs = clone(base)
+  theirs.pages[p.id].blocks = [b3, b2, b1]
+  const conflicting = mergeChanges(base, mine, theirs)
+  assert.ok(conflicting.conflicts.some(c => c.endsWith('.blocks')))
+
+  // One-sided reorder + concurrent append on the other side stays conflict-free
+  const onlyRemoteReorder = clone(base)
+  onlyRemoteReorder.pages[p.id].blocks = [b2, b1, b3]
+  const localAppend = clone(base)
+  localAppend.pages[p.id].blocks = [b1, b2, b3, { id: 'b4', type: 'text', html: 'D' }]
+  const clean = mergeChanges(base, localAppend, onlyRemoteReorder)
+  assert.deepEqual(clean.conflicts, [])
+  assert.deepEqual(clean.doc.pages[p.id].blocks.map(b => b.id), ['b2', 'b1', 'b3', 'b4'])
+})

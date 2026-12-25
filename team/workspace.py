@@ -113,7 +113,7 @@ def safe_view(v, blocked):
     for k in ["hidden", "columnOrder"]:
         if k in v:
             v[k] = [i for i in v[k] if i not in blocked]
-    for k in ["group", "date", "freeze", "preview"]:
+    for k in ["group", "date", "freeze", "preview", "chartValue"]:
         if isinstance(v.get(k), str) and v[k] in blocked:
             v.pop(k, None)
 
