@@ -4,7 +4,7 @@ const ease = "cubic-bezier(.2,.78,.22,1)";
 const active = /* @__PURE__ */ new Set(), drivers = /* @__PURE__ */ new Set(), outgoing = /* @__PURE__ */ new Map();
 let reduced = false;
 function moving() {
-  return !reduced && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return !reduced && !document.hidden && !document.documentElement?.hasAttribute?.("data-still") && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 function motionPreference(value) {
   reduced = !!value;

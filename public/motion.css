@@ -93,6 +93,10 @@
   :root:not([data-still]) .record-card:hover .card-preview img{scale:1.025}
 }
 .copied-ok,.copied-ok>.ic{color:#2eb67d!important}
+[data-theme='light'] .copied-ok,[data-theme='light'] .copied-ok>.ic{color:#168a59!important}
+.bl-set-row-control>[role=switch]{background:transparent!important;--press:1;padding-inline:4px}
+.toast-link:hover{background:#ffffff26}
+.toast .icon-btn:hover{color:#fff;background:#ffffff1a}
 .leaving,.leaving *{pointer-events:none!important}
 .surface-moving:is(#main,.peek-panel){overflow:clip;background:var(--bg)}
 .surface-moving.modal{overflow-anchor:none}

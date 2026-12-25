@@ -2089,3 +2089,72 @@ test('Motion craft wave 2: atomic theme swap, AI dock exit/morph geometry, colli
   assert.match(teamCss, /animation: bl-pop-in 0\.165s/)
   assert.match(motionTs, /opacity:\.55,translate:x\+'px '\+y\+'px'\},\{opacity:1,offset:\.45\}/)
 })
+
+test('Button motion craft 10-round suite: tactile physics, asymmetric star, emerald copy check, chevrons, AI FAB/submit, macOS switch, reduced-motion still', async () => {
+  const { readFileSync } = await import('node:fs')
+  const motionCss = readFileSync('public/motion.css', 'utf8')
+  const motionTs = readFileSync('web/motion.ts', 'utf8')
+  const navTs = readFileSync('web/navigation.ts', 'utf8')
+  const editorTs = readFileSync('web/editor.ts', 'utf8')
+  const layoutsTs = readFileSync('web/layouts.ts', 'utf8')
+  const appTs = readFileSync('web/app.ts', 'utf8')
+  const historyTs = readFileSync('web/history.ts', 'utf8')
+  const sidebarCss = readFileSync('client/sidebar.css', 'utf8')
+  const teamCss = readFileSync('client/team.css', 'utf8')
+  const agentCss = readFileSync('client/agent.css', 'utf8')
+  const teamTs = readFileSync('client/team.ts', 'utf8')
+  const widgetsTs = readFileSync('client/widgets.ts', 'utf8')
+  const membersTs = readFileSync('client/members.ts', 'utf8')
+
+  // R1: universal dropdown chevron (excluding disclosure toggles), primary/danger glow, asymmetric star, flashCopied
+  assert.match(motionCss, /:not\(\.section-text,\.group-label,\.toggle-marker\)\[aria-expanded=true\]>\.i-down/)
+  assert.match(motionCss, /\.btn\.primary:not\(:disabled\):hover\{box-shadow:/)
+  assert.match(motionTs, /export function flashCopied/)
+  assert.match(navTs, /const adding=!fav\(p\)/)
+  assert.match(teamTs, /flashCopied\(t\)/)
+
+  // R2: sidebar tab directional glide + staggered section hover buttons + .bl-ai-new hover
+  assert.match(navTs, /prevTab!==list\.dataset\.tab/)
+  assert.match(sidebarCss, /\.bl-ai-new:hover > \.ic/)
+  assert.match(motionCss, /@keyframes side-act-in/)
+
+  // R3: editor page-emoji lift, doc-options/block-handle glide, code language chevron + active wrap + copy check, todo ring
+  assert.match(editorTs, /code-lang/)
+  assert.match(editorTs, /code-copy/)
+  assert.match(motionCss, /\.page-emoji:not\(:disabled\):hover/)
+
+  // R4: format bar active blue pill, skill edit pen slide, AI edit sparkle hover, submenu chevron nudge, slash icon lift
+  assert.match(teamCss, /\.bl-format-row \.icon-btn\.blue/)
+  assert.match(teamCss, /\.bl-format \.bl-ai-edit:hover \.bl-mini-ai/)
+  assert.match(motionCss, /\.submenu-trigger:hover>\.i-right/)
+  assert.match(motionCss, /\.slash-item:hover \.block-type-icon/)
+
+  // R5: cohesive .new-split press & glow + right-anchored .db-search unfurl
+  assert.match(motionCss, /\.new-split:has\(button:not\(:disabled\):active\)/)
+  assert.match(motionTs, /sb\.style\.transformOrigin='right center'/)
+
+  // R6: .open-row slide-in, .card-actions slide-in, .record-card micro-lift, reliable chart pop(target)
+  assert.match(motionCss, /@keyframes open-row-in/)
+  assert.match(layoutsTs, /pop\(target,\[label\(L\('图表类型'/)
+
+  // R7: directional peek stepping with disabled bounds + collision-free inline database collapse
+  assert.match(appTs, /prevBtn\.disabled=idx<=0/)
+  assert.match(motionTs, /dir<0\?-10:10/)
+  assert.match(motionTs, /if\(!expand\)\{[\s\S]*peers\.slice\(0,18\)/)
+
+  // R8: AI FAB float/tilt/glow, welcome mark bounce, composer submit pop/launch & stop pop-in
+  assert.match(teamCss, /\.bl-floating-ai:hover \{[\s\S]*translate: 0 -2px/)
+  assert.match(agentCss, /\.bl-askbox \.bl-compose-actions \.bl-submit:not\(:disabled\):hover > \.ic/)
+
+  // R9: macOS switch knob elongation, modal close rotate, template icon bounce, clip()/share/history flashCopied
+  assert.match(motionCss, /\[role=switch\]:not\(:disabled\):active \.knob\{width:15px\}/)
+  assert.match(motionCss, /:is\(\.modal-head,\.bl-set-head\) \.icon-btn:has\(>\.i-x\)/)
+  assert.match(widgetsTs, /flashCopied\(b\)/)
+  assert.match(membersTs, /flashCopied\(b\)/)
+  assert.match(historyTs, /flashCopied\(t\)/)
+
+  // R10: clean standalone settings switch, light-mode emerald contrast, moving() respects data-still
+  assert.match(motionCss, /\.bl-set-row-control>\[role=switch\]\{background:transparent!important/)
+  assert.match(motionCss, /\[data-theme='light'\] \.copied-ok/)
+  assert.match(motionTs, /document\.documentElement\?\.hasAttribute\?\.\('data-still'\)/)
+})

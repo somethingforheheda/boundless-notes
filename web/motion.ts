@@ -5,7 +5,7 @@ const ease='cubic-bezier(.2,.78,.22,1)'
 const active=new Set<any>(),drivers=new Set<any>(),outgoing=new Map()
 let reduced=false
 export function moving(){
-  return !reduced&&!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches
+  return !reduced&&!document.hidden&&!document.documentElement?.hasAttribute?.('data-still')&&!matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 export function motionPreference(value){
   reduced=!!value
