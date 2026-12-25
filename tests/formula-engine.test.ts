@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   analyzeFormula,
+  compileFormula,
+  compileFormulaAstOnly,
   parseFormulaAst,
   getFormulaGraph,
   registerFormulaFunction,
@@ -161,4 +163,89 @@ test('formula edits invalidate warmed cells, dependents and cached errors withou
   assert.match(cell(doc,p,total),/^⚠/)
   amount.formula = '1234567'
   assert.deepEqual(values(),[1234567,1234568])
+})
+
+test('bytecode VM matches AST-only evaluator across operators, lazy branches, let/lets, functions & errors', () => {
+  const rowVals: Record<string, unknown> = {
+    数量: 12,
+    单价: 45.5,
+    折扣: 0.15,
+    完成: true,
+    空值: '',
+    状态: '进行中',
+    开始: '2026-01-10',
+    截止: '2026-01-25',
+    文本: '  Boundless Notes  ',
+  }
+  const get = (name: string) => {
+    if (!(name in rowVals)) throw Error('找不到属性 ' + name)
+    return rowVals[name]
+  }
+  const expressions = [
+    'prop("数量") * prop("单价")',
+    'round(prop("数量") * prop("单价") * (1 - prop("折扣")), 2)',
+    'round(3.456)',
+    '-prop("数量") + +prop("单价") - 5 % 3 + 2 ^ 3',
+    'if(prop("完成"), prop("数量") * 10, 1 / 0)',
+    'if(not(prop("完成")), 1 / 0, "安全分支")',
+    'prop("完成") ? "OK" : 1 / 0',
+    'ifs(prop("数量") > 20, "高", prop("数量") > 10, "中", "低")',
+    'ifs(false, "a", false, "b")',
+    'and(prop("完成"), prop("数量") > 5, prop("状态") == "进行中")',
+    'and(prop("完成"), false, 1 / 0)',
+    'or(false, prop("完成"), 1 / 0)',
+    'or(false, prop("数量") < 0)',
+    'and()',
+    'or()',
+    'prop("状态") && prop("数量")',
+    'prop("空值") || prop("状态")',
+    'let(sub, prop("数量") * prop("单价"), let(net, sub * (1 - prop("折扣")), round(net, 2)))',
+    'lets(a, prop("数量"), b, a * 2, c, b + prop("单价"), round(c, 1))',
+    'empty(prop("空值")) && not(empty(prop("状态")))',
+    'concat(trim(prop("文本")), " - ", format(prop("数量")))',
+    'upper(trim(prop("文本")))',
+    'lower(trim(prop("文本")))',
+    'contains(prop("文本"), "Notes")',
+    'length(trim(prop("文本")))',
+    'dateBetween(prop("截止"), prop("开始"), "days")',
+    'formatDate(dateAdd(prop("开始"), 5, "days"), "YYYY-MM-DD")',
+    'formatNumber(prop("数量") * prop("单价"), "CNY", 2)',
+    'prop("数量") == 12 && prop("数量") != 10 && prop("数量") >= 12 && prop("数量") <= 12',
+    'min(prop("数量"), 5, 20) + max(prop("数量"), 5, 20) + abs(-7) + floor(3.9) + ceil(3.1)',
+    // Error parity cases
+    '1 / 0',
+    'prop("不存在") + 1',
+    'prop("状态") * 2',
+    'repeat("x", 40000)',
+  ]
+
+  const evalSafe = (fn: (...a: any[]) => unknown) => {
+    try {
+      return { ok: true, value: fn(get, 'r1', { left: 30000 }) }
+    } catch (e: any) {
+      return { ok: false, error: e.message }
+    }
+  }
+  for (const expr of expressions) {
+    const vmRes = evalSafe(compileFormula(expr))
+    const astRes = evalSafe(compileFormulaAstOnly(expr))
+    assert.deepEqual(vmRes, astRes, `Mismatch between bytecode VM and AST evaluator on: ${expr}`)
+  }
+
+  // Verify intermediate DAG caching reuses computed upstream formula cleanly
+  const doc = workspace(), p = newPage('DAG')
+  doc.pages[p.id] = p
+  const b = createDB(doc, p, 'DAG', [
+    col('title', 'Name'),
+    col('number', 'A', 100, { id: 'a' }),
+    col('formula', 'B', 100, { id: 'b', formula: 'prop("A") * 3' }),
+    col('formula', 'C', 100, { id: 'c', formula: 'prop("B") + prop("B") + 1' }),
+  ])
+  p.blocks = [b]
+  const db = doc.dbs[b.db]
+  const rec = row(doc, db, 'R1', { a: 7 })
+  assert.equal(cell(doc, rec, column(db, 'c')), 43)
+  assert.equal(cell(doc, rec, column(db, 'b')), 21)
+  setCell(doc, rec, column(db, 'a'), 10)
+  assert.equal(cell(doc, rec, column(db, 'c')), 61)
 })

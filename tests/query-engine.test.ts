@@ -486,3 +486,35 @@ test('Iter 2 (Wave 9): person sort uses display names, date-range filters check 
   await new Promise((r) => setTimeout(r, 50))
   assert.equal(ran, 0)
 })
+
+test('inverted column index & filtered prefix search match legacy engine across 600+ rows and incremental edits', () => {
+  const { doc, db, view: baseView } = makeFixtureDoc(640)
+  const cases = [
+    { name: 'status eq AND priority eq', v: { ...baseView, logic: 'and', filters: [{ col: 'c_status', op: 'eq', value: '进行中' }, { col: 'c_priority', op: 'eq', value: 'P1 高' }] } },
+    { name: 'status eq AND qty gte (hybrid indexed+residual)', v: { ...baseView, logic: 'and', filters: [{ col: 'c_status', op: 'eq', value: '进行中' }, { col: 'c_qty', op: 'gte', value: '20' }] } },
+    { name: 'status OR multi-choice', v: { ...baseView, logic: 'or', filters: [{ col: 'c_status', op: 'eq', value: '进行中' }, { col: 'c_status', op: 'eq', value: '已完成' }] } },
+    { name: 'nested OR quick filter + check', v: { ...baseView, logic: 'and', filters: [{ logic: 'or', filters: [{ col: 'c_status', op: 'eq', value: '进行中' }, { col: 'c_status', op: 'eq', value: '评审中' }] }, { col: 'c_done', op: 'checked', value: '' }] } },
+    { name: 'multi contains + empty status', v: { ...baseView, logic: 'and', filters: [{ col: 'c_tags', op: 'contains', value: '核心引擎' }, { col: 'c_done', op: 'unchecked', value: '' }] } },
+    { name: 'empty status indexed', v: { ...baseView, logic: 'and', filters: [{ col: 'c_status', op: 'empty', value: '' }] } },
+    { name: 'relation contains indexed', v: { ...baseView, logic: 'and', filters: [{ col: 'c_rel', op: 'contains', value: doc.pages[db.order[1]].props.c_rel[0] }] } },
+  ]
+  for (const tc of cases) {
+    const fast = query(doc, db, tc.v, '', { bypassCache: true })
+    const leg = legacyQuery(doc, db, tc.v, '')
+    assert.deepEqual(fast.map((r) => r.id), leg.map((r) => r.id), `Indexed filter mismatch on ${tc.name}`)
+  }
+
+  // Filtered prefix-narrowing search matches legacy across sequential typing
+  const filteredV = cases[1].v
+  const s1 = query(doc, db, filteredV, '双向')
+  const s2 = query(doc, db, filteredV, '双向虚拟滚动')
+  assert.deepEqual(s1.map((r) => r.id), legacyQuery(doc, db, filteredV, '双向').map((r) => r.id))
+  assert.deepEqual(s2.map((r) => r.id), legacyQuery(doc, db, filteredV, '双向虚拟滚动').map((r) => r.id))
+
+  // Incremental setCell updates inverted index accurately
+  const targetRec = doc.pages[db.order[1]]
+  setCell(doc, targetRec, column(db, 'c_status'), '已完成')
+  const afterEdit = query(doc, db, cases[0].v, '', { bypassCache: true })
+  assert.deepEqual(afterEdit.map((r) => r.id), legacyQuery(doc, db, cases[0].v, '').map((r) => r.id))
+  assert.ok(!afterEdit.some((r) => r.id === targetRec.id))
+})

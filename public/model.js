@@ -1,5 +1,5 @@
 // Auto-generated from web/model.ts by ops/web-build.ts. Do not edit directly.
-import {compileFormula, pageReference, getFormulaGraph, getCachedComputed, setCachedComputed, invalidateFormulaRecord, invalidateFormulaDatabase, invalidateCrossDatabaseDependents} from './formula.js'
+import {compileFormula, executeBytecode, pageReference, getFormulaGraph, getCachedComputed, setCachedComputed, invalidateFormulaRecord, invalidateFormulaDatabase, invalidateCrossDatabaseDependents} from './formula.js'
 import {spanIndex} from './cells.js'
 import {queryDatabase, groupRows, groupRowsNested, aggregateValues, evaluateFilterMatch, getTableIndex, invalidateDatabaseIndex, invalidateRecordIndex} from './db-query.js'
 const uid = () => [...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join("");
@@ -538,17 +538,46 @@ function stringify(v) {
 function calculate(values, mode = "count") {
   return aggregateValues(values, mode);
 }
-function value(doc, p, c, stack = /* @__PURE__ */ new Set()) {
+const fastBudget = { left: 3e4 };
+function readBoundDep(doc, p, dep, stack, graph) {
+  const t = dep.type;
+  if (t === "number") {
+    const v2 = p.props[dep.id];
+    return v2 == null || v2 === "" ? 0 : v2;
+  }
+  if (t === "title") return p.title;
+  if (t === "check") return !!p.props[dep.id];
+  if (t === "text" || t === "select" || t === "status" || t === "url" || t === "email" || t === "phone" || t === "date") return p.props[dep.id] ?? "";
+  if (t === "id") return (dep.prefix ? dep.prefix + "-" : "") + p.num;
+  if (t === "created" || t === "updated") return new Date(p[t]).toISOString();
+  if (t === "formula" || t === "rollup") return value(doc, p, dep, stack, graph);
+  if (t === "relation") {
+    const ids = p.props[dep.id];
+    if (!Array.isArray(ids) || !ids.length) return [];
+    const out = [];
+    for (let i = 0; i < ids.length; i++) {
+      const r = doc.pages[ids[i]];
+      if (r && !trashed(doc, r)) out.push(pageReference(r.id, r.title));
+    }
+    return out;
+  }
+  const v = p.props[dep.id];
+  return v ?? (t === "multi" || t === "file" || t === "person" ? [] : "");
+}
+function value(doc, p, c, stack = null, knownGraph = null) {
   if (!c || !p) return "";
-  const v = p.props[c.id];
-  if (c.type === "title") return p.title;
-  if (c.type === "id") return (c.prefix ? c.prefix + "-" : "") + p.num;
-  if (c.type === "created" || c.type === "updated") return new Date(p[c.type]).toISOString();
-  if (c.type === "check") return !!v;
-  if (c.type === "formula" || c.type === "rollup") {
+  const t = c.type;
+  if (t === "title") return p.title;
+  if (t === "number" || t === "text" || t === "select" || t === "status" || t === "url" || t === "email" || t === "phone" || t === "date") return p.props[c.id] ?? "";
+  if (t === "check") return !!p.props[c.id];
+  if (t === "id") return (c.prefix ? c.prefix + "-" : "") + p.num;
+  if (t === "created" || t === "updated") return new Date(p[t]).toISOString();
+  if (t === "formula" || t === "rollup") {
     const db = doc.dbs[p.db];
-    const graph = db ? getFormulaGraph(db) : null;
-    const useCache = stack.size === 0 && db && graph && c === graph.getColumnById(c.id);
+    const graph = knownGraph && db && knownGraph.getColumnById(c.id) === c ? knownGraph : db ? getFormulaGraph(db) : null;
+    const useCache = Boolean(db && graph && c === graph.getColumnById(c.id));
+    const key = stack ? p.id + ":" + c.id : "";
+    if (stack && (stack.has(key) || stack.size >= 16)) throw Error("\u68C0\u6D4B\u5230\u5FAA\u73AF\u5F15\u7528");
     if (useCache) {
       const cycleMsg = graph.getCycleError(c.id);
       if (cycleMsg) throw Error(cycleMsg);
@@ -558,39 +587,88 @@ function value(doc, p, c, stack = /* @__PURE__ */ new Set()) {
         throw Error(hit.error);
       }
     }
-    const key = p.id + ":" + c.id;
-    if (stack.has(key) || stack.size >= 16) throw Error("\u68C0\u6D4B\u5230\u5FAA\u73AF\u5F15\u7528");
+    if (t === "formula" && useCache && !stack) {
+      const plan = graph.getColumnPlan(c.id);
+      if (plan && plan.bytecode && !plan.hasComputedDep) {
+        fastBudget.left = 29999;
+        const depCols = plan.depCols;
+        const propNames = plan.bytecode.propNames;
+        try {
+          const out = executeBytecode(plan.bytecode, (idx) => {
+            const dep = depCols[idx];
+            if (!dep) throw Error("\u627E\u4E0D\u5230\u5C5E\u6027 " + propNames[idx]);
+            return readBoundDep(doc, p, dep, null, graph);
+          }, fastBudget);
+          setCachedComputed(db, p.id, c.id, p.updated || 0, { ok: true, value: out }, graph);
+          return out;
+        } catch (err) {
+          setCachedComputed(db, p.id, c.id, p.updated || 0, { ok: false, error: err.message }, graph);
+          throw err;
+        }
+      }
+    }
+    if (!stack) stack = /* @__PURE__ */ new Set();
+    const entryKey = key || p.id + ":" + c.id;
+    if (stack.has(entryKey) || stack.size >= 16) throw Error("\u68C0\u6D4B\u5230\u5FAA\u73AF\u5F15\u7528");
     stack.budget ??= { left: 3e4 };
     if (--stack.budget.left < 0) throw Error("\u516C\u5F0F\u8BA1\u7B97\u91CF\u8FC7\u5927");
-    stack.add(key);
+    stack.add(entryKey);
     try {
       let out;
-      if (c.type === "formula") {
-        out = compileFormula(c.formula)((name, recordId) => {
-          const record = recordId ? doc.pages[recordId] : p;
-          const recDb = doc.dbs[record?.db];
-          const dep = recDb === db && graph ? graph.getColumnByName(name) : recDb?.columns.find((x) => x.name === name);
-          if (!dep) throw Error("\u627E\u4E0D\u5230\u5C5E\u6027 " + name);
-          const val = value(doc, record, dep, stack);
-          if (dep.type === "relation") return (val || []).map((id) => doc.pages[id]).filter((r) => r && !trashed(doc, r)).map((r) => pageReference(r.id, r.title));
-          if (dep.type === "number" && empty(val)) return 0;
-          return val;
-        }, p.id, stack.budget);
+      if (t === "formula") {
+        const plan = useCache ? graph.getColumnPlan(c.id) : null;
+        if (plan && plan.bytecode) {
+          const depCols = plan.depCols;
+          const propNames = plan.bytecode.propNames;
+          out = executeBytecode(plan.bytecode, (idx) => {
+            const dep = depCols[idx];
+            if (!dep) throw Error("\u627E\u4E0D\u5230\u5C5E\u6027 " + propNames[idx]);
+            return readBoundDep(doc, p, dep, stack, graph);
+          }, stack.budget);
+        } else {
+          const runner = plan ? plan.runner : compileFormula(c.formula);
+          out = runner((name, recordId) => {
+            const record = recordId ? doc.pages[recordId] : p;
+            const recDb = doc.dbs[record?.db];
+            const dep = recDb === db && graph ? graph.getColumnByName(name) : recDb?.columns.find((x) => x.name === name);
+            if (!dep) throw Error("\u627E\u4E0D\u5230\u5C5E\u6027 " + name);
+            const val = value(doc, record, dep, stack, recDb === db ? graph : null);
+            if (dep.type === "relation") return (val || []).map((id) => doc.pages[id]).filter((r) => r && !trashed(doc, r)).map((r) => pageReference(r.id, r.title));
+            if (dep.type === "number" && empty(val)) return 0;
+            return val;
+          }, p.id, stack.budget);
+        }
       } else {
-        const rel = graph ? graph.getColumnById(c.rel) : column(db, c.rel), dest = doc.dbs[rel?.target], prop = column(dest, c.prop);
+        const rel = graph ? graph.getColumnById(c.rel) : column(db, c.rel), dest = doc.dbs[rel?.target], prop = dest ? column(dest, c.prop) : null;
         if (!rel || !prop) out = "";
-        else out = calculate((p.props[rel.id] || []).map((id) => doc.pages[id]).filter((x) => !trashed(doc, x)).map((x) => value(doc, x, prop, stack)), c.aggregation || "count");
+        else {
+          const ids = p.props[rel.id];
+          if (!Array.isArray(ids) || !ids.length) out = calculate([], c.aggregation || "count");
+          else {
+            const destPage = doc.pages[dest.page];
+            const destAlive = Boolean(destPage && !trashed(doc, destPage));
+            const vals = [];
+            for (let i = 0; i < ids.length; i++) {
+              const x = doc.pages[ids[i]];
+              if (!x || x.trash) continue;
+              if (x.parent === dest.page ? !destAlive : trashed(doc, x)) continue;
+              vals.push(value(doc, x, prop, stack, null));
+            }
+            out = calculate(vals, c.aggregation || "count");
+          }
+        }
       }
       if (useCache) setCachedComputed(db, p.id, c.id, p.updated || 0, { ok: true, value: out }, graph);
       return out;
     } catch (err) {
-      if (useCache) setCachedComputed(db, p.id, c.id, p.updated || 0, { ok: false, error: err.message }, graph);
+      if (useCache && stack.size <= 1) setCachedComputed(db, p.id, c.id, p.updated || 0, { ok: false, error: err.message }, graph);
       throw err;
     } finally {
-      stack.delete(key);
+      stack.delete(entryKey);
     }
   }
-  return v ?? (["multi", "file", "relation", "person"].includes(c.type) ? [] : "");
+  const v = p.props[c.id];
+  return v ?? (["multi", "file", "relation", "person"].includes(t) ? [] : "");
 }
 function cell(doc, p, c) {
   try {
@@ -627,7 +705,7 @@ function setCell(doc, p, c, v) {
     const db = doc.dbs[p.db];
     recordDirtyCell(db.id, p, c.id);
     const affected = invalidateFormulaRecord(db, p.id, c.id);
-    invalidateRecordIndex(doc, db, p.id, [c.id, ...affected], queryEvaluator);
+    invalidateRecordIndex(doc, db, p.id, [c.id, ...affected], queryEvaluator, true);
     invalidateRelated(doc, db.id);
   }
   if (c.type === "relation" && c.mirror) invalidateDB(doc.dbs[c.target], doc);
@@ -720,7 +798,7 @@ function removeColumn(doc, db, c) {
     v.hidden = v.hidden.filter((id) => id !== c.id);
     if (v.columnOrder) v.columnOrder = v.columnOrder.filter((id) => id !== c.id);
     for (const k of ["widths", "wrap", "calc"]) delete v[k][c.id];
-    for (const k of ["freeze", "group", "date", "chartValue"]) if (v[k] === c.id) delete v[k];
+    for (const k of ["freeze", "group", "subGroup", "date", "chartValue"]) if (v[k] === c.id) delete v[k];
   }
   invalidateDB(db, doc);
 }

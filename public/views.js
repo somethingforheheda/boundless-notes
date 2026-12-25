@@ -16,7 +16,7 @@ function searchSessionFor(id) {
   return s;
 }
 const noValue = new Set(unaryFilters);
-const ops = { eq: ["\u662F", "Is"], neq: ["\u4E0D\u662F", "Is not"], contains: ["\u5305\u542B", "Contains"], excludes: ["\u4E0D\u5305\u542B", "Does not contain"], starts: ["\u5F00\u5934\u662F", "Starts with"], ends: ["\u7ED3\u5C3E\u662F", "Ends with"], gt: ["\u5927\u4E8E", "Greater than"], gte: ["\u5927\u4E8E\u6216\u7B49\u4E8E", "At least"], lt: ["\u5C0F\u4E8E", "Less than"], lte: ["\u5C0F\u4E8E\u6216\u7B49\u4E8E", "At most"], empty: ["\u4E3A\u7A7A", "Is empty"], notEmpty: ["\u4E0D\u4E3A\u7A7A", "Is not empty"], checked: ["\u5DF2\u52FE\u9009", "Checked"], unchecked: ["\u672A\u52FE\u9009", "Unchecked"], last7: ["\u8FC7\u53BB 7 \u5929", "Past 7 days"], next7: ["\u672A\u6765 7 \u5929", "Next 7 days"] };
+const ops = { eq: ["\u662F", "Is"], neq: ["\u4E0D\u662F", "Is not"], contains: ["\u5305\u542B", "Contains"], excludes: ["\u4E0D\u5305\u542B", "Does not contain"], starts: ["\u5F00\u5934\u662F", "Starts with"], ends: ["\u7ED3\u5C3E\u662F", "Ends with"], gt: ["\u5927\u4E8E", "Greater than"], gte: ["\u5927\u4E8E\u6216\u7B49\u4E8E", "At least"], lt: ["\u5C0F\u4E8E", "Less than"], lte: ["\u5C0F\u4E8E\u6216\u7B49\u4E8E", "At most"], between: ["\u4ECB\u4E8E", "Between"], empty: ["\u4E3A\u7A7A", "Is empty"], notEmpty: ["\u4E0D\u4E3A\u7A7A", "Is not empty"], checked: ["\u5DF2\u52FE\u9009", "Checked"], unchecked: ["\u672A\u52FE\u9009", "Unchecked"], last7: ["\u8FC7\u53BB 7 \u5929", "Past 7 days"], next7: ["\u672A\u6765 7 \u5929", "Next 7 days"] };
 const dates = ["date", "created", "updated"];
 Object.assign(ops, { thisWeek: ["\u672C\u5468", "This week"], thisMonth: ["\u672C\u6708", "This month"], lastMonth: ["\u4E0A\u6708", "Last month"] });
 const layoutName = (x) => L(...layouts[x]);
@@ -24,7 +24,7 @@ function operators(c) {
   if (!c) return [];
   if (c.type === "check") return ["checked", "unchecked"];
   let keys = ["contains", "excludes", "eq", "neq", "starts", "ends"];
-  if (["number", "formula", "rollup"].includes(c.type) || dates.includes(c.type)) keys = ["eq", "neq", "gt", "gte", "lt", "lte"];
+  if (["number", "formula", "rollup"].includes(c.type) || dates.includes(c.type)) keys = ["eq", "neq", "gt", "gte", "lt", "lte", "between"];
   if (dates.includes(c.type)) keys.push("last7", "next7", "thisWeek", "thisMonth", "lastMonth");
   if (["status", "select"].includes(c.type)) keys = ["eq", "neq"];
   if (["multi", "relation", "person"].includes(c.type)) keys = ["contains", "excludes"];
@@ -89,13 +89,47 @@ function ruleEditor(db, f, redraw, onChange) {
   };
   const blank = ["", L("\u9009\u62E9\u503C\u2026", "Choose\u2026"), { placeholder: true }];
   if (!noValue.has(f.op)) {
-    if (tagTypes.includes(c.type)) control = select([blank, ...c.options.map((o) => [o.name, o.name, { color: o.color }])], f.value, set, "input", { label: c.name });
+    if (f.op === "between") {
+      const setEnd = (v) => {
+        f.valueEnd = v;
+        onChange?.();
+      };
+      if (dates.includes(c.type)) {
+        control = div(
+          "between-inputs",
+          input(f.value || "", L("\u5F00\u59CB\u65E5\u671F", "Start"), set, { type: "date" }),
+          span("muted", "\u2013"),
+          input(f.valueEnd || "", L("\u7ED3\u675F\u65E5\u671F", "End"), setEnd, { type: "date" })
+        );
+      } else {
+        control = div(
+          "between-inputs",
+          input(f.value ?? "", L("\u6700\u5C0F\u503C", "Min"), set, { type: "number", step: "any" }),
+          span("muted", "\u2013"),
+          input(f.valueEnd ?? "", L("\u6700\u5927\u503C", "Max"), setEnd, { type: "number", step: "any" })
+        );
+      }
+    } else if (tagTypes.includes(c.type)) control = select([blank, ...c.options.map((o) => [o.name, o.name, { color: o.color }])], f.value, set, "input", { label: c.name });
     else if (c.type === "person" && S.team?.info?.people) {
       const people = personChoices(f.value);
       control = select([blank, ...people.map((u) => [u.id, u.name, { icon: "person" }])], f.value, set, "input", { label: c.name, search: L("\u641C\u7D22\u6210\u5458\u2026", "Find a person\u2026") });
     } else if (c.type === "relation") {
-      const db2 = S.doc.dbs[c.target];
-      control = select([blank, ...(db2?.order || []).map((id) => S.doc.pages[id]).filter((p) => !trashed(S.doc, p)).map((p) => [p.id, title(p), { icon: "page" }])], f.value, set, "input", { label: c.name, search: L("\u641C\u7D22\u8BB0\u5F55\u2026", "Find a page\u2026") });
+      const targetDb = S.doc.dbs[c.target];
+      const relOpts = [];
+      const seenRel = /* @__PURE__ */ new Set();
+      if (f.value && S.doc.pages[f.value] && !trashed(S.doc, S.doc.pages[f.value])) {
+        seenRel.add(f.value);
+        relOpts.push([f.value, title(S.doc.pages[f.value]), { icon: "page" }]);
+      }
+      for (const id of targetDb?.order || []) {
+        if (seenRel.has(id)) continue;
+        const p = S.doc.pages[id];
+        if (trashed(S.doc, p)) continue;
+        seenRel.add(id);
+        relOpts.push([p.id, title(p), { icon: "page" }]);
+        if (relOpts.length >= 200) break;
+      }
+      control = select([blank, ...relOpts], f.value, set, "input", { label: c.name, search: L("\u641C\u7D22\u8BB0\u5F55\u2026", "Find a page\u2026") });
     } else if (dates.includes(c.type)) {
       const relative = ["today", "yesterday", "tomorrow"].includes(f.value);
       control = div("stack", select([["", L("\u6307\u5B9A\u65E5\u671F", "Exact date")], ["today", L("\u4ECA\u5929", "Today")], ["yesterday", L("\u6628\u5929", "Yesterday")], ["tomorrow", L("\u660E\u5929", "Tomorrow")]], relative ? f.value : "", (v) => {
@@ -167,6 +201,10 @@ function ruleText(db, f) {
     return v;
   });
   if (noValue.has(op)) return c.name + " " + opText(op, c);
+  if (op === "between") {
+    const leaf = f.filters ? f.filters[0] : f;
+    return c.name + " " + opText("between", c) + " " + (leaf.value || "\u2026") + " \u2013 " + (leaf.valueEnd || "\u2026");
+  }
   const desc = names.join(L("\u3001", ", "));
   return c.name + (op === "eq" || op === "contains" && (tagTypes.includes(c.type) || c.type === "person") ? " \xB7 " : " " + opText(op, c) + " ") + desc;
 }
@@ -531,14 +569,32 @@ function groups(ctx, target, callback) {
   const set = (id) => {
     viewChange(ctx, () => {
       v.group = id;
+      if (!id || v.subGroup === id) delete v.subGroup;
       v.collapsed = [];
     });
     callback?.();
+  };
+  const setSub = (id) => {
+    viewChange(ctx, () => {
+      if (!id) delete v.subGroup;
+      else v.subGroup = id;
+    });
+    callback?.();
+  };
+  const allowSub = Boolean(v.group && ["table", "board"].includes(v.layout));
+  const subMenu = () => {
+    const choices = db.columns.filter((c) => c.id !== v.group && !["file"].includes(c.type));
+    pop(r, [
+      head(L("\u5B50\u5206\u7EC4", "Sub-group"), () => groups(ctx, r, callback)),
+      item("x", L("\u65E0\u5B50\u5206\u7EC4", "None"), () => setSub(""), !v.subGroup ? icon("check", 15) : null),
+      ...choices.map((c) => item(typeIcon(c), c.name, () => setSub(c.id), c.id === v.subGroup ? icon("check", 15) : null))
+    ], { align: "right", width: 252 });
   };
   pop(r, [
     head(L("\u5206\u7EC4\u4F9D\u636E", "Group by"), callback),
     !["board", "chart"].includes(v.layout) ? item("x", L("\u4E0D\u5206\u7EC4", "None"), () => set(""), !v.group ? icon("check", 15) : null) : null,
     db.columns.filter((c) => !["file"].includes(c.type)).map((c) => item(typeIcon(c), c.name, () => set(c.id), c.id === v.group ? icon("check", 15) : null)),
+    allowSub ? [line(), viewItem("group", L("\u5B50\u5206\u7EC4", "Sub-group"), subMenu, column(db, v.subGroup)?.name || L("\u65E0", "None"))] : null,
     line(),
     toggle(L("\u9690\u85CF\u7A7A\u767D\u5206\u7EC4", "Hide empty groups"), v.hideEmpty ?? v.layout !== "board", (x) => viewChange(ctx, () => v.hideEmpty = x))
   ], { align: "right", width: 252 });
@@ -632,7 +688,12 @@ function layoutOptions(ctx) {
   if (v.layout === "chart") {
     options.push(
       field(L("\u56FE\u8868\u7C7B\u578B", "Chart type"), select([["bar", L("\u6761\u5F62\u56FE", "Horizontal bar")], ["column", L("\u67F1\u72B6\u56FE", "Vertical bar")], ["line", L("\u6298\u7EBF\u56FE", "Line")], ["donut", L("\u73AF\u5F62\u56FE", "Donut")]], v.chart || "bar", (x) => save("chart", x))),
-      field(L("\u7EDF\u8BA1\u503C", "Measure"), select([["", L("\u8BB0\u5F55\u6570", "Count")], ...db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type)).map((c) => [c.id, L("\u6C42\u548C \xB7 ", "Sum \xB7 ") + c.name])], v.chartValue || "", (x) => save("chartValue", x)))
+      field(L("\u7EDF\u8BA1\u503C", "Measure"), select([["", L("\u8BB0\u5F55\u6570", "Count")], ...db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type)).map((c) => [c.id, c.name])], v.chartValue || "", (x) => save("chartValue", x))),
+      ...v.chartValue ? [field(L("\u805A\u5408\u65B9\u5F0F", "Aggregation"), select([["sum", L("\u6C42\u548C", "Sum")], ["avg", L("\u5E73\u5747\u503C", "Average")], ["median", L("\u4E2D\u4F4D\u6570", "Median")], ["min", L("\u6700\u5C0F\u503C", "Min")], ["max", L("\u6700\u5927\u503C", "Max")]], v.chartAgg || "sum", (x) => save("chartAgg", x)))] : [],
+      field(L("\u6392\u5E8F\u65B9\u5F0F", "Sort"), select([["default", L("\u9ED8\u8BA4\u987A\u5E8F", "Default")], ["value_desc", L("\u6309\u6570\u503C\u964D\u5E8F", "Value desc")], ["value_asc", L("\u6309\u6570\u503C\u5347\u5E8F", "Value asc")], ["label_asc", L("\u6309\u540D\u79F0", "Label A\u2013Z")]], v.chartSort || "default", (x) => viewChange(ctx, () => {
+        if (x === "default") delete v.chartSort;
+        else v.chartSort = x;
+      })))
     );
   }
   if (!ctx.p.database && !ctx.expanded) options.push(toggle(L("\u663E\u793A\u6570\u636E\u5E93\u6807\u9898", "Show database title"), !b.hideTitle, (x) => viewChange(ctx, () => b.hideTitle = !x)));
@@ -958,20 +1019,34 @@ function settings(ctx, target) {
   };
   const chartMeasureMenu = () => {
     const numeric = db.columns.filter((c) => ["number", "formula", "rollup"].includes(c.type));
+    const curAgg = v.chartAgg || "sum";
+    const aggLabels = { sum: L("\u6C42\u548C", "Sum"), avg: L("\u5E73\u5747\u503C", "Average"), median: L("\u4E2D\u4F4D\u6570", "Median"), min: L("\u6700\u5C0F\u503C", "Min"), max: L("\u6700\u5927\u503C", "Max") };
     pop(r, [
       head(L("\u7EDF\u8BA1\u503C", "Measure"), back),
       item("hash", L("\u8BB0\u5F55\u6570", "Count"), () => {
         viewChange(ctx, () => {
           v.chartValue = "";
+          delete v.chartAgg;
         });
         back();
       }, !v.chartValue ? icon("check", 15) : null),
-      ...numeric.map((c) => item("hash", L("\u6C42\u548C \xB7 ", "Sum \xB7 ") + c.name, () => {
+      ...numeric.map((c) => item("hash", (aggLabels[curAgg] || aggLabels.sum) + " \xB7 " + c.name, () => {
         viewChange(ctx, () => {
           v.chartValue = c.id;
+          if (!v.chartAgg) v.chartAgg = "sum";
         });
         back();
       }, v.chartValue === c.id ? icon("check", 15) : null)),
+      ...v.chartValue ? [
+        line(),
+        label(L("\u805A\u5408\u65B9\u5F0F", "Aggregation")),
+        ...Object.entries(aggLabels).map(([id, txt]) => item("sigma", txt, () => {
+          viewChange(ctx, () => {
+            v.chartAgg = id;
+          });
+          back();
+        }, curAgg === id ? icon("check", 15) : null))
+      ] : [],
       line(),
       item("plus", L("\u65B0\u5EFA\u6570\u503C\u5217", "New number property"), () => {
         let name = L("\u6570\u503C", "Value");
@@ -980,6 +1055,7 @@ function settings(ctx, target) {
           const created = col("number", name);
           db.columns.push(created);
           v.chartValue = created.id;
+          v.chartAgg = "sum";
         });
         toast(L("\u5DF2\u65B0\u5EFA\u6570\u503C\u5217\u5E76\u8BBE\u4E3A\u7EDF\u8BA1\u503C", "Added number property for chart"));
         back();

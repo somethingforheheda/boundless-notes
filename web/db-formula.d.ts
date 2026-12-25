@@ -1,6 +1,8 @@
 export function pageReference(id: string, name: string): any
 export const functionNames: string[]
 export function compileFormula(rawSource: string): (...args: any[]) => any
+export function compileFormulaAstOnly(rawSource: string): (...args: any[]) => any
+export function executeBytecode(program: any, readProp: (idx: number) => any, budget: { left: number }): any
 export function parseFormulaAst(rawSource: string): { tokens: any[]; ast: any }
 export function tokenizeFormula(rawSource: string): any[]
 export function analyzeFormula(rawSource: string, ...args: any[]): any

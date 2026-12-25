@@ -158,7 +158,68 @@ function compileFilterNode(node, colMap, dayCtx) {
   };
 }
 __name(compileFilterNode, "compileFilterNode");
+var INDEXABLE_COL_TYPES = /* @__PURE__ */ new Set(["select", "status", "multi", "check", "person", "relation"]);
+var INVERTED_INDEX_MIN_ROWS = 256;
 var LRU_CAPACITY = 32;
+function intersectSorted(a, b) {
+  if (!a.length || !b.length) return [];
+  const out = [];
+  let i = 0;
+  let j = 0;
+  const la = a.length;
+  const lb = b.length;
+  while (i < la && j < lb) {
+    const va = a[i];
+    const vb = b[j];
+    if (va === vb) {
+      out.push(va);
+      i++;
+      j++;
+    } else if (va < vb) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return out;
+}
+__name(intersectSorted, "intersectSorted");
+function unionSorted(lists) {
+  if (!lists.length) return [];
+  if (lists.length === 1) return lists[0].slice();
+  let cur = lists[0];
+  for (let k = 1; k < lists.length; k++) {
+    const next = lists[k];
+    if (!next.length) continue;
+    if (!cur.length) {
+      cur = next;
+      continue;
+    }
+    const merged = [];
+    let i = 0;
+    let j = 0;
+    while (i < cur.length && j < next.length) {
+      const a = cur[i];
+      const b = next[j];
+      if (a === b) {
+        merged.push(a);
+        i++;
+        j++;
+      } else if (a < b) {
+        merged.push(a);
+        i++;
+      } else {
+        merged.push(b);
+        j++;
+      }
+    }
+    while (i < cur.length) merged.push(cur[i++]);
+    while (j < next.length) merged.push(next[j++]);
+    cur = merged;
+  }
+  return cur === lists[0] ? cur.slice() : cur;
+}
+__name(unionSorted, "unionSorted");
 var TableIndex = class {
   static {
     __name(this, "TableIndex");
@@ -187,13 +248,16 @@ var TableIndex = class {
   computedCache = /* @__PURE__ */ new Map();
   // Lazy sort key cache (Schwartzian Transform)
   sortCache = /* @__PURE__ */ new Map();
-  // Prefix-narrowing search cache (for instant continuous typing!)
-  lastSearchVersion = -1;
+  // Lazy inverted posting index for high-selectivity discrete columns (select/status/multi/check/person/relation)
+  invertedCache = /* @__PURE__ */ new Map();
+  // Prefix-narrowing search cache (works with or without filters/subitems!)
+  lastSearchScope = "";
   lastSearchQuery = "";
   lastSearchMatches = null;
   // LRU query cache & aggregate cache
   queryLRU = [];
   aggCache = /* @__PURE__ */ new Map();
+  groupCache = /* @__PURE__ */ new Map();
   constructor(db) {
     this.db = db;
   }
@@ -262,11 +326,13 @@ var TableIndex = class {
   clearDerivedCaches() {
     this.computedCache.clear();
     this.sortCache.clear();
-    this.lastSearchVersion = -1;
+    this.invertedCache.clear();
+    this.lastSearchScope = "";
     this.lastSearchQuery = "";
     this.lastSearchMatches = null;
     this.queryLRU.length = 0;
     this.aggCache.clear();
+    this.groupCache.clear();
   }
   invalidateAll() {
     this.orderedIds = null;
@@ -277,7 +343,7 @@ var TableIndex = class {
   /**
    * O(1) incremental invalidation when a single record changes.
    */
-  invalidateRecord(doc, recordId, colIds, _evaluator) {
+  invalidateRecord(doc, recordId, colIds, _evaluator, exactCols = false) {
     const pos = this.idToActivePos.get(recordId);
     if (pos === void 0) {
       this.invalidateAll();
@@ -293,20 +359,25 @@ var TableIndex = class {
     this.version++;
     this.queryLRU.length = 0;
     this.aggCache.clear();
-    this.lastSearchVersion = -1;
+    this.groupCache.clear();
+    this.lastSearchScope = "";
     this.lastSearchMatches = null;
     if (!colIds || !colIds.length) {
       this.computedCache.clear();
       this.sortCache.clear();
+      this.invertedCache.clear();
       return;
     }
     const colSet = new Set(colIds);
-    for (let i = 0; i < this.db.columns.length; i++) {
-      const c = this.db.columns[i];
-      if (COMPUTED_TYPES.has(c.type)) colSet.add(c.id);
+    if (!exactCols) {
+      for (let i = 0; i < this.db.columns.length; i++) {
+        const c = this.db.columns[i];
+        if (COMPUTED_TYPES.has(c.type)) colSet.add(c.id);
+      }
     }
     for (const cid of colSet) {
       this.computedCache.get(cid)?.delete(pos);
+      this.invertedCache.delete(cid);
       for (const sk of [...this.sortCache.keys()]) {
         if (sk.startsWith(cid + ":")) this.sortCache.delete(sk);
       }
@@ -593,6 +664,159 @@ var TableIndex = class {
     this.sortCache.set(key, entry);
     return entry;
   }
+  getInvertedIndex(col) {
+    const cached = this.invertedCache.get(col.id);
+    if (cached && cached.version === this.version) return cached;
+    const postings = /* @__PURE__ */ new Map();
+    const emptyPos = [];
+    const rows = this.activeRecords;
+    const cid = col.id;
+    const t = col.type;
+    if (t === "check") {
+      const yes = [];
+      const no = [];
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].props[cid]) yes.push(i);
+        else no.push(i);
+      }
+      postings.set("true", yes);
+      postings.set("false", no);
+    } else if (t === "select" || t === "status") {
+      const rawBuckets = /* @__PURE__ */ new Map();
+      for (let i = 0; i < rows.length; i++) {
+        const raw = rows[i].props[cid];
+        if (raw == null || raw === "") {
+          emptyPos.push(i);
+          continue;
+        }
+        if (Array.isArray(raw) && raw.length === 0) {
+          emptyPos.push(i);
+          continue;
+        }
+        const s = typeof raw === "string" ? raw : stringifyValue(raw);
+        let bucket = rawBuckets.get(s);
+        if (!bucket) {
+          bucket = [];
+          rawBuckets.set(s, bucket);
+        }
+        bucket.push(i);
+      }
+      for (const [rawKey, bucket] of rawBuckets) {
+        const lower = rawKey.toLowerCase();
+        const prev = postings.get(lower);
+        postings.set(lower, prev ? unionSorted([prev, bucket]) : bucket);
+      }
+    } else {
+      const rawBuckets = /* @__PURE__ */ new Map();
+      for (let i = 0; i < rows.length; i++) {
+        const raw = rows[i].props[cid];
+        if (!Array.isArray(raw) || raw.length === 0) {
+          emptyPos.push(i);
+          continue;
+        }
+        for (let j = 0; j < raw.length; j++) {
+          const item = raw[j];
+          const s = typeof item === "string" ? item : stringifyValue(item);
+          let bucket = rawBuckets.get(s);
+          if (!bucket) {
+            bucket = [];
+            rawBuckets.set(s, bucket);
+          }
+          if (bucket.length === 0 || bucket[bucket.length - 1] !== i) bucket.push(i);
+        }
+      }
+      for (const [rawKey, bucket] of rawBuckets) {
+        const lower = rawKey.toLowerCase();
+        const prev = postings.get(lower);
+        postings.set(lower, prev ? unionSorted([prev, bucket]) : bucket);
+      }
+    }
+    const idx = { version: this.version, postings, emptyPos };
+    this.invertedCache.set(cid, idx);
+    return idx;
+  }
+  resolveIndexedLeaf(leaf) {
+    const col = leaf.col;
+    if (!col || !INDEXABLE_COL_TYPES.has(col.type)) return null;
+    const op = leaf.op;
+    const t = col.type;
+    if (op === "empty") {
+      if (t === "check") return null;
+      return this.getInvertedIndex(col).emptyPos;
+    }
+    if (t === "check") {
+      if (op === "checked") return this.getInvertedIndex(col).postings.get("true") || [];
+      if (op === "unchecked") return this.getInvertedIndex(col).postings.get("false") || [];
+      return null;
+    }
+    if (leaf.isEmptyTarget) return null;
+    if (t === "select" || t === "status") {
+      if (op === "eq") return this.getInvertedIndex(col).postings.get(leaf.strLower) || [];
+      return null;
+    }
+    if (op === "eq" || op === "contains") {
+      return this.getInvertedIndex(col).postings.get(leaf.strLower) || [];
+    }
+    return null;
+  }
+  resolveIndexedCandidates(node) {
+    if (this.activeRecords.length < INVERTED_INDEX_MIN_ROWS || !node.children.length) {
+      return { candidates: null, residual: node };
+    }
+    if (!node.isOr) {
+      const indexedLists = [];
+      const remaining = [];
+      for (let i = 0; i < node.children.length; i++) {
+        const child = node.children[i];
+        if (!child.isGroup) {
+          const list = this.resolveIndexedLeaf(child);
+          if (list !== null) indexedLists.push(list);
+          else remaining.push(child);
+        } else {
+          const sub = this.resolveIndexedCandidates(child);
+          if (sub.candidates !== null && !sub.residual) indexedLists.push(sub.candidates);
+          else remaining.push(child);
+        }
+      }
+      if (!indexedLists.length) return { candidates: null, residual: node };
+      indexedLists.sort((a, b) => a.length - b.length);
+      let candidates = indexedLists[0];
+      for (let i = 1; i < indexedLists.length; i++) {
+        candidates = intersectSorted(candidates, indexedLists[i]);
+        if (!candidates.length) break;
+      }
+      const residual = remaining.length ? { isGroup: true, isOr: false, children: remaining } : null;
+      return { candidates, residual };
+    }
+    const unionLists = [];
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i];
+      if (!child.isGroup) {
+        const list = this.resolveIndexedLeaf(child);
+        if (list === null) return { candidates: null, residual: node };
+        unionLists.push(list);
+      } else {
+        const sub = this.resolveIndexedCandidates(child);
+        if (sub.candidates === null || sub.residual) return { candidates: null, residual: node };
+        unionLists.push(sub.candidates);
+      }
+    }
+    return { candidates: unionSorted(unionLists), residual: null };
+  }
+  getCachedGroup(doc, rows, col, evaluator, showEmpty = false) {
+    this.ensureSynced(doc, evaluator);
+    const isFullActive = rows.length === this.activeRecords.length && (rows.length === 0 || rows[0] === this.activeRecords[0]);
+    const cacheKey = isFullActive ? `${this.version}:${col?.id || ""}:${showEmpty ? 1 : 0}` : "";
+    if (cacheKey && this.groupCache.has(cacheKey)) {
+      return this.groupCache.get(cacheKey).map(([k, list]) => [k, list.slice()]);
+    }
+    const grouped = groupRows(doc, rows, col, evaluator, showEmpty);
+    if (cacheKey) {
+      if (this.groupCache.size > 16) this.groupCache.clear();
+      this.groupCache.set(cacheKey, grouped.map(([k, list]) => [k, list.slice()]));
+    }
+    return grouped;
+  }
   query(doc, view, evaluator, opts = {}) {
     this.ensureSynced(doc, evaluator);
     for (let i = 0; i < this.activeRecords.length; i++) {
@@ -605,7 +829,9 @@ var TableIndex = class {
     const sorts = view.sorts || [];
     const subitems = view.subitems || "";
     const dayCtx = createDayContext();
-    const cacheKey = opts.bypassCache ? "" : `${this.version}|${dayCtx.today}|${subitems}|${logic}|${q}|${filters.length ? JSON.stringify(filters) : ""}|${sorts.length ? JSON.stringify(sorts) : ""}`;
+    const filtersSig = filters.length ? JSON.stringify(filters) : "";
+    const searchScope = `${this.version}|${dayCtx.today}|${subitems}|${logic}|${filtersSig}`;
+    const cacheKey = opts.bypassCache ? "" : `${searchScope}|${q}|${sorts.length ? JSON.stringify(sorts) : ""}`;
     if (cacheKey) {
       for (let i = this.queryLRU.length - 1; i >= 0; i--) {
         if (this.queryLRU[i].key === cacheKey) {
@@ -621,7 +847,7 @@ var TableIndex = class {
     const active = this.activeRecords;
     const pageId = this.db.page;
     const compiledRoot = filters.length ? compileFilterNode({ logic, filters }, this.colMap, dayCtx) : null;
-    const usePrefixCandidates = !!q && !filters.length && !subitems && this.lastSearchVersion === this.version && this.lastSearchMatches !== null && this.lastSearchQuery.length > 0 && q.startsWith(this.lastSearchQuery);
+    const usePrefixCandidates = !!q && this.lastSearchScope === searchScope && this.lastSearchMatches !== null && this.lastSearchQuery.length > 0 && q.startsWith(this.lastSearchQuery);
     const matchedIndices = [];
     const checkCancelled = opts.isCancelled;
     const checkParents = subitems === "parents";
@@ -646,17 +872,33 @@ var TableIndex = class {
       }
       for (let i = 0; i < active.length; i++) matchedIndices.push(i);
     } else {
-      for (let i = 0; i < active.length; i++) {
-        if ((i & 8191) === 0 && checkCancelled?.()) return [];
-        const p = active[i];
-        if (checkParents && p.parent !== pageId) continue;
-        if (checkChildren && p.parent === pageId) continue;
-        if (compiledRoot && !this.evalCompiledGroup(doc, i, compiledRoot, dayCtx, evaluator)) continue;
-        if (searchPlan && !this.rowMatchesSearch(doc, i, searchPlan, evaluator)) continue;
-        matchedIndices.push(i);
+      const indexed = compiledRoot ? this.resolveIndexedCandidates(compiledRoot) : { candidates: null, residual: null };
+      if (indexed.candidates !== null) {
+        const cand = indexed.candidates;
+        const residual = indexed.residual;
+        for (let k = 0; k < cand.length; k++) {
+          if ((k & 8191) === 0 && checkCancelled?.()) return [];
+          const pos = cand[k];
+          const p = active[pos];
+          if (checkParents && p.parent !== pageId) continue;
+          if (checkChildren && p.parent === pageId) continue;
+          if (residual && !this.evalCompiledGroup(doc, pos, residual, dayCtx, evaluator)) continue;
+          if (searchPlan && !this.rowMatchesSearch(doc, pos, searchPlan, evaluator)) continue;
+          matchedIndices.push(pos);
+        }
+      } else {
+        for (let i = 0; i < active.length; i++) {
+          if ((i & 8191) === 0 && checkCancelled?.()) return [];
+          const p = active[i];
+          if (checkParents && p.parent !== pageId) continue;
+          if (checkChildren && p.parent === pageId) continue;
+          if (compiledRoot && !this.evalCompiledGroup(doc, i, compiledRoot, dayCtx, evaluator)) continue;
+          if (searchPlan && !this.rowMatchesSearch(doc, i, searchPlan, evaluator)) continue;
+          matchedIndices.push(i);
+        }
       }
-      if (searchPlan && !compiledRoot && !checkParents && !checkChildren) {
-        this.lastSearchVersion = this.version;
+      if (searchPlan) {
+        this.lastSearchScope = searchScope;
         this.lastSearchQuery = q;
         this.lastSearchMatches = matchedIndices.slice();
       }
@@ -983,6 +1225,29 @@ function aggregateValues(values, mode = "count") {
     if (mode === "unchecked") return n - checked;
     return n ? Math.round(checked * 1e3 / n) / 10 + "%" : "\u2014";
   }
+  if (mode === "sum" || mode === "avg" || mode === "min" || mode === "max" || mode === "range") {
+    let sum = 0;
+    let count = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const v = values[i];
+      if (v == null || v === "" || Array.isArray(v) && v.length === 0) continue;
+      const num = typeof v === "number" ? v : Number(v);
+      if (Number.isFinite(num)) {
+        count++;
+        sum += num;
+        if (num < lo) lo = num;
+        if (num > hi) hi = num;
+      }
+    }
+    if (mode === "sum") return Math.round(sum * 1e9) / 1e9;
+    if (!count) return "";
+    if (mode === "avg") return Math.round(sum / count * 1e4) / 1e4;
+    if (mode === "min") return lo;
+    if (mode === "max") return hi;
+    return hi - lo;
+  }
   const valid = [];
   for (let i = 0; i < n; i++) {
     if (!isEmptyValue(values[i])) valid.push(values[i]);
@@ -1122,9 +1387,9 @@ function invalidateDatabaseIndex(db) {
   indexRegistry.get(db)?.invalidateAll();
 }
 __name(invalidateDatabaseIndex, "invalidateDatabaseIndex");
-function invalidateRecordIndex(doc, db, recordId, colIds, evaluator) {
+function invalidateRecordIndex(doc, db, recordId, colIds, evaluator, exactCols = false) {
   if (!db) return;
-  indexRegistry.get(db)?.invalidateRecord(doc, recordId, colIds, evaluator);
+  indexRegistry.get(db)?.invalidateRecord(doc, recordId, colIds, evaluator, exactCols);
 }
 __name(invalidateRecordIndex, "invalidateRecordIndex");
 function queryDatabase(doc, db, view, evaluator, opts = {}) {

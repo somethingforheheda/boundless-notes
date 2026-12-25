@@ -1,14 +1,247 @@
 import {S,change,title} from './state.js'
-import {cell,display,column,empty,groupBy,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,newView,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL,invalidateDB} from './model.js'
+import {cell,display,column,empty,groupBy,groupByNested,dayKey,dayRange,plusDays,clamp,types,tagTypes,col,newView,readOnly,row,setCell,parseCell,calculate,calculateColumn,colors,matches,moveTo,clone,recordTree,safeURL,invalidateDB} from './model.js'
 import {$,$$,h,div,span,grow,append,btn,ib,tag,icon,item,checkbox,pageIcon,label,input,field,select,line,note,pop,dismiss,pos,modal,modalHead,closeModal,toast,L,pref,preferences,stop,prettyTime} from './ui.js'
 import {viewChange,cellContent,editCell,calendarGrid,weekLabels,monthText,labelFor,typeIcon,fileDrop,dateLabel,formatNumber} from './properties.js'
 import {mediaKind,previewNode,mediaPicker,fileList} from './media.js'
 import {plain} from './rich.js'
 import {touchMove,markEdge,animateUI} from './motion.js'
+import {AdaptiveVirtualizer,toVisualTop,computeGridMetrics} from './db-virtual.js'
 
-const BATCH_SIZE=60
+const VIRTUAL_LIST_THRESHOLD=40
+const VIRTUAL_BOARD_THRESHOLD=30
+const VIRTUAL_GALLERY_THRESHOLD=36
+const VIRTUAL_TIMELINE_THRESHOLD=35
+const FORM_RELATION_CAP=120
 const timelineScales={day:{days:21,minCol:42,label:['日','Day']},week:{days:28,minCol:36,label:['周','Week']},month:{days:0,minCol:33,label:['月','Month']},quarter:{days:90,minCol:18,label:['季','Quarter']}}
 const scaleState=new Map()
+const layoutControllers=new Map<string, Array<{ destroy(): void }>>()
+const layoutScrollMemory=new Map<string, number>()
+
+function registerLayoutController(blockId: string, ctrl: { destroy(): void }){
+  let list=layoutControllers.get(blockId)
+  if(!list){list=[];layoutControllers.set(blockId,list)}
+  list.push(ctrl)
+}
+
+export function destroyLayout(blockId?: string){
+  if(blockId!==undefined){
+    const list=layoutControllers.get(blockId)
+    if(list){
+      for(const ctrl of list)ctrl.destroy()
+      layoutControllers.delete(blockId)
+    }
+    return
+  }
+  for(const list of layoutControllers.values()){
+    for(const ctrl of list)ctrl.destroy()
+  }
+  layoutControllers.clear()
+}
+
+/**
+ * Windowed vertical virtual recycler shared by List, Gallery, Board columns & Timeline.
+ * Uses FenwickTree dynamic heights + MAX_VIRTUAL_HEIGHT compression + ResizeObserver
+ * so 10k-100k records maintain constant bounded DOM with zero observer/listener leaks.
+ */
+class VirtualLayoutHost {
+  scroller: HTMLElement
+  body: HTMLElement
+  virtualizer: any
+  mounted: Map<number, { el: HTMLElement; height: number }>
+  count: number
+  renderOne: (index: number) => HTMLElement
+  gap: number
+  measureDynamic: boolean
+  fallbackHeight: number
+  scrollKey: string
+  scrollFrame = 0
+  measureFrame = 0
+  lastAnchor = 0
+  destroyed = false
+  pendingMeasure: Map<number, HTMLElement>
+  elToIndex: WeakMap<Element, number>
+  resizeObs: ResizeObserver | null
+  viewportObs: ResizeObserver | null
+  onScrollBound: () => void
+
+  constructor(opts: {
+    blockId: string
+    scroller: HTMLElement
+    body: HTMLElement
+    heights: Int32Array
+    renderOne: (index: number) => HTMLElement
+    gap?: number
+    measureDynamic?: boolean
+    fallbackHeight?: number
+    scrollKey?: string
+    baseOverscan?: number
+    maxOverscan?: number
+    onViewportResize?: () => void
+  }){
+    this.scroller=opts.scroller
+    this.body=opts.body
+    this.virtualizer=new AdaptiveVirtualizer(opts.baseOverscan??4,opts.maxOverscan??12)
+    this.mounted=new Map()
+    this.pendingMeasure=new Map()
+    this.elToIndex=new WeakMap()
+    this.count=opts.heights.length
+    this.renderOne=opts.renderOne
+    this.gap=opts.gap||0
+    this.measureDynamic=!!opts.measureDynamic
+    this.fallbackHeight=opts.fallbackHeight||520
+    this.scrollKey=opts.scrollKey||''
+    this.virtualizer.resetHeights(opts.heights)
+
+    this.resizeObs=this.measureDynamic&&typeof ResizeObserver==='function'
+      ?new ResizeObserver(entries=>{
+        if(this.destroyed)return
+        for(const rec of entries){
+          const idx=this.elToIndex.get(rec.target)
+          if(idx!==undefined&&this.mounted.get(idx)?.el===rec.target){
+            this.pendingMeasure.set(idx,rec.target as HTMLElement)
+          }
+        }
+        this.scheduleMeasure()
+      })
+      :null
+
+    this.onScrollBound=()=>{
+      if(this.destroyed)return
+      if(this.scrollKey)layoutScrollMemory.set(this.scrollKey,this.scroller.scrollTop)
+      if(!this.scrollFrame){
+        this.scrollFrame=requestAnimationFrame(()=>{
+          this.scrollFrame=0
+          if(!this.destroyed&&this.scroller.isConnected)this.renderWindow()
+        })
+      }
+    }
+    this.scroller.addEventListener('scroll',this.onScrollBound,{passive:true})
+
+    this.viewportObs=typeof ResizeObserver==='function'
+      ?new ResizeObserver(()=>{
+        if(this.destroyed||!this.scroller.isConnected)return
+        opts.onViewportResize?.()
+        this.renderWindow()
+      })
+      :null
+    this.viewportObs?.observe(this.scroller)
+    registerLayoutController(opts.blockId,this)
+
+    if(this.scrollKey){
+      const saved=layoutScrollMemory.get(this.scrollKey)
+      if(saved&&saved>0){
+        requestAnimationFrame(()=>{
+          if(!this.destroyed&&this.scroller.isConnected){
+            this.scroller.scrollTop=saved
+            this.renderWindow()
+          }
+        })
+      }
+    }
+    this.renderWindow()
+  }
+
+  reset(heights: Int32Array, renderOne?: (index: number) => HTMLElement){
+    if(this.destroyed)return
+    if(renderOne)this.renderOne=renderOne
+    this.clearMounted()
+    this.count=heights.length
+    this.virtualizer.resetHeights(heights)
+    this.renderWindow()
+  }
+
+  private clearMounted(){
+    for(const entry of this.mounted.values()){
+      this.resizeObs?.unobserve(entry.el)
+      entry.el.remove()
+    }
+    this.mounted.clear()
+    this.pendingMeasure.clear()
+  }
+
+  private scheduleMeasure(){
+    if(this.destroyed||this.measureFrame||!this.pendingMeasure.size)return
+    this.measureFrame=requestAnimationFrame(()=>{
+      this.measureFrame=0
+      this.flushMeasures()
+    })
+  }
+
+  private flushMeasures(){
+    if(this.destroyed||!this.scroller.isConnected||!this.pendingMeasure.size)return
+    let changed=false,totalAdjust=0
+    for(const [idx,el] of this.pendingMeasure){
+      const cur=this.mounted.get(idx)
+      if(!cur||cur.el!==el||!el.isConnected)continue
+      const hVal=Math.ceil(el.getBoundingClientRect().height)
+      if(hVal<=0)continue
+      const target=hVal+this.gap
+      if(Math.abs(target-cur.height)>=2){
+        cur.height=target
+        const {delta,scrollAdjust}=this.virtualizer.updateHeight(idx,target,this.lastAnchor)
+        if(delta!==0){changed=true;totalAdjust+=scrollAdjust}
+      }
+    }
+    this.pendingMeasure.clear()
+    if(changed){
+      if(totalAdjust!==0)this.scroller.scrollTop+=totalAdjust
+      this.renderWindow()
+    }
+  }
+
+  renderWindow(){
+    if(this.destroyed)return
+    const vh=this.scroller.clientHeight||this.fallbackHeight
+    const scrollTop=this.scroller.scrollTop
+    const win=this.virtualizer.computeWindow(scrollTop,vh,performance.now())
+    this.lastAnchor=win.anchorIndex
+    this.body.style.height=Math.max(0,win.mapping.virtualHeight)+'px'
+
+    const wanted=new Set<number>(win.mountedIndices)
+    for(const [idx,entry] of this.mounted){
+      if(!wanted.has(idx)){
+        this.resizeObs?.unobserve(entry.el)
+        this.pendingMeasure.delete(idx)
+        entry.el.remove()
+        this.mounted.delete(idx)
+      }
+    }
+
+    const frag=document.createDocumentFragment()
+    for(const idx of win.mountedIndices){
+      if(idx<0||idx>=this.count)continue
+      let entry=this.mounted.get(idx)
+      if(!entry){
+        const el=this.renderOne(idx)
+        el.classList.add('vlayout-item')
+        const estH=this.virtualizer.tree.get(idx)
+        entry={el,height:estH}
+        this.mounted.set(idx,entry)
+        this.elToIndex.set(el,idx)
+        frag.append(el)
+        if(this.measureDynamic){
+          this.resizeObs?.observe(el)
+          this.pendingMeasure.set(idx,el)
+        }
+      }
+      const logicalY=this.virtualizer.tree.offsetOf(idx)
+      const visualY=toVisualTop(logicalY,scrollTop,win.mapping)
+      entry.el.style.transform='translate3d(0,'+Math.round(visualY)+'px,0)'
+    }
+    if(frag.childNodes.length)this.body.append(frag)
+    if(this.measureDynamic&&this.pendingMeasure.size)this.scheduleMeasure()
+  }
+
+  destroy(){
+    this.destroyed=true
+    if(this.scrollFrame)cancelAnimationFrame(this.scrollFrame)
+    if(this.measureFrame)cancelAnimationFrame(this.measureFrame)
+    this.scroller.removeEventListener('scroll',this.onScrollBound)
+    this.resizeObs?.disconnect()
+    this.viewportObs?.disconnect()
+    this.clearMounted()
+  }
+}
 
 export function groupLabel(ctx,c,key){
   if(!c)return span('muted',L('未分组','Ungrouped'))
@@ -20,7 +253,7 @@ export function groupLabel(ctx,c,key){
   if(['date','created','updated'].includes(c.type))return span('truncate',dateLabel(key,{dateFormat:'short'}))
   return span('truncate',String(key))
 }
-function groupHeader(ctx,c,key,rows){
+function groupHeader(ctx,c,key,rows,extraAddProps?: Record<string, any>){
   const uid=ctx.v.id+':'+key,closed=S.collapsed.has(uid)
   const toggle=()=>{
     const opened=closed
@@ -33,7 +266,7 @@ function groupHeader(ctx,c,key,rows){
   lbl.dataset.groupKey=uid
   lbl.setAttribute('aria-expanded',String(!closed))
   return div('group-heading',lbl,grow(),
-    !ctx.locked?ib('plus',L('新建页面','New page'),()=>ctx.add({group:key}),'tiny',17):null)
+    !ctx.locked?ib('plus',L('新建页面','New page'),()=>ctx.add({group:key,...(extraAddProps?{props:extraAddProps}:{})}),'tiny',17):null)
 }
 function preview(ctx,p){
   const v=ctx.v,mode=v.preview??(v.layout==='gallery'?'content':'none')
@@ -61,8 +294,10 @@ function card(ctx,p,kind='card',extraCls=''){
     oncontextmenu:e=>{stop(e);ctx.menu(p,e)}})
   const props=div('card-fields')
   if(!banner)for(const c of ctx.cols){
-    if(c.type==='title'||empty(cell(S.doc,p,c)))continue
-    const val=h('div',{class:'card-prop','data-tip':c.name,onclick:e=>{stop(e);editCell(ctx,p,c,val)}},cellContent(ctx,p,c,{plain:true}))
+    if(c.type==='title')continue
+    const raw=cell(S.doc,p,c)
+    if(empty(raw))continue
+    const val=h('div',{class:'card-prop','data-tip':c.name,onclick:e=>{stop(e);editCell(ctx,p,c,val)}},cellContent(ctx,p,c,{plain:true,hasVal:true,val:raw}))
     props.append(val)
   }
   const name=div('card-name',ctx.v.showPageIcon===false?null:pageIcon(p,banner?14:17),span(list||banner?'truncate':'card-heading',title(p)))
@@ -103,74 +338,318 @@ function dropTarget(ctx,el,move){
     viewChange(ctx,()=>move(source,e))
   })
 }
-// Progressive viewport-driven sentinel loader: eliminates manual "Load more" clicks in Board/List/Gallery
-function attachAutoStream(container,items,renderOne,scrollRoot=null){
-  let rendered=0
-  const sentinel=div('stream-sentinel')
-  const appendBatch=()=>{
-    const end=Math.min(items.length,rendered+BATCH_SIZE)
-    if(end<=rendered)return
-    const frag=document.createDocumentFragment()
-    for(let i=rendered;i<end;i++)frag.append(renderOne(items[i]))
-    rendered=end
-    container.insertBefore(frag,sentinel)
-    if(rendered>=items.length){
-      obs?.disconnect()
-      sentinel.remove()
-    }
-  }
-  container.append(sentinel)
-  const obs=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
-    if(entries.some(e=>e.isIntersecting))appendBatch()
-  },{root:scrollRoot,rootMargin:'240px'}):null
-  appendBatch()
-  if(rendered<items.length&&obs)obs.observe(sentinel)
-  else if(rendered<items.length){
-    sentinel.append(btn('down',L('继续显示 ','Show more ')+(items.length-rendered),appendBatch,'btn subtle'))
-  }
+
+function estimateCardHeight(ctx: any, isGallery: boolean){
+  const v=ctx.v
+  const mode=v.preview??(isGallery?'content':'none')
+  const previewH=mode==='none'?0:(v.cardSize==='small'?106:v.cardSize==='large'?196:144)
+  const visibleProps=Math.min(5,Math.max(0,ctx.cols.length-1))
+  return previewH+52+visibleProps*22
 }
-function cards(ctx){
+
+function renderListItemNode(ctx: any, entry: any, nested: boolean, keyFor: (p: any) => string, groupKey: string){
+  const p=nested?entry.p:entry
+  const node=card(ctx,p,'list')
+  if(nested){
+    const arrow=entry.count?ib(entry.closed?'right':'down',L('展开或收起子项目','Toggle sub-items'),()=>{
+      if(entry.closed)S.collapsed.delete(keyFor(p));else S.collapsed.add(keyFor(p))
+      S.render('db:'+ctx.db.id)
+    },'tiny',15):span('')
+    arrow.style.flex='0 0 18px';arrow.style.marginLeft=Math.min(entry.depth*18,120)+'px'
+    node.prepend(arrow)
+  }
+  if(!ctx.locked)node.prepend(ctx.rowTools(p,node,groupKey))
+  return node
+}
+
+function renderListView(ctx: any){
   const {db,v,rows}=ctx
-  const c=column(db,v.group),board=v.layout==='board',list=v.layout==='list'
-  const groups=groupBy(S.doc,rows,c,!(v.hideEmpty??!board))
+  const c=column(db,v.group)
+  const groups=groupBy(S.doc,rows,c,!(v.hideEmpty??true))
   if(!groups.length)groups.push(['',[]])
-  const root=div('cards-view '+v.layout+' size-'+(v.cardSize||'medium'))
+  const nested=db.subitems&&(!v.subitems||v.subitems==='nested')
+  const keyFor=p=>'item:'+v.id+':'+p.id
+  const flat: any[]=[]
   for(const [key,items] of groups){
     const closed=c&&S.collapsed.has(v.id+':'+key)
-    const section=div('card-section'+(closed?' folded':''))
-    if(c)section.append(groupHeader(ctx,c,key,items))
+    if(c)flat.push({kind:'group',key,items,closed})
     if(!closed){
-      const contents=div('cards'+(board?' board-cards-scroll':''))
-      const nested=list&&db.subitems&&(!v.subitems||v.subitems==='nested')
-      const keyFor=p=>'item:'+v.id+':'+p.id
       const visible=nested?recordTree(items,p=>S.collapsed.has(keyFor(p))):items
-      attachAutoStream(contents,visible,entry=>{
-        const p=nested?entry.p:entry,node=card(ctx,p,list?'list':'card')
-        if(nested){
-          const arrow=entry.count?ib(entry.closed?'right':'down',L('展开或收起子项目','Toggle sub-items'),()=>{
-            if(entry.closed)S.collapsed.delete(keyFor(p));else S.collapsed.add(keyFor(p))
-            S.render('db:'+db.id)
-          },'tiny',15):span('')
-          arrow.style.flex='0 0 18px';arrow.style.marginLeft=Math.min(entry.depth*18,120)+'px'
-          node.prepend(arrow)
+      for(let i=0;i<visible.length;i++)flat.push({kind:'row',entry:visible[i],groupKey:key})
+      if(!ctx.locked)flat.push({kind:'add',groupKey:key})
+    }
+  }
+  const fullPage=!!(ctx.p.database||ctx.expanded)
+  if(flat.length<=VIRTUAL_LIST_THRESHOLD&&!fullPage){
+    const root=div('cards-view list size-'+(v.cardSize||'medium'))
+    for(const [key,items] of groups){
+      const closed=c&&S.collapsed.has(v.id+':'+key)
+      const section=div('card-section'+(closed?' folded':''))
+      if(c)section.append(groupHeader(ctx,c,key,items))
+      if(!closed){
+        const contents=div('cards')
+        const visible=nested?recordTree(items,p=>S.collapsed.has(keyFor(p))):items
+        for(const entry of visible)contents.append(renderListItemNode(ctx,entry,nested,keyFor,key))
+        if(!ctx.locked)contents.append(btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?key:undefined}),'card-add'))
+        section.append(contents)
+        if(c&&!readOnly.includes(c.type))dropTarget(ctx,section,(p,e)=>{
+          const target=e.target.closest('.record-list')
+          ctx.move(p,key)
+          if(target){moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2);invalidateDB(db)}
+        })
+      }
+      root.append(section)
+    }
+    return root
+  }
+
+  // True windowed virtual recycling for large / full-page List views (constant bounded DOM!)
+  const scroller=div('vlayout-scroll list-vscroll'+(fullPage?' full-vscroll':' inline-vscroll'))
+  const body=div('vlayout-body cards-view list size-'+(v.cardSize||'medium'))
+  scroller.append(body)
+  const heights=new Int32Array(flat.length)
+  for(let i=0;i<flat.length;i++){
+    const it=flat[i]
+    heights[i]=it.kind==='group'?44:it.kind==='add'?36:39
+  }
+  new VirtualLayoutHost({
+    blockId:ctx.b.id,
+    scroller,
+    body,
+    heights,
+    measureDynamic:false,
+    fallbackHeight:fullPage?Math.max(480,(window.innerHeight||900)-180):560,
+    scrollKey:'list:'+ctx.b.id+':'+v.id,
+    renderOne:idx=>{
+      const it=flat[idx]
+      if(it.kind==='group'){
+        const hdr=groupHeader(ctx,c,it.key,it.items)
+        if(c&&!readOnly.includes(c.type))dropTarget(ctx,hdr,p=>ctx.move(p,it.key))
+        return hdr
+      }
+      if(it.kind==='add'){
+        return btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?it.groupKey:undefined}),'card-add')
+      }
+      return renderListItemNode(ctx,it.entry,nested,keyFor,it.groupKey)
+    }
+  })
+  return scroller
+}
+
+function renderGalleryView(ctx: any){
+  const {db,v,rows}=ctx
+  const c=column(db,v.group)
+  const groups=groupBy(S.doc,rows,c,!(v.hideEmpty??true))
+  if(!groups.length)groups.push(['',[]])
+  const totalCount=groups.reduce((s,[,items])=>s+items.length,0)
+  const fullPage=!!(ctx.p.database||ctx.expanded)
+  if(totalCount<=VIRTUAL_GALLERY_THRESHOLD&&!fullPage){
+    const root=div('cards-view gallery size-'+(v.cardSize||'medium'))
+    for(const [key,items] of groups){
+      const closed=c&&S.collapsed.has(v.id+':'+key)
+      const section=div('card-section'+(closed?' folded':''))
+      if(c)section.append(groupHeader(ctx,c,key,items))
+      if(!closed){
+        const contents=div('cards')
+        for(const p of items)contents.append(card(ctx,p,'card'))
+        if(!ctx.locked)contents.append(btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?key:undefined}),'card-add'))
+        section.append(contents)
+        if(c&&!readOnly.includes(c.type))dropTarget(ctx,section,(p,e)=>{
+          const target=e.target.closest('.record-card')
+          ctx.move(p,key)
+          if(target){moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2);invalidateDB(db)}
+        })
+      }
+      root.append(section)
+    }
+    return root
+  }
+
+  // Row-chunked windowed virtual grid for Gallery view
+  const minCardW=v.cardSize==='small'?180:v.cardSize==='large'?315:236
+  const gap=12
+  const estRowH=estimateCardHeight(ctx,true)+gap
+  const scroller=div('vlayout-scroll gallery-vscroll'+(fullPage?' full-vscroll':' inline-vscroll'))
+  const body=div('vlayout-body cards-view gallery size-'+(v.cardSize||'medium'))
+  scroller.append(body)
+
+  const initialWidth=ctx.root?.clientWidth||Math.min(1160,(window.innerWidth||1200)-280)
+  let colsPerRow=computeGridMetrics(initialWidth,minCardW,Math.max(1,totalCount),gap).colsPerRow
+  let flat: any[]=[]
+  const buildChunks=(cols: number)=>{
+    const out: any[]=[]
+    for(const [key,items] of groups){
+      const closed=c&&S.collapsed.has(v.id+':'+key)
+      if(c)out.push({kind:'group',key,items,closed})
+      if(!closed){
+        for(let i=0;i<items.length;i+=cols){
+          out.push({kind:'gridRow',items:items.slice(i,i+cols),cols,groupKey:key})
         }
-        if(list&&!ctx.locked)node.prepend(ctx.rowTools(p,node,key))
-        return node
-      },board?contents:null)
-      if(!ctx.locked)contents.append(btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?key:undefined}),'card-add'))
-      section.append(contents)
-      if(c&&!readOnly.includes(c.type))dropTarget(ctx,section,(p,e)=>{
-        const target=e.target.closest('.record-card,.record-list')
-        ctx.move(p,key)
-        if(target){
-          moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2)
-          invalidateDB(db)
-        }
+        if(!ctx.locked)out.push({kind:'add',groupKey:key})
+      }
+    }
+    return out
+  }
+  const buildHeights=(list: any[])=>{
+    const hArr=new Int32Array(list.length)
+    for(let i=0;i<list.length;i++){
+      const it=list[i]
+      hArr[i]=it.kind==='group'?46:it.kind==='add'?46:estRowH
+    }
+    return hArr
+  }
+  flat=buildChunks(colsPerRow)
+  const renderChunk=(idx: number)=>{
+    const it=flat[idx]
+    if(it.kind==='group'){
+      const hdr=groupHeader(ctx,c,it.key,it.items)
+      if(c&&!readOnly.includes(c.type))dropTarget(ctx,hdr,p=>ctx.move(p,it.key))
+      return hdr
+    }
+    if(it.kind==='add'){
+      return btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?it.groupKey:undefined}),'card-add')
+    }
+    const rowEl=div('vgallery-row')
+    rowEl.style.gridTemplateColumns='repeat('+it.cols+',minmax(0,1fr))'
+    for(let j=0;j<it.items.length;j++)rowEl.append(card(ctx,it.items[j],'card'))
+    if(c&&!readOnly.includes(c.type))dropTarget(ctx,rowEl,(p,e)=>{
+      const target=e.target.closest('.record-card')
+      ctx.move(p,it.groupKey)
+      if(target){moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2);invalidateDB(db)}
+    })
+    return rowEl
+  }
+  const host=new VirtualLayoutHost({
+    blockId:ctx.b.id,
+    scroller,
+    body,
+    heights:buildHeights(flat),
+    gap,
+    measureDynamic:true,
+    fallbackHeight:fullPage?Math.max(480,(window.innerHeight||900)-180):560,
+    scrollKey:'gallery:'+ctx.b.id+':'+v.id,
+    baseOverscan:2,
+    maxOverscan:5,
+    renderOne:renderChunk,
+    onViewportResize:()=>{
+      const w=scroller.clientWidth
+      if(!w)return
+      const nextCols=computeGridMetrics(w,minCardW,Math.max(1,totalCount),gap).colsPerRow
+      if(nextCols!==colsPerRow){
+        colsPerRow=nextCols
+        flat=buildChunks(colsPerRow)
+        host.reset(buildHeights(flat),renderChunk)
+      }
+    }
+  })
+  return scroller
+}
+
+function setBoardSubValue(ctx: any, p: any, subCol: any, subKey: string){
+  if(!subCol||readOnly.includes(subCol.type)||subCol.type==='title'||p.locked||S.team?.columnLocked(ctx,subCol))return
+  const val=subCol.type==='person'?(subKey?[String(subKey)]:[]):parseCell(S.doc,subCol,subKey)
+  setCell(S.doc,p,subCol,val)
+}
+
+function renderBoardColumn(ctx: any, c: any, key: string, items: any[], subCol?: any, subKey?: string){
+  const {db,v}=ctx
+  const closed=!subCol&&c&&S.collapsed.has(v.id+':'+key)
+  const section=div('card-section'+(closed?' folded':''))
+  const extraProps=subCol&&subKey!==undefined&&!readOnly.includes(subCol.type)&&subCol.type!=='title'
+    ?{[subCol.id]:subCol.type==='person'?(subKey?[String(subKey)]:[]):parseCell(S.doc,subCol,subKey)}
+    :undefined
+  if(c&&!subCol)section.append(groupHeader(ctx,c,key,items))
+  if(!closed){
+    const contents=div('cards board-cards-scroll')
+    if(items.length<=VIRTUAL_BOARD_THRESHOLD){
+      for(let i=0;i<items.length;i++)contents.append(card(ctx,items[i],'card'))
+    }else{
+      // True per-column windowed virtual recycling (constant ~12-18 cards per column even at 100k rows!)
+      const gap=7
+      const estH=estimateCardHeight(ctx,false)+gap
+      const body=div('vlayout-body board-vbody')
+      contents.classList.add('board-vscroll')
+      contents.append(body)
+      const heights=new Int32Array(items.length)
+      heights.fill(estH)
+      new VirtualLayoutHost({
+        blockId:ctx.b.id,
+        scroller:contents,
+        body,
+        heights,
+        gap,
+        measureDynamic:true,
+        fallbackHeight:Math.max(360,(window.innerHeight||900)-260),
+        scrollKey:'board:'+ctx.b.id+':'+v.id+':'+key+':'+(subKey||''),
+        renderOne:idx=>card(ctx,items[idx],'card'),
       })
     }
-    root.append(section)
+    section.append(contents)
+    if(!ctx.locked){
+      section.append(btn('plus',L('新建页面','New page'),()=>ctx.add({group:c?key:undefined,...(extraProps?{props:extraProps}:{})}),'card-add'))
+    }
+    const canMovePrimary=c&&!readOnly.includes(c.type)&&!S.team?.columnLocked(ctx,c)
+    const canMoveSub=subCol&&!readOnly.includes(subCol.type)&&subCol.type!=='title'&&!S.team?.columnLocked(ctx,subCol)
+    if(canMovePrimary||canMoveSub)dropTarget(ctx,section,(p,e)=>{
+      const target=e.target.closest('.record-card')
+      if(canMovePrimary)ctx.move(p,key)
+      if(canMoveSub)setBoardSubValue(ctx,p,subCol,subKey||'')
+      if(target){
+        moveTo(db.order,p.id,target.dataset.row,e.clientY>pos(target).top+pos(target).height/2)
+        invalidateDB(db)
+      }
+    })
   }
-  if(board&&c&&tagTypes.includes(c.type)&&!ctx.configLocked){
+  return section
+}
+
+function renderBoardView(ctx: any){
+  const {db,v,rows}=ctx
+  const c=column(db,v.group)
+  const subCol=v.subGroup&&v.subGroup!==v.group?column(db,v.subGroup):null
+  const groups=groupBy(S.doc,rows,c,!(v.hideEmpty??false))
+  if(!groups.length)groups.push(['',[]])
+
+  if(subCol){
+    // Board with horizontal collapsible swimlanes (Sub-group!)
+    const subGroups=groupBy(S.doc,rows,subCol,false)
+    if(!subGroups.length)subGroups.push(['',[]])
+    const wrap=div('board-swimlanes size-'+(v.cardSize||'medium'))
+    // Shared sticky column header bar
+    const colHead=div('cards-view board board-lane-headers')
+    for(const [key,items] of groups){
+      const colBox=div('card-section board-head-col',groupHeader(ctx,c,key,items))
+      colHead.append(colBox)
+    }
+    wrap.append(colHead)
+    for(const [subKey,subRows] of subGroups){
+      const laneUid='sub:'+v.id+':'+subKey
+      const laneClosed=S.collapsed.has(laneUid)
+      const laneToggle=btn(laneClosed?'right':'down',[groupLabel(ctx,subCol,subKey),span('group-count',String(subRows.length))],()=>{
+        laneClosed?S.collapsed.delete(laneUid):S.collapsed.add(laneUid)
+        S.render('db:'+db.id)
+      },'btn group-label lane-label','',14)
+      laneToggle.dataset.groupKey=laneUid
+      laneToggle.setAttribute('aria-expanded',String(!laneClosed))
+      const lane=div('board-lane'+(laneClosed?' folded':''),div('board-lane-head',laneToggle))
+      if(!laneClosed){
+        const byPrimary=new Map<string, any[]>(groupBy(S.doc,subRows,c,true))
+        const colsRow=div('cards-view board size-'+(v.cardSize||'medium'))
+        for(const [key] of groups){
+          colsRow.append(renderBoardColumn(ctx,c,key,byPrimary.get(key)||[],subCol,subKey))
+        }
+        lane.append(colsRow)
+      }
+      wrap.append(lane)
+    }
+    return wrap
+  }
+
+  const root=div('cards-view board size-'+(v.cardSize||'medium'))
+  for(const [key,items] of groups){
+    root.append(renderBoardColumn(ctx,c,key,items))
+  }
+  if(c&&tagTypes.includes(c.type)&&!ctx.configLocked){
     const add=btn('plus',L('新建分组','New group'),()=>{
       const newGroup=input('',L('分组名称','Group name'),null,{onkeydown:e=>{
         if(e.key==='Enter'&&newGroup.value.trim()){
@@ -187,6 +666,13 @@ function cards(ctx){
   }
   return root
 }
+
+function cards(ctx){
+  if(ctx.v.layout==='list')return renderListView(ctx)
+  if(ctx.v.layout==='gallery')return renderGalleryView(ctx)
+  return renderBoardView(ctx)
+}
+
 function dayDiff(a,b){return Math.round((Date.parse(a.slice(0,10))-Date.parse(b.slice(0,10)))/86400000)}
 function dateShift(v,next){
   const [a,b]=dayRange(v)
@@ -249,7 +735,10 @@ function calendar(ctx,timeline=false){
     S.month[v.id]=step?new Date(date.getFullYear(),date.getMonth()+step,1):new Date()
     S.render('db:'+db.id)
   }
-  const missing=rows.filter(p=>empty(cell(S.doc,p,c)))
+  const missing: any[]=[]
+  for(let i=0;i<rows.length;i++){
+    if(empty(cell(S.doc,rows[i],c)))missing.push(rows[i])
+  }
   const root=div('calendar-layout'+(timeline?' timeline-view scale-'+scaleKey:''))
   const scalePicker=timeline?div('timeline-scales',Object.entries(timelineScales).map(([k,meta])=>btn(null,L(...meta.label),()=>{
     scaleState.set(v.id,k);S.render('db:'+db.id)
@@ -265,33 +754,43 @@ function calendar(ctx,timeline=false){
     const firstDate=new Date(date.getFullYear(),date.getMonth(),1,12)
     const days=cfg.days||new Date(date.getFullYear(),date.getMonth()+1,0).getDate()
     const dayKeys=Array.from({length:days},(_,idx)=>plusDays(idx,firstDate))
-    const first=dayKeys[0]
-    const grid=div('timeline-grid')
-    grid.style.setProperty('--days',days)
-    grid.style.setProperty('--day-col',cfg.minCol+'px')
-    const axis=div('time-row time-top',div('time-name',column(db,'title').name))
-    for(let i=0;i<days;i++){
-      const key=dayKeys[i]
-      const dayNum=key.slice(8)
-      const labelText=dayNum==='01'||i===0?key.slice(5):String(Number(dayNum))
-      axis.append(btn(null,labelText,()=>!ctx.locked&&ctx.add({day:key}),'time-day'+(key===dayKey()?' current-day':''),key))
+    const first=dayKeys[0],lastDayKey=dayKeys[days-1],todayStr=dayKey()
+    const todayIdx=dayKeys.indexOf(todayStr)
+    const fullPage=!!(ctx.p.database||ctx.expanded)
+
+    const visibleRows: any[]=[]
+    for(let i=0;i<rows.length;i++){
+      const p=rows[i]
+      const [s,end]=dayRange(cell(S.doc,p,c))
+      if(!s){visibleRows.push(p);continue}
+      const s10=s.slice(0,10),e10=(end||s).slice(0,10)
+      if(s10<=lastDayKey&&e10>=first)visibleRows.push(p)
     }
-    grid.append(axis)
-    const visibleRows=rows.filter(p=>{
-      const [s,end]=dayRange(cell(S.doc,p,c)),e=end||s
-      return !s||(dayDiff(s,first)<days&&dayDiff(e,first)>=0)
-    })
-    attachAutoStream(grid,visibleRows,p=>{
+
+    const renderTimelineRow=(p: any)=>{
       const [s,end]=dayRange(cell(S.doc,p,c)),e=end||s
       const lineRow=div('time-row',btn(pageIcon(p,16),title(p),()=>ctx.open(p),'time-name'))
-      for(let i=0;i<days;i++){
-        const key=dayKeys[i]
-        const slot=h('button',{class:'time-day'+(key===dayKey()?' current-day':''),'aria-label':key,onclick:()=>{
-          if(!ctx.locked&&!p.locked)viewChange(ctx,()=>setCell(S.doc,p,c,dateShift(cell(S.doc,p,c),key)))
-        }})
-        dropTarget(ctx,slot,source=>setCell(S.doc,source,c,dateShift(cell(S.doc,source,c),key)))
-        lineRow.append(slot)
+      lineRow.dataset.row=p.id
+      // Single lightweight hit-track replaces 21-90 per-row day buttons (15x DOM reduction!)
+      const track=div('time-track')
+      track.style.gridColumn='2 / '+(days+2)
+      const dayAtEvent=(ev: any)=>{
+        const r=track.getBoundingClientRect()
+        if(!r.width)return first
+        const idx=clamp(Math.floor(((ev.clientX-r.left)/r.width)*days),0,days-1)
+        return dayKeys[idx]
       }
+      track.onclick=ev=>{
+        if(ev.target!==track)return
+        if(!ctx.locked&&!p.locked)viewChange(ctx,()=>setCell(S.doc,p,c,dateShift(cell(S.doc,p,c),dayAtEvent(ev))))
+      }
+      dropTarget(ctx,track,(source,ev)=>setCell(S.doc,source,c,dateShift(cell(S.doc,source,c),dayAtEvent(ev))))
+      if(todayIdx>=0){
+        const todayLine=div('time-today-line')
+        todayLine.style.left=((todayIdx/days)*100)+'%'
+        track.append(todayLine)
+      }
+      lineRow.append(track)
       if(s){
         const start=clamp(dayDiff(s,first),0,days-1),last=clamp(dayDiff(e,first),0,days-1)
         const bar=h('div',{class:'time-entry',role:'button',tabindex:0,'data-tip':dateLabel(cell(S.doc,p,c),c),onclick:ev=>{
@@ -308,24 +807,72 @@ function calendar(ctx,timeline=false){
         lineRow.append(bar)
       }
       return lineRow
-    })
-    root.append(grid)
+    }
+
+    const axis=div('time-row time-top',div('time-name',column(db,'title').name))
+    for(let i=0;i<days;i++){
+      const key=dayKeys[i]
+      const dayNum=key.slice(8)
+      const labelText=dayNum==='01'||i===0?key.slice(5):String(Number(dayNum))
+      axis.append(btn(null,labelText,()=>!ctx.locked&&ctx.add({day:key}),'time-day'+(key===todayStr?' current-day':''),key))
+    }
+
+    if(visibleRows.length<=VIRTUAL_TIMELINE_THRESHOLD&&!fullPage){
+      const grid=div('timeline-grid')
+      grid.style.setProperty('--days',String(days))
+      grid.style.setProperty('--day-col',cfg.minCol+'px')
+      grid.append(axis)
+      for(let i=0;i<visibleRows.length;i++)grid.append(renderTimelineRow(visibleRows[i]))
+      root.append(grid)
+    }else{
+      const scroller=div('vlayout-scroll timeline-vscroll'+(fullPage?' full-vscroll':' inline-vscroll'))
+      const grid=div('timeline-grid timeline-vgrid')
+      grid.style.setProperty('--days',String(days))
+      grid.style.setProperty('--day-col',cfg.minCol+'px')
+      const body=div('vlayout-body timeline-vbody')
+      grid.append(axis,body)
+      scroller.append(grid)
+      const heights=new Int32Array(visibleRows.length)
+      heights.fill(38)
+      new VirtualLayoutHost({
+        blockId:ctx.b.id,
+        scroller,
+        body,
+        heights,
+        measureDynamic:false,
+        fallbackHeight:fullPage?Math.max(460,(window.innerHeight||900)-220):520,
+        scrollKey:'timeline:'+ctx.b.id+':'+v.id+':'+first,
+        renderOne:idx=>renderTimelineRow(visibleRows[idx]),
+      })
+      root.append(scroller)
+    }
     if(!ctx.locked)root.append(btn('plus',L('新建页面','New page'),()=>ctx.add({day:first}),'btn subtle'))
     return root
   }
 
-  // Calendar view with multi-day span continuity badges & drag-to-reschedule
+  // O(R) single-pass month-window bucketing for Calendar view (replaces O(42 * R) scan!)
   const grid=div('calendar-grid',weekLabels(weekStart).map(l=>div('calendar-week',l)))
-  // Pre-index events by month window for O(R) instead of O(42 * R)
-  const datedRows=[]
+  const daySpecs=calendarGrid(date,(d,key,other)=>({d,key,other}),weekStart)
+  const firstKey=daySpecs[0].key
+  const lastKey=daySpecs[daySpecs.length-1].key
+  const buckets: any[][]=Array.from({length:daySpecs.length},()=>[])
+  const keyToIdx=new Map<string, number>()
+  for(let i=0;i<daySpecs.length;i++)keyToIdx.set(daySpecs[i].key,i)
   for(let i=0;i<rows.length;i++){
     const p=rows[i]
-    const [start,end]=dayRange(cell(S.doc,p,c))
-    if(start)datedRows.push({p,start:start.slice(0,10),end:(end||start).slice(0,10)})
+    const [startRaw,endRaw]=dayRange(cell(S.doc,p,c))
+    if(!startRaw)continue
+    const start=startRaw.slice(0,10),end=(endRaw||startRaw).slice(0,10)
+    if(end<firstKey||start>lastKey)continue
+    const sIdx=start<=firstKey?0:(keyToIdx.get(start)??0)
+    const eIdx=end>=lastKey?daySpecs.length-1:(keyToIdx.get(end)??daySpecs.length-1)
+    const entry={p,start,end}
+    for(let d=sIdx;d<=eIdx;d++)buckets[d].push(entry)
   }
-  const cells=calendarGrid(date,(d,key,other)=>{
-    const here=datedRows.filter(itemRow=>itemRow.start<=key&&itemRow.end>=key)
-    const cellDiv=div('month-cell'+(other?' adjacent':'')+(dayKey()===key?' current-day':''),
+  const todayStr=dayKey()
+  const cells=daySpecs.map(({d,key,other},idx)=>{
+    const here=buckets[idx]
+    const cellDiv=div('month-cell'+(other?' adjacent':'')+(todayStr===key?' current-day':''),
       div('date-number',!ctx.locked?ib('plus',L('在此日期新建','New on this date'),()=>ctx.add({day:key}),'tiny',15):null,grow(),span('',d.getDate()===1?L((d.getMonth()+1)+'月1日',d.toLocaleDateString('en',{month:'short',day:'numeric'})):d.getDate())))
     cellDiv.dataset.day=key
     for(const entry of here.slice(0,4)){
@@ -335,17 +882,24 @@ function calendar(ctx,timeline=false){
       if(multi)el.dataset.tip=dateLabel(cell(S.doc,entry.p,c),c)
       cellDiv.append(el)
     }
-    if(here.length>4)cellDiv.append(btn(null,'+'+(here.length-4)+L(' 条',' more'),(e,t)=>pop(t,here.map(x=>item(pageIcon(x.p),title(x.p),()=>ctx.open(x.p)))),'btn small subtle'))
+    if(here.length>4)cellDiv.append(btn(null,'+'+(here.length-4)+L(' 条',' more'),(e,t)=>pop(t,here.slice(0,100).map(x=>item(pageIcon(x.p),title(x.p),()=>ctx.open(x.p)))),'btn small subtle'))
     if(!ctx.locked)cellDiv.ondblclick=e=>{if(e.target===cellDiv)ctx.add({day:key})}
     dropTarget(ctx,cellDiv,p=>setCell(S.doc,p,c,dateShift(cell(S.doc,p,c),key)))
     return cellDiv
-  },weekStart)
+  })
   grid.append(...cells);root.append(grid);return root
 }
+
 const chartTypes:[string,string,string][]=[['column','柱状图','Vertical bar'],['bar','条形图','Horizontal bar'],['line','折线图','Line'],['donut','环形图','Donut']]
+const chartAggs:[string,string,string][]=[['sum','求和','Sum'],['avg','平均值','Average'],['median','中位数','Median'],['min','最小值','Min'],['max','最大值','Max']]
+const chartSorts:[string,string,string][]=[['default','默认顺序','Default order'],['value_desc','按数值降序','Value descending'],['value_asc','按数值升序','Value ascending'],['label_asc','按分组名称','Label A–Z']]
 function chartTypeLabel(kind: any){
   const found=chartTypes.find(([id])=>id===(kind||'bar'))
   return found?L(found[1],found[2]):L('条形图','Horizontal bar')
+}
+function chartAggLabel(agg: any){
+  const found=chartAggs.find(([id])=>id===(agg||'sum'))
+  return found?L(found[1],found[2]):L('求和','Sum')
 }
 function chartControl(ic: any, text: any, tooltip: any, role: string, fn: any){
   const b=btn(ic,text,fn,'btn small border chart-ctl',tooltip,14)
@@ -356,16 +910,26 @@ function chartControl(ic: any, text: any, tooltip: any, role: string, fn: any){
 }
 function openChartTypeMenu(ctx: any, target: any){
   const cur=ctx.v.chart||'bar'
+  const curSort=ctx.v.chartSort||'default'
   pop(target,[label(L('图表类型','Chart type')),
-    ...chartTypes.map(([id,zh,en])=>item('chart',L(zh,en),()=>viewChange(ctx,()=>{ctx.v.chart=id}),cur===id?icon('check',15):null))
-  ],{width:198,align:'right'})
+    ...chartTypes.map(([id,zh,en])=>item('chart',L(zh,en),()=>viewChange(ctx,()=>{ctx.v.chart=id}),cur===id?icon('check',15):null)),
+    line(),
+    label(L('排序方式','Sort bars')),
+    ...chartSorts.map(([id,zh,en])=>item('sort',L(zh,en),()=>viewChange(ctx,()=>{if(id==='default')delete ctx.v.chartSort;else ctx.v.chartSort=id}),curSort===id?icon('check',15):null))
+  ],{width:210,align:'right'})
 }
 function openChartMeasureMenu(ctx: any, target: any){
   const {db,v}=ctx
   const numeric=db.columns.filter(c=>['number','formula','rollup'].includes(c.type))
+  const curAgg=v.chartAgg||'sum'
   pop(target,[label(L('统计值','Measure')),
-    item('hash',L('记录数','Count'),()=>viewChange(ctx,()=>{v.chartValue=''}),!v.chartValue?icon('check',15):null),
-    ...numeric.map(c=>item('hash',L('求和 · ','Sum · ')+c.name,()=>viewChange(ctx,()=>{v.chartValue=c.id}),v.chartValue===c.id?icon('check',15):null)),
+    item('hash',L('记录数','Count'),()=>viewChange(ctx,()=>{v.chartValue='';delete v.chartAgg}),!v.chartValue?icon('check',15):null),
+    ...numeric.map(c=>item('hash',chartAggLabel(curAgg)+' · '+c.name,()=>viewChange(ctx,()=>{v.chartValue=c.id;if(!v.chartAgg)v.chartAgg='sum'}),v.chartValue===c.id?icon('check',15):null)),
+    ...(v.chartValue?[
+      line(),
+      label(L('聚合方式','Aggregation')),
+      ...chartAggs.map(([id,zh,en])=>item('sigma',L(zh,en),()=>viewChange(ctx,()=>{v.chartAgg=id}),curAgg===id?icon('check',15):null))
+    ]:[]),
     line(),
     item('plus',L('新建数值列','New number property'),()=>{
       let name=L('数值','Value')
@@ -374,10 +938,11 @@ function openChartMeasureMenu(ctx: any, target: any){
         const created=col('number',name)
         db.columns.push(created)
         v.chartValue=created.id
+        v.chartAgg='sum'
       })
       toast(L('已新建数值列并设为统计值','Added number property for chart'))
     })
-  ],{width:238,align:'right'})
+  ],{width:242,align:'right'})
 }
 function openChartTable(ctx: any){
   const existing=ctx.b.views.find(x=>x.layout==='table')
@@ -428,17 +993,46 @@ function chart(ctx){
   const {rows,v,db}=ctx
   const prop=column(db,v.group)
   const data=column(db,v.chartValue)
-  const groups=groupBy(S.doc,rows,prop,v.hideEmpty===false)
-  const values=groups.map(([,items])=>data?calculateColumn(S.doc,db,items,data,'sum'):items.length)
+  const aggMode=data?(v.chartAgg||'sum'):'count'
+  const rawGroups=groupBy(S.doc,rows,prop,v.hideEmpty===false)
+  const stringifyLabel=k=>{
+    if(!k)return L('无','None')
+    if(prop?.type==='person')return S.team?.info?.people?.find((u: any)=>u.id===k)?.name||globalThis.boundlessName?.(k)||String(k)
+    if(prop?.type==='relation')return title(S.doc.pages[k])
+    if(prop?.type==='check')return k==='true'?L('已勾选','Checked'):L('未勾选','Unchecked')
+    return String(k)
+  }
+  const entries=rawGroups.map(([key,items],origIdx)=>({
+    key,
+    items,
+    value:data?calculateColumn(S.doc,db,items,data,aggMode):items.length,
+    origIdx,
+  }))
+  if(v.chartSort==='value_desc'||v.chartSort==='value_asc'){
+    const desc=v.chartSort==='value_desc'
+    entries.sort((a,b)=>{
+      const ea=a.value===''||a.value==null||!Number.isFinite(Number(a.value))
+      const eb=b.value===''||b.value==null||!Number.isFinite(Number(b.value))
+      if(ea!==eb)return ea?1:-1
+      if(ea&&eb)return a.origIdx-b.origIdx
+      const d=Number(a.value)-Number(b.value)
+      return (desc?-d:d)||a.origIdx-b.origIdx
+    })
+  }else if(v.chartSort==='label_asc')entries.sort((a,b)=>stringifyLabel(a.key).localeCompare(stringifyLabel(b.key),'zh-Hans-CN',{numeric:true}))
+
+  const groups=entries.map(e=>[e.key,e.items])
+  const values=entries.map(e=>e.value)
+  const fmtVal=(val: any)=>val===''||val==null?'—':formatNumber(val,data)
   const max=Math.max(1,...values.map(x=>Math.abs(Number(x)||0)))
   const total=values.reduce((s,x)=>s+Math.abs(Number(x)||0),0)
   const palette=groups.map(([key],i)=>'var(--t-'+(prop?.options.find(o=>o.name===key)?.color||['blue','green','orange','purple','yellow','pink','red','brown','gray'][i%9])+')')
   const panel=div('chart-panel')
-  const heading=div('chart-title',data?data.name:L('记录数','Count'),prop?' · '+prop.name:'',span('meta chart-total',' · '+rows.length+L(' 条',' records')))
+  const measureTitle=data?(chartAggLabel(aggMode)+' · '+data.name):L('记录数','Count')
+  const heading=div('chart-title',measureTitle,prop?' · '+prop.name:'',span('meta chart-total',' · '+rows.length+L(' 条',' records')))
   const controls=!ctx.configLocked?div('chart-controls',
-    chartControl('chart',chartTypeLabel(v.chart),L('切换图表类型','Change chart type'),'type',(e,t)=>openChartTypeMenu(ctx,t)),
+    chartControl('chart',chartTypeLabel(v.chart),L('切换图表类型与排序','Change chart type & sort'),'type',(e,t)=>openChartTypeMenu(ctx,t)),
     chartControl('group',L('分组: ','Group: ')+(prop?prop.name:L('未设置','None')),L('选择分组依据','Group by'),'group',(e,t)=>S.groups(ctx,t)),
-    chartControl('hash',L('统计: ','Value: ')+(data?data.name:L('记录数','Count')),L('选择统计值','Choose measure'),'measure',(e,t)=>openChartMeasureMenu(ctx,t)),
+    chartControl('hash',L('统计: ','Value: ')+(data?(chartAggLabel(aggMode)+'·'+data.name):L('记录数','Count')),L('选择统计值与聚合方式','Choose measure & aggregation'),'measure',(e,t)=>openChartMeasureMenu(ctx,t)),
   ):null
   panel.append(div('chart-head',heading,controls))
   if(!rows.length){
@@ -454,16 +1048,9 @@ function chart(ctx){
       actions))
     return panel
   }
-  const stringifyLabel=k=>{
-    if(!k)return L('无','None')
-    if(prop?.type==='person')return S.team?.info?.people?.find((u: any)=>u.id===k)?.name||globalThis.boundlessName?.(k)||String(k)
-    if(prop?.type==='relation')return title(S.doc.pages[k])
-    if(prop?.type==='check')return k==='true'?L('已勾选','Checked'):L('未勾选','Unchecked')
-    return String(k)
-  }
   const show=(idx,t)=>pop(t,[label(stringifyLabel(groups[idx][0])),...groups[idx][1].slice(0,100).map(p=>item(pageIcon(p),title(p),()=>ctx.open(p)))],{width:280})
   const legend=div('chart-legend',groups.map(([key],i)=>{
-    const it=btn(null,[h('span',{class:'dot',style:{background:palette[i]}}),groupLabel(ctx,prop,key),grow(),span('val',formatNumber(values[i],data))],(e,t)=>show(i,t),'legend-item')
+    const it=btn(null,[h('span',{class:'dot',style:{background:palette[i]}}),groupLabel(ctx,prop,key),grow(),span('val',fmtVal(values[i]))],(e,t)=>show(i,t),'legend-item')
     it.style.setProperty('--i',String(Math.min(i,10)))
     return it
   }))
@@ -499,7 +1086,7 @@ function chart(ctx){
   }else if(v.chart==='column'){
     panel.append(div('column-chart',groups.map(([key],i)=>{
       const it=btn(null,[
-        span('col-val',formatNumber(values[i],data)),
+        span('col-val',fmtVal(values[i])),
         div('col-space',h('div',{class:'col-fill',style:{height:Math.max(2,Math.abs(Number(values[i])||0)/max*100)+'%',background:palette[i]}})),
         div('col-name',groupLabel(ctx,prop,key))
       ],(e,t)=>show(i,t),'col-item')
@@ -508,7 +1095,7 @@ function chart(ctx){
     })))
   }else{
     panel.append(div('bar-chart',groups.map(([key],i)=>{
-      const it=btn(null,[div('bar-name',groupLabel(ctx,prop,key)),div('bar-space',h('div',{class:'bar-fill',style:{width:Math.abs(Number(values[i])||0)/max*100+'%',background:palette[i]}})),span('bar-value',formatNumber(values[i],data))],(e,t)=>show(i,t),'bar-item')
+      const it=btn(null,[div('bar-name',groupLabel(ctx,prop,key)),div('bar-space',h('div',{class:'bar-fill',style:{width:Math.abs(Number(values[i])||0)/max*100+'%',background:palette[i]}})),span('bar-value',fmtVal(values[i]))],(e,t)=>show(i,t),'bar-item')
       it.style.setProperty('--i',String(Math.min(i,10)))
       return it
     })))
@@ -555,14 +1142,18 @@ function form(ctx){
       resetters.push(draw)
     }else if(c.type==='check')fieldNode=checkbox(false,write,c.name)
     else if(c.type==='multi'||c.type==='relation'||(c.type==='person'&&S.team?.info?.people)){
+      const allRel=c.type==='relation'?(S.doc.dbs[c.target]?.order||[]):[]
       const items=c.type==='multi'
         ?c.options.map(o=>[o.name,o.name])
         :c.type==='person'
           ?(S.team.info.people||[]).filter((u: any)=>!u.disabled&&u.kind!=='anonymous').map((u: any)=>[u.id,u.name])
-          :(S.doc.dbs[c.target]?.order||[]).slice(0,200).map(id=>S.doc.pages[id]).filter(p=>p&&!p.trash).map(p=>[p.id,title(p)])
+          :allRel.slice(0,FORM_RELATION_CAP).map(id=>S.doc.pages[id]).filter(p=>p&&!p.trash).map(p=>[p.id,title(p)])
       fieldNode=div('form-multi',items.map(([k,text])=>h('label','row',checkbox(false,on=>{
         const arr=props[c.id]||[];write(on?[...arr,k]:arr.filter(x=>x!==k))
       },text),c.type==='multi'?labelFor(c,k):c.type==='person'?span('row',icon('person',14),text):text)))
+      if(c.type==='relation'&&allRel.length>FORM_RELATION_CAP){
+        fieldNode.append(note(L('已显示前 '+FORM_RELATION_CAP+' 条，共 '+allRel.length+' 条记录','Showing first '+FORM_RELATION_CAP+' of '+allRel.length+' records')))
+      }
     }else if(tagTypes.includes(c.type)){
       fieldNode=select([['',L('选择选项…','Select…'),{placeholder:true}],...c.options.map(o=>[o.name,o.name,{color:o.color}])],'',write,'input',{label:c.name})
       resetters.push(()=>{fieldNode.value=''})
@@ -612,6 +1203,7 @@ function form(ctx){
   return root
 }
 export function renderLayout(ctx){
+  destroyLayout(ctx.b.id)
   switch(ctx.v.layout){
     case 'calendar':return calendar(ctx)
     case 'timeline':return calendar(ctx,true)

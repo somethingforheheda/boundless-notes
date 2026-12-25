@@ -2,7 +2,7 @@
 import {S, change, title} from './state.js'
 import {cell, value, display, col, column, readOnly, tagTypes, colors, empty, uid, stringify, types, parseCell, setCell, renameOption, removeColumn, allViews, dayRange, dayKey, plusDays, safeURL, clone, clamp, trashed, sourceBlock, row, pruneFilters, insertColumn, invalidateDB, same, applyMultiDelta, reorderList} from './model.js'
 import {filteredView} from './view-filters.js'
-import {compileFormula, analyzeFormula, functionCatalog, inspectFormulaCaret} from './formula.js'
+import {compileFormula, analyzeFormula, tokenizeFormula, functionCatalog, inspectFormulaCaret} from './formula.js'
 import {$, h, div, span, btn, ib, grow, icon, input, field, select, checkbox, pageIcon, tag, item, label, line, note, toggle, modal, modalHead, closeModal, pop, dismiss, pos, confirmAction, toast, copyText, L, pref, stop, submenu} from './ui.js'
 import {mediaPicker, mediaKind, previewNode, fileList, lightbox, sendFiles} from './media.js'
 const typeName = (type) => L(...types[type]);
@@ -60,7 +60,7 @@ function formatNumber(v, c) {
   return new Intl.NumberFormat(L("zh-CN", "en-US"), opts).format(v);
 }
 function cellContent(ctx, p, c, options = {}) {
-  const v = cell(S.doc, p, c);
+  const v = options.hasVal ? options.val : cell(S.doc, p, c);
   if (c.type === "title") {
     const open = () => ctx.root?.classList.contains("selecting-rows") && matchMedia("(max-width:680px), (pointer:coarse)").matches ? ctx.select(p) : ctx.open(p);
     return [
@@ -111,7 +111,7 @@ function commit(ctx, rows, c, v, after) {
   rows = rows.map((r) => S.doc.pages[r.id]);
   if (rows.some((r) => !r || r.db !== db.id || trashed(S.doc, r))) return;
   c = column(db, c.id);
-  const hint = { type: "db", db: ctx.db.id, kind: "cell", rows, colId: c.id, delta: !after && rows.length === 1 && c.type !== "relation" };
+  const hint = { type: "db", db: ctx.db.id, kind: "cell", rows, colId: c.id, delta: !after && rows.length === 1 && c.type !== "relation", multiDelta: !after && rows.length <= 200 && c.type !== "relation" };
   change(c.name, () => {
     for (const p of rows) if (!p.locked) setCell(S.doc, p, c, clone(v));
     after?.();
@@ -225,11 +225,18 @@ function relationPicker(ctx, rows, c, target) {
   } });
   function draw() {
     const selected = cell(S.doc, rows[0], c);
-    const term = query.value.trim();
+    const selectedSet = new Set(selected);
+    const term = query.value.trim(), lower = term.toLowerCase();
     list.replaceChildren(label(dest.title || title(S.doc.pages[dest.page])));
-    for (const id of dest.order) {
+    const MAX_SHOWN = 80;
+    let shown = 0, totalMatches = 0;
+    const appendCandidate = (id) => {
       const p = S.doc.pages[id];
-      if (trashed(S.doc, p) || !title(p).toLowerCase().includes(term.toLowerCase())) continue;
+      if (trashed(S.doc, p)) return;
+      if (lower && !title(p).toLowerCase().includes(lower)) return;
+      totalMatches++;
+      if (shown >= MAX_SHOWN) return;
+      shown++;
       list.append(item(pageIcon(p), title(p), () => {
         const removing = selected.includes(id);
         if (c.single) commit(ctx, rows, c, removing ? [] : [id]);
@@ -240,7 +247,20 @@ function relationPicker(ctx, rows, c, target) {
           draw();
           query.focus();
         }
-      }, selected.includes(id) ? icon("check", 15) : null, "keep"));
+      }, selectedSet.has(id) ? icon("check", 15) : null, "keep"));
+    };
+    for (const id of selected) appendCandidate(id);
+    for (let i = 0; i < dest.order.length; i++) {
+      const id = dest.order[i];
+      if (selectedSet.has(id)) continue;
+      appendCandidate(id);
+      if (!lower && shown >= MAX_SHOWN) {
+        totalMatches = dest.order.length;
+        break;
+      }
+    }
+    if (totalMatches > shown) {
+      list.append(note(L("\u5DF2\u663E\u793A\u524D " + shown + " \u6761\uFF0C\u5171 " + totalMatches + " \u6761\uFF1B\u8F93\u5165\u5173\u952E\u8BCD\u7CBE\u786E\u5B9A\u4F4D", "Showing first " + shown + " of " + totalMatches + "; type to filter")));
     }
     if (term && canCreateInDest) list.append(item("plus", L("\u65B0\u5EFA ", "Create ") + term, () => {
       viewChange(ctx, () => {
@@ -641,8 +661,25 @@ function updateName(ctx, c, desired, metadata) {
     }
     if (c.name === next) return;
     for (const f of ctx.db.columns.filter((o) => o.type === "formula" && o.formula)) {
-      for (const quoted of [JSON.stringify(c.name), "'" + c.name.replaceAll("\\", "\\\\").replaceAll("'", "\\'") + "'"]) {
-        f.formula = f.formula.replaceAll("prop(" + quoted + ")", () => "prop(" + JSON.stringify(next) + ")");
+      try {
+        const toks = tokenizeFormula(f.formula);
+        const edits = [];
+        for (let i = 0; i < toks.length; i++) {
+          if (toks[i].raw === "prop" && toks[i + 1]?.raw === "(" && toks[i + 2]?.kind === "string" && toks[i + 2].value === c.name && toks[i + 3]?.raw === ")") {
+            edits.push({ start: toks[i + 2].start, end: toks[i + 2].end, text: JSON.stringify(next) });
+          }
+        }
+        if (edits.length) {
+          let updated = f.formula;
+          for (let k = edits.length - 1; k >= 0; k--) {
+            updated = updated.slice(0, edits[k].start) + edits[k].text + updated.slice(edits[k].end);
+          }
+          f.formula = updated;
+        }
+      } catch {
+        for (const quoted of [JSON.stringify(c.name), "'" + c.name.replaceAll("\\", "\\\\").replaceAll("'", "\\'") + "'"]) {
+          f.formula = f.formula.replaceAll("prop(" + quoted + ")", () => "prop(" + JSON.stringify(next) + ")");
+        }
       }
     }
     c.name = next;

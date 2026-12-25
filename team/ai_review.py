@@ -87,6 +87,7 @@ def operation_info(operation, args, result, doc):
                 "name",
                 "layout",
                 "group",
+                "subGroup",
                 "hidden",
                 "filters",
                 "sorts",
@@ -95,6 +96,8 @@ def operation_info(operation, args, result, doc):
                 "date",
                 "chart",
                 "chartValue",
+                "chartAgg",
+                "chartSort",
             )
             if key in view
         }

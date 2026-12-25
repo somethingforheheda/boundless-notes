@@ -341,7 +341,74 @@ interface QueryCacheEntry {
   rows: DatabaseRecord[]
 }
 
+interface InvertedColIndex {
+  version: number
+  postings: Map<string, number[]>
+  emptyPos: number[]
+}
+
+const INDEXABLE_COL_TYPES = new Set<string>(['select', 'status', 'multi', 'check', 'person', 'relation'])
+const INVERTED_INDEX_MIN_ROWS = 256
 const LRU_CAPACITY = 32
+
+function intersectSorted(a: number[], b: number[]): number[] {
+  if (!a.length || !b.length) return []
+  const out: number[] = []
+  let i = 0
+  let j = 0
+  const la = a.length
+  const lb = b.length
+  while (i < la && j < lb) {
+    const va = a[i]
+    const vb = b[j]
+    if (va === vb) {
+      out.push(va)
+      i++
+      j++
+    } else if (va < vb) {
+      i++
+    } else {
+      j++
+    }
+  }
+  return out
+}
+
+function unionSorted(lists: number[][]): number[] {
+  if (!lists.length) return []
+  if (lists.length === 1) return lists[0].slice()
+  let cur = lists[0]
+  for (let k = 1; k < lists.length; k++) {
+    const next = lists[k]
+    if (!next.length) continue
+    if (!cur.length) {
+      cur = next
+      continue
+    }
+    const merged: number[] = []
+    let i = 0
+    let j = 0
+    while (i < cur.length && j < next.length) {
+      const a = cur[i]
+      const b = next[j]
+      if (a === b) {
+        merged.push(a)
+        i++
+        j++
+      } else if (a < b) {
+        merged.push(a)
+        i++
+      } else {
+        merged.push(b)
+        j++
+      }
+    }
+    while (i < cur.length) merged.push(cur[i++])
+    while (j < next.length) merged.push(next[j++])
+    cur = merged
+  }
+  return cur === lists[0] ? cur.slice() : cur
+}
 
 export class TableIndex {
   readonly db: DatabaseSchema
@@ -369,14 +436,17 @@ export class TableIndex {
   private computedCache = new Map<string, Map<number, unknown>>()
   // Lazy sort key cache (Schwartzian Transform)
   private sortCache = new Map<string, SortColumnCache>()
-  // Prefix-narrowing search cache (for instant continuous typing!)
-  private lastSearchVersion = -1
+  // Lazy inverted posting index for high-selectivity discrete columns (select/status/multi/check/person/relation)
+  private invertedCache = new Map<string, InvertedColIndex>()
+  // Prefix-narrowing search cache (works with or without filters/subitems!)
+  private lastSearchScope = ''
   private lastSearchQuery = ''
   private lastSearchMatches: number[] | null = null
 
   // LRU query cache & aggregate cache
   private queryLRU: QueryCacheEntry[] = []
   private aggCache = new Map<string, unknown>()
+  private groupCache = new Map<string, Array<[string, DatabaseRecord[]]>>()
 
   constructor(db: DatabaseSchema) {
     this.db = db
@@ -455,11 +525,13 @@ export class TableIndex {
   private clearDerivedCaches(): void {
     this.computedCache.clear()
     this.sortCache.clear()
-    this.lastSearchVersion = -1
+    this.invertedCache.clear()
+    this.lastSearchScope = ''
     this.lastSearchQuery = ''
     this.lastSearchMatches = null
     this.queryLRU.length = 0
     this.aggCache.clear()
+    this.groupCache.clear()
   }
 
   invalidateAll(): void {
@@ -472,7 +544,13 @@ export class TableIndex {
   /**
    * O(1) incremental invalidation when a single record changes.
    */
-  invalidateRecord(doc: WorkspaceDoc, recordId: string, colIds?: string[], _evaluator?: CellEvaluator): void {
+  invalidateRecord(
+    doc: WorkspaceDoc,
+    recordId: string,
+    colIds?: string[],
+    _evaluator?: CellEvaluator,
+    exactCols = false,
+  ): void {
     const pos = this.idToActivePos.get(recordId)
     if (pos === undefined) {
       this.invalidateAll()
@@ -488,22 +566,27 @@ export class TableIndex {
     this.version++
     this.queryLRU.length = 0
     this.aggCache.clear()
-    this.lastSearchVersion = -1
+    this.groupCache.clear()
+    this.lastSearchScope = ''
     this.lastSearchMatches = null
 
     if (!colIds || !colIds.length) {
       this.computedCache.clear()
       this.sortCache.clear()
+      this.invertedCache.clear()
       return
     }
 
     const colSet = new Set(colIds)
-    for (let i = 0; i < this.db.columns.length; i++) {
-      const c = this.db.columns[i]
-      if (COMPUTED_TYPES.has(c.type)) colSet.add(c.id)
+    if (!exactCols) {
+      for (let i = 0; i < this.db.columns.length; i++) {
+        const c = this.db.columns[i]
+        if (COMPUTED_TYPES.has(c.type)) colSet.add(c.id)
+      }
     }
     for (const cid of colSet) {
       this.computedCache.get(cid)?.delete(pos)
+      this.invertedCache.delete(cid)
       for (const sk of [...this.sortCache.keys()]) {
         if (sk.startsWith(cid + ':')) this.sortCache.delete(sk)
       }
@@ -846,6 +929,175 @@ export class TableIndex {
     return entry
   }
 
+  private getInvertedIndex(col: DatabaseColumn): InvertedColIndex {
+    const cached = this.invertedCache.get(col.id)
+    if (cached && cached.version === this.version) return cached
+    const postings = new Map<string, number[]>()
+    const emptyPos: number[] = []
+    const rows = this.activeRecords
+    const cid = col.id
+    const t = col.type
+    if (t === 'check') {
+      const yes: number[] = []
+      const no: number[] = []
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].props[cid]) yes.push(i)
+        else no.push(i)
+      }
+      postings.set('true', yes)
+      postings.set('false', no)
+    } else if (t === 'select' || t === 'status') {
+      // Group by exact raw string first (4-20 unique options) so .toLowerCase() runs O(U) instead of O(N)!
+      const rawBuckets = new Map<string, number[]>()
+      for (let i = 0; i < rows.length; i++) {
+        const raw = rows[i].props[cid]
+        if (raw == null || raw === '') {
+          emptyPos.push(i)
+          continue
+        }
+        if (Array.isArray(raw) && raw.length === 0) {
+          emptyPos.push(i)
+          continue
+        }
+        const s = typeof raw === 'string' ? raw : stringifyValue(raw)
+        let bucket = rawBuckets.get(s)
+        if (!bucket) {
+          bucket = []
+          rawBuckets.set(s, bucket)
+        }
+        bucket.push(i)
+      }
+      for (const [rawKey, bucket] of rawBuckets) {
+        const lower = rawKey.toLowerCase()
+        const prev = postings.get(lower)
+        postings.set(lower, prev ? unionSorted([prev, bucket]) : bucket)
+      }
+    } else {
+      // multi, person, relation (array values): group by exact string first to avoid O(N*K) .toLowerCase()
+      const rawBuckets = new Map<string, number[]>()
+      for (let i = 0; i < rows.length; i++) {
+        const raw = rows[i].props[cid]
+        if (!Array.isArray(raw) || raw.length === 0) {
+          emptyPos.push(i)
+          continue
+        }
+        for (let j = 0; j < raw.length; j++) {
+          const item = raw[j]
+          const s = typeof item === 'string' ? item : stringifyValue(item)
+          let bucket = rawBuckets.get(s)
+          if (!bucket) {
+            bucket = []
+            rawBuckets.set(s, bucket)
+          }
+          if (bucket.length === 0 || bucket[bucket.length - 1] !== i) bucket.push(i)
+        }
+      }
+      for (const [rawKey, bucket] of rawBuckets) {
+        const lower = rawKey.toLowerCase()
+        const prev = postings.get(lower)
+        postings.set(lower, prev ? unionSorted([prev, bucket]) : bucket)
+      }
+    }
+    const idx: InvertedColIndex = { version: this.version, postings, emptyPos }
+    this.invertedCache.set(cid, idx)
+    return idx
+  }
+
+  private resolveIndexedLeaf(leaf: CompiledLeaf): number[] | null {
+    const col = leaf.col
+    if (!col || !INDEXABLE_COL_TYPES.has(col.type)) return null
+    const op = leaf.op
+    const t = col.type
+    if (op === 'empty') {
+      if (t === 'check') return null
+      return this.getInvertedIndex(col).emptyPos
+    }
+    if (t === 'check') {
+      if (op === 'checked') return this.getInvertedIndex(col).postings.get('true') || []
+      if (op === 'unchecked') return this.getInvertedIndex(col).postings.get('false') || []
+      return null
+    }
+    if (leaf.isEmptyTarget) return null
+    if (t === 'select' || t === 'status') {
+      if (op === 'eq') return this.getInvertedIndex(col).postings.get(leaf.strLower) || []
+      return null
+    }
+    // multi, person, relation
+    if (op === 'eq' || op === 'contains') {
+      return this.getInvertedIndex(col).postings.get(leaf.strLower) || []
+    }
+    return null
+  }
+
+  private resolveIndexedCandidates(node: CompiledGroup): { candidates: number[] | null; residual: CompiledGroup | null } {
+    if (this.activeRecords.length < INVERTED_INDEX_MIN_ROWS || !node.children.length) {
+      return { candidates: null, residual: node }
+    }
+    if (!node.isOr) {
+      // AND group: collect every indexable child (including simple all-indexable nested OR groups like multi-choice quick filters!)
+      const indexedLists: number[][] = []
+      const remaining: CompiledNode[] = []
+      for (let i = 0; i < node.children.length; i++) {
+        const child = node.children[i]
+        if (!child.isGroup) {
+          const list = this.resolveIndexedLeaf(child)
+          if (list !== null) indexedLists.push(list)
+          else remaining.push(child)
+        } else {
+          const sub = this.resolveIndexedCandidates(child)
+          if (sub.candidates !== null && !sub.residual) indexedLists.push(sub.candidates)
+          else remaining.push(child)
+        }
+      }
+      if (!indexedLists.length) return { candidates: null, residual: node }
+      // Sort by ascending list size for fastest intersection
+      indexedLists.sort((a, b) => a.length - b.length)
+      let candidates = indexedLists[0]
+      for (let i = 1; i < indexedLists.length; i++) {
+        candidates = intersectSorted(candidates, indexedLists[i])
+        if (!candidates.length) break
+      }
+      const residual: CompiledGroup | null = remaining.length ? { isGroup: true, isOr: false, children: remaining } : null
+      return { candidates, residual }
+    }
+    // OR group: usable if ALL children resolve cleanly to posting lists
+    const unionLists: number[][] = []
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i]
+      if (!child.isGroup) {
+        const list = this.resolveIndexedLeaf(child)
+        if (list === null) return { candidates: null, residual: node }
+        unionLists.push(list)
+      } else {
+        const sub = this.resolveIndexedCandidates(child)
+        if (sub.candidates === null || sub.residual) return { candidates: null, residual: node }
+        unionLists.push(sub.candidates)
+      }
+    }
+    return { candidates: unionSorted(unionLists), residual: null }
+  }
+
+  getCachedGroup(
+    doc: WorkspaceDoc,
+    rows: DatabaseRecord[],
+    col: DatabaseColumn | undefined,
+    evaluator: CellEvaluator,
+    showEmpty = false,
+  ): Array<[string, DatabaseRecord[]]> {
+    this.ensureSynced(doc, evaluator)
+    const isFullActive = rows.length === this.activeRecords.length && (rows.length === 0 || rows[0] === this.activeRecords[0])
+    const cacheKey = isFullActive ? `${this.version}:${col?.id || ''}:${showEmpty ? 1 : 0}` : ''
+    if (cacheKey && this.groupCache.has(cacheKey)) {
+      return this.groupCache.get(cacheKey)!.map(([k, list]) => [k, list.slice()])
+    }
+    const grouped = groupRows(doc, rows, col, evaluator, showEmpty)
+    if (cacheKey) {
+      if (this.groupCache.size > 16) this.groupCache.clear()
+      this.groupCache.set(cacheKey, grouped.map(([k, list]) => [k, list.slice()]))
+    }
+    return grouped
+  }
+
   query(doc: WorkspaceDoc, view: DatabaseView, evaluator: CellEvaluator, opts: QueryOptions = {}): DatabaseRecord[] {
     this.ensureSynced(doc, evaluator)
     // A record can be renamed through the page editor, outside setCell.
@@ -861,9 +1113,11 @@ export class TableIndex {
     const subitems = view.subitems || ''
 
     const dayCtx = createDayContext()
+    const filtersSig = filters.length ? JSON.stringify(filters) : ''
+    const searchScope = `${this.version}|${dayCtx.today}|${subitems}|${logic}|${filtersSig}`
     const cacheKey = opts.bypassCache
       ? ''
-      : `${this.version}|${dayCtx.today}|${subitems}|${logic}|${q}|${filters.length ? JSON.stringify(filters) : ''}|${sorts.length ? JSON.stringify(sorts) : ''}`
+      : `${searchScope}|${q}|${sorts.length ? JSON.stringify(sorts) : ''}`
 
     if (cacheKey) {
       for (let i = this.queryLRU.length - 1; i >= 0; i--) {
@@ -884,12 +1138,10 @@ export class TableIndex {
       ? (compileFilterNode({ logic, filters }, this.colMap, dayCtx) as CompiledGroup)
       : null
 
-    // Prefix narrowing: if user typed more characters onto previous search on same version, scan only previous hits!
+    // Prefix narrowing: if user typed more characters onto previous search in the same filter/version scope, scan only previous hits!
     const usePrefixCandidates =
       !!q &&
-      !filters.length &&
-      !subitems &&
-      this.lastSearchVersion === this.version &&
+      this.lastSearchScope === searchScope &&
       this.lastSearchMatches !== null &&
       this.lastSearchQuery.length > 0 &&
       q.startsWith(this.lastSearchQuery)
@@ -919,17 +1171,33 @@ export class TableIndex {
       }
       for (let i = 0; i < active.length; i++) matchedIndices.push(i)
     } else {
-      for (let i = 0; i < active.length; i++) {
-        if ((i & 8191) === 0 && checkCancelled?.()) return []
-        const p = active[i]
-        if (checkParents && p.parent !== pageId) continue
-        if (checkChildren && p.parent === pageId) continue
-        if (compiledRoot && !this.evalCompiledGroup(doc, i, compiledRoot, dayCtx, evaluator)) continue
-        if (searchPlan && !this.rowMatchesSearch(doc, i, searchPlan, evaluator)) continue
-        matchedIndices.push(i)
+      const indexed = compiledRoot ? this.resolveIndexedCandidates(compiledRoot) : { candidates: null, residual: null }
+      if (indexed.candidates !== null) {
+        const cand = indexed.candidates
+        const residual = indexed.residual
+        for (let k = 0; k < cand.length; k++) {
+          if ((k & 8191) === 0 && checkCancelled?.()) return []
+          const pos = cand[k]
+          const p = active[pos]
+          if (checkParents && p.parent !== pageId) continue
+          if (checkChildren && p.parent === pageId) continue
+          if (residual && !this.evalCompiledGroup(doc, pos, residual, dayCtx, evaluator)) continue
+          if (searchPlan && !this.rowMatchesSearch(doc, pos, searchPlan, evaluator)) continue
+          matchedIndices.push(pos)
+        }
+      } else {
+        for (let i = 0; i < active.length; i++) {
+          if ((i & 8191) === 0 && checkCancelled?.()) return []
+          const p = active[i]
+          if (checkParents && p.parent !== pageId) continue
+          if (checkChildren && p.parent === pageId) continue
+          if (compiledRoot && !this.evalCompiledGroup(doc, i, compiledRoot, dayCtx, evaluator)) continue
+          if (searchPlan && !this.rowMatchesSearch(doc, i, searchPlan, evaluator)) continue
+          matchedIndices.push(i)
+        }
       }
-      if (searchPlan && !compiledRoot && !checkParents && !checkChildren) {
-        this.lastSearchVersion = this.version
+      if (searchPlan) {
+        this.lastSearchScope = searchScope
         this.lastSearchQuery = q
         this.lastSearchMatches = matchedIndices.slice()
       }
@@ -1253,6 +1521,30 @@ export function aggregateValues(values: unknown[], mode = 'count'): unknown {
     if (mode === 'unchecked') return n - checked
     return n ? Math.round((checked * 1000) / n) / 10 + '%' : '—'
   }
+  // Zero-allocation fast path for numeric aggregations (hot inside rollups & 100k summaries)
+  if (mode === 'sum' || mode === 'avg' || mode === 'min' || mode === 'max' || mode === 'range') {
+    let sum = 0
+    let count = 0
+    let lo = Infinity
+    let hi = -Infinity
+    for (let i = 0; i < n; i++) {
+      const v = values[i]
+      if (v == null || v === '' || (Array.isArray(v) && v.length === 0)) continue
+      const num = typeof v === 'number' ? v : Number(v)
+      if (Number.isFinite(num)) {
+        count++
+        sum += num
+        if (num < lo) lo = num
+        if (num > hi) hi = num
+      }
+    }
+    if (mode === 'sum') return Math.round(sum * 1e9) / 1e9
+    if (!count) return ''
+    if (mode === 'avg') return Math.round((sum / count) * 10000) / 10000
+    if (mode === 'min') return lo
+    if (mode === 'max') return hi
+    return hi - lo
+  }
 
   const valid: unknown[] = []
   for (let i = 0; i < n; i++) {
@@ -1408,9 +1700,10 @@ export function invalidateRecordIndex(
   recordId: string,
   colIds?: string[],
   evaluator?: CellEvaluator,
+  exactCols = false,
 ): void {
   if (!db) return
-  indexRegistry.get(db)?.invalidateRecord(doc, recordId, colIds, evaluator)
+  indexRegistry.get(db)?.invalidateRecord(doc, recordId, colIds, evaluator, exactCols)
 }
 
 export function queryDatabase(

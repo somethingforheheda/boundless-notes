@@ -1,10 +1,10 @@
 import {S,change,typing,title,undo,editing,pageURL} from './state.js'
-import {query,visibleCols,groupBy,column,cell,display,calculate,calculateColumn,getCachedColumnAggregate,setCachedColumnAggregate,empty,types,tagTypes,col,clamp,parseCell,setCell,parseDelimited,delimited,row,moveTo,copyPage,clone,trashPage,seedForView,readOnly,matches,trashed,uid,recordTree,setRecordParent,ancestors,invalidateDB,consumeCellEdits,needsTableRefresh} from './model.js'
+import {query,visibleCols,groupBy,groupByNested,column,cell,display,calculate,calculateColumn,getCachedColumnAggregate,setCachedColumnAggregate,empty,types,tagTypes,col,clamp,parseCell,setCell,parseDelimited,delimited,row,moveTo,copyPage,clone,trashPage,seedForView,readOnly,matches,trashed,uid,recordTree,setRecordParent,ancestors,invalidateDB,consumeCellEdits,needsTableRefresh} from './model.js'
 import {getFormulaGraph} from './formula.js'
 import {$,$$,h,div,span,append,grow,icon,btn,ib,tag,item,label,line,note,pop,pos,dismiss,hasPop,modal,modalHead,closeModal,confirmAction,promptText,checkbox,preferences,pref,L,toast,copyText,stop,dragResize,fail,rebindMenu,input} from './ui.js'
 import {cellContent,editCell,columnMenu,chooseColumnType,propertySettings,viewChange,labelFor,typeIcon,calcMenu,aggLabel,formatNumber,rowProperties,fileDrop,uniqueName} from './properties.js'
 import {toolbar,settings,setupViews,openSource} from './views.js'
-import {renderLayout,groupLabel} from './layouts.js'
+import {renderLayout,groupLabel,destroyLayout} from './layouts.js'
 import {sendFiles} from './media.js'
 import {viewBefore,viewAfter,touchMove,markEdge,animateUI,moving} from './motion.js'
 import {attachFilters,filteredView} from './view-filters.js'
@@ -311,7 +311,7 @@ function applyFillDrag(drag,altKey){
       if(count<=0)return
       for(let x=s.left;x<=s.right;x++){
         const c=ctx.cols[x]
-        if(!c||readOnly.includes(c.type)||c.type==='file'||c.type==='person'||S.team?.columnLocked(ctx,c))continue
+        if(!c||readOnly.includes(c.type)||c.type==='file'||S.team?.columnLocked(ctx,c))continue
         const srcVals=[]
         for(let y=s.top;y<=s.bottom;y++)srcVals.push(cell(S.doc,ctx.drawn[y],c))
         const filled=computeFillSeries(srcVals,count,c.type,{reverse,forceStep:altKey})
@@ -335,9 +335,9 @@ function applyFillDrag(drag,altKey){
         const filled=computeFillSeries(srcVals,count,refCol?.type||'text',{reverse,forceStep:altKey})
         for(let i=0;i<count;i++){
           const destCol=ctx.cols[reverse?endCol-i:startCol+i]
-          if(!destCol||readOnly.includes(destCol.type)||destCol.type==='file'||destCol.type==='person'||S.team?.columnLocked(ctx,destCol))continue
+          if(!destCol||readOnly.includes(destCol.type)||destCol.type==='file'||S.team?.columnLocked(ctx,destCol))continue
           const raw=filled[i]
-          const val=destCol.type===refCol?.type?clone(raw):parseCell(S.doc,destCol,raw,{add:!ctx.configLocked})
+          const val=destCol.type===refCol?.type?clone(raw):parseCell(S.doc,destCol,raw,{add:!ctx.configLocked,people:S.team?.info?.people||[]})
           setCell(S.doc,rec,destCol,val)
         }
       }
@@ -380,8 +380,8 @@ function pasteGrid(ctx,p,c,text){
   const area=S.cell?.anchor&&S.cell.block===ctx.b.id?bounds(ctx):null
   viewChange(ctx,()=>{
     const write=(record,prop,txt)=>{
-      if(!record||!prop||readOnly.includes(prop.type)||prop.type==='file'||prop.type==='person'||record.locked||S.team?.columnLocked(ctx,prop))return
-      const v=parseCell(S.doc,prop,txt,{add:!ctx.configLocked})
+      if(!record||!prop||readOnly.includes(prop.type)||prop.type==='file'||record.locked||S.team?.columnLocked(ctx,prop))return
+      const v=parseCell(S.doc,prop,txt,{add:!ctx.configLocked,people:S.team?.info?.people||[]})
       if(prop.type==='number'&&txt.trim()&&v==='')return
       setCell(S.doc,record,prop,v)
     }
@@ -493,10 +493,12 @@ function fillCellNode(el: any, ctx: any, p: any, c: any, x: any, tree?: any, met
   el.setAttribute('aria-readonly',String(fixed))
   el.dataset.col=c.id
   el.dataset.colIdx=String(x)
-  el.setAttribute('aria-label',c.name+' '+display(S.doc,p,c))
+  const rawVal=cell(S.doc,p,c)
+  const ariaVal=c.type==='person'?(rawVal||[]).map((id: any)=>globalThis.boundlessName?.(id)||id).join(', '):c.type==='relation'?(rawVal||[]).map((id: any)=>S.doc.pages[id]?.title||'').join(', '):rawVal==null?'':Array.isArray(rawVal)?rawVal.join(', '):typeof rawVal==='object'?(rawVal.start?[rawVal.start,rawVal.end].filter(Boolean).join(' → '):rawVal.name||''):String(rawVal)
+  el.setAttribute('aria-label',c.name+' '+ariaVal)
   positionColumnElement(el,metrics,x)
   el.replaceChildren()
-  append(el,cellContent(ctx,p,c))
+  append(el,cellContent(ctx,p,c,{hasVal:true,val:rawVal}))
   if(c.type==='title'&&tree){
     const control=tree.count?ib(tree.closed?'right':'down',
       (tree.closed?L('展开子项目','Expand sub-items'):L('收起子项目','Collapse sub-items'))+' · '+tree.count,()=>{
@@ -677,6 +679,7 @@ function columnAffectsView(ctx,colId){
   const depCols=getFormulaGraph(ctx.db).getAffectedColumns(colId)
   const affected=new Set([colId,...depCols])
   if(v.group&&affected.has(v.group))return true
+  if(v.subGroup&&affected.has(v.subGroup))return true
   if((v.sorts||[]).some(s=>affected.has(s.col)))return true
   if((v.colors||[]).some(r=>affected.has(r.col)))return true
   const hasFilter=rules=>(rules||[]).some(f=>f.filters?hasFilter(f.filters):affected.has(f.col))
@@ -868,8 +871,11 @@ class VirtualTableController{
   buildFlatItems(){
     const ctx=this.ctx,{db,v}=ctx
     const prop=column(db,v.group)
-    const groups=groupBy(S.doc,ctx.rows,prop,v.hideEmpty===false)
-    if(!groups.length)groups.push(['',[]])
+    const subProp=prop&&v.subGroup&&v.subGroup!==v.group?column(db,v.subGroup):null
+    const buckets=subProp
+      ?groupByNested(S.doc,ctx.rows,prop,subProp,v.hideEmpty===false)
+      :groupBy(S.doc,ctx.rows,prop,v.hideEmpty===false).map(([key,rows])=>({key,rows,subGroups:undefined}))
+    if(!buckets.length)buckets.push({key:'',rows:[],subGroups:undefined})
 
     this.footer?.el.remove()
     this.footer=null
@@ -881,13 +887,8 @@ class VirtualTableController{
     const hasSummary=ctx.cols.some(c=>v.calc?.[c.id])
     let rowCounter=0
 
-    for(const [key,rows] of groups){
-      const closed=prop&&S.collapsed.has(v.id+':'+key)
-      if(prop){
-        items.push({kind:'group',key:'g:'+key,groupKey:key,prop,count:rows.length,closed})
-        if(closed)continue
-      }
-      const visible=nested?recordTree(rows,p=>S.collapsed.has(foldedKey(ctx,p))):rows
+    const pushRowList=(list: any[], groupKey: string, subKey?: string)=>{
+      const visible=nested?recordTree(list,p=>S.collapsed.has(foldedKey(ctx,p))):list
       for(let i=0;i<visible.length;i++){
         const entry=visible[i]
         const p=nested?entry.p:entry
@@ -896,20 +897,39 @@ class VirtualTableController{
         drawnIndex.set(p.id,dIdx)
         const flatIdx=items.length
         rowIdToFlat.set(p.id,flatIdx)
-        items.push({kind:'row',key:'r:'+p.id+':'+key,p,rowNo:rowCounter++,drawnIdx:dIdx,groupKey:key,tree:nested?entry:null})
+        items.push({kind:'row',key:'r:'+p.id+':'+groupKey+(subKey!==undefined?':'+subKey:''),p,rowNo:rowCounter++,drawnIdx:dIdx,groupKey,subKey,tree:nested?entry:null})
+      }
+    }
+
+    for(const {key,rows,subGroups} of buckets){
+      const closed=prop&&S.collapsed.has(v.id+':'+key)
+      if(prop){
+        items.push({kind:'group',key:'g:'+key,groupKey:key,prop,count:rows.length,closed})
+        if(closed)continue
+      }
+      if(subProp&&subGroups){
+        for(const sg of subGroups){
+          const subUid='sub:'+v.id+':'+key+':'+sg.key
+          const subClosed=S.collapsed.has(subUid)
+          items.push({kind:'subgroup',key:'sg:'+key+':'+sg.key,groupKey:key,subKey:sg.key,subUid,prop:subProp,count:sg.rows.length,closed:subClosed})
+          if(!subClosed)pushRowList(sg.rows,key,sg.key)
+        }
+      }else{
+        pushRowList(rows,key)
       }
       if(!ctx.locked){
         items.push({kind:'add',key:'a:'+key,groupKey:key,prop})
       }
-      if(hasSummary){
+      if(hasSummary||(!prop&&!ctx.configLocked)){
         const item={kind:'summary',key:'s:'+key,groupKey:key,rows}
-        if(prop)items.push(item)
-        else{
+        if(prop){
+          if(hasSummary)items.push(item)
+        }else{
           // Keep the overall footer outside the recycled rows and in the
           // same horizontal scroll container as the header and cells.
-          const el=div('db-vsummary db-vfooter has-calc')
+          const el=div('db-vsummary db-vfooter'+(hasSummary?' has-calc':' hover-calc'))
           el.setAttribute('role','row')
-          this.footer={el,item,colMap:new Map()}
+          this.footer={el,item,colMap:new Map(),hasCalc:hasSummary}
           if(this.metrics.gutterWidth){
             const gutter=div('db-v-gutter frozen')
             gutter.style.width=this.metrics.gutterWidth+'px'
@@ -932,6 +952,7 @@ class VirtualTableController{
     for(let i=0;i<items.length;i++){
       const it=items[i]
       if(it.kind==='group'){heights[i]=44;continue}
+      if(it.kind==='subgroup'){heights[i]=36;continue}
       if(it.kind==='add'){heights[i]=35;continue}
       if(it.kind==='summary'){heights[i]=34;continue}
       heights[i]=this.wrapColumns.length?this.wrappedHeightRecord(it).height:baseH
@@ -1043,7 +1064,7 @@ class VirtualTableController{
   getViewportSize(){
     const fullPage=!!(this.ctx.p.database||this.ctx.expanded)
     const height=this.vscroll.clientHeight||(fullPage?Math.max(480,(window.innerHeight||900)-160):Math.min(680,Math.max(320,this.virtualizer.tree.total+36)))
-    const vh=Math.max(1,height-36-(this.footer?34:0))
+    const vh=Math.max(1,height-36-(this.footer?.hasCalc?34:0))
     const vw=this.vscroll.clientWidth||this.ctx.root?.clientWidth||window.innerWidth||1200
     return {vh,vw}
   }
@@ -1203,6 +1224,17 @@ class VirtualTableController{
       }
       return {el,itemKey:item.key,item,colMap:null}
     }
+    if(item.kind==='subgroup'){
+      const el=div('db-vitem db-vsubgroup')
+      const lbl=btn(item.closed?'right':'down',[groupLabel(ctx,item.prop,item.subKey),span('group-count',String(item.count))],()=>{
+        if(item.closed)S.collapsed.delete(item.subUid);else S.collapsed.add(item.subUid)
+        S.render('db:'+db.id)
+      },'btn group-label sub-group-label','',13)
+      lbl.dataset.groupKey=item.subUid
+      lbl.setAttribute('aria-expanded',String(!item.closed))
+      el.append(div('group-heading sub-heading',lbl))
+      return {el,itemKey:item.key,item,colMap:null}
+    }
     if(item.kind==='add'){
       const el=div('db-vitem db-vadd',btn('plus',L('新建页面','New page'),()=>ctx.add({group:item.prop?item.groupKey:undefined,inline:true}),'btn add-row'))
       return {el,itemKey:item.key,item,colMap:null}
@@ -1319,7 +1351,8 @@ class VirtualTableController{
 
   syncSummaryCells(el,colMap,item,visibleCols){
     const ctx=this.ctx,metrics=this.metrics
-    const visible=visibleCols.mountedIndices.filter(x=>x<metrics.frozenCount||ctx.v.calc?.[ctx.cols[x].id])
+    const showHoverCalc=el.classList.contains('hover-calc')&&!ctx.configLocked
+    const visible=visibleCols.mountedIndices.filter(x=>showHoverCalc||x<metrics.frozenCount||ctx.v.calc?.[ctx.cols[x].id])
     const wanted=new Set(visible)
     for(const [x,node] of colMap){
       if(!wanted.has(x)){node.remove();colMap.delete(x)}
@@ -1329,7 +1362,12 @@ class VirtualTableController{
       if(colMap.has(x))continue
       const c=ctx.cols[x]
       const mode=ctx.v.calc?.[c.id]
-      const node=mode?this.buildSummaryCell(c,x,item.rows,mode):div('db-vcell')
+      let node
+      if(mode)node=this.buildSummaryCell(c,x,item.rows,mode)
+      else if(showHoverCalc){
+        node=btn(null,span('agg-prompt',L('计算','Calculate')+' ▾'),(e,t)=>calcMenu(ctx,c,t),'calc-cell calc-empty db-vcell')
+        node.dataset.col=c.id;node.dataset.colIdx=String(x)
+      }else node=div('db-vcell')
       positionColumnElement(node,metrics,x)
       colMap.set(x,node)
       el.append(node)
@@ -1365,8 +1403,8 @@ class VirtualTableController{
     const step=()=>{
       if(this.destroyed||this.summaryToken!==token||!valEl.isConnected)return
       const t0=performance.now()
-      while(cursor<rows.length&&performance.now()-t0<6){
-        const end=Math.min(rows.length,cursor+250)
+      while(cursor<rows.length&&performance.now()-t0<3.5){
+        const end=Math.min(rows.length,cursor+400)
         for(;cursor<end;cursor++)vals[cursor]=cell(doc,rows[cursor],c)
       }
       if(cursor<rows.length){
@@ -1692,6 +1730,7 @@ function redrawRows(ctx){
   const view=$('.db-canvas',ctx.root)
   if(!view)return
   if(ctx.v.layout==='table'){
+    destroyLayout(ctx.b.id)
     let ctrl=controllers.get(ctx.b.id)
     if(ctrl&&!ctrl.destroyed&&view.contains(ctrl.vscroll)){
       ctrl.updateData(ctx,false)
@@ -1704,6 +1743,7 @@ function redrawRows(ctx){
   }else{
     controllers.get(ctx.b.id)?.destroy()
     controllers.delete(ctx.b.id)
+    destroyLayout(ctx.b.id)
     const x=view.scrollLeft
     view.replaceChildren(renderLayout(ctx))
     view.scrollLeft=x
@@ -1776,6 +1816,7 @@ function refreshOneDatabase(id,hint=null){
     if(!db||db.trash){
       controllers.get(blockId)?.destroy()
       controllers.delete(blockId)
+      destroyLayout(blockId)
       root.replaceWith(renderDatabase(current,b,prevCtx.expanded))
       continue
     }
@@ -1822,6 +1863,7 @@ function refreshOneDatabase(id,hint=null){
     const previous=viewBefore(root)
     ctrl?.destroy()
     controllers.delete(blockId)
+    destroyLayout(blockId)
     const next=renderDatabase(current,b,prevCtx.expanded)
     root.replaceWith(next)
     rebindMenu(root,next)
@@ -1913,6 +1955,10 @@ export function setupDB(){
       const ctx=keep&&contexts.get(keep)
       for(const [id,ctrl] of controllers){
         if(id!==keep){ctrl.destroy();controllers.delete(id)}
+      }
+      if(!keep)destroyLayout()
+      else{
+        for(const id of contexts.keys())if(id!==keep)destroyLayout(id)
       }
       contexts.clear()
       if(ctx)contexts.set(keep,ctx)

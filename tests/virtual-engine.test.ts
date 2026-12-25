@@ -11,6 +11,7 @@ import {
   computeColumnMetrics,
   computeVisibleColumns,
   estimateWrappedRowHeight,
+  computeGridMetrics,
 } from '../public/db-virtual.js'
 
 test('FenwickTree prefix sums, O(log N) height updates and binary lifting across 100k rows', () => {
@@ -95,4 +96,18 @@ test('ColumnMetrics and horizontal virtualization keep frozen columns & pinned e
   assert.ok(vis.mountedIndices.includes(95), 'pinned editing column stays mounted')
   assert.ok(vis.mountedIndices.length < 25, 'only small viewport slice mounted out of 100 cols')
   assert.ok(estimateWrappedRowHeight(120, 180, 37) > 37)
+})
+
+test('computeGridMetrics packs responsive gallery columns across desktop, tablet & mobile widths', () => {
+  const desktop = computeGridMetrics(1040, 236, 100_000, 12)
+  assert.equal(desktop.colsPerRow, 4)
+  assert.equal(desktop.rowCount, 25_000)
+  assert.ok(desktop.cardWidth >= 236)
+
+  const mobile = computeGridMetrics(350, 236, 15, 12)
+  assert.equal(mobile.colsPerRow, 1)
+  assert.equal(mobile.rowCount, 15)
+
+  const empty = computeGridMetrics(1000, 236, 0, 12)
+  assert.equal(empty.rowCount, 0)
 })

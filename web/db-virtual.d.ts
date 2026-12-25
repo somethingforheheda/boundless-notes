@@ -8,3 +8,4 @@ export function toScrollTopForLogical(...args: any[]): number
 export function computeColumnMetrics(...args: any[]): any
 export function computeVisibleColumns(...args: any[]): any
 export function estimateWrappedRowHeight(...args: any[]): number
+export function computeGridMetrics(containerWidth: number, minCardWidth: number, itemCount: number, gap?: number): { colsPerRow: number; cardWidth: number; rowCount: number; gap: number }

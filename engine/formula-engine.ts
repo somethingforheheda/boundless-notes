@@ -472,6 +472,9 @@ export function registerFormulaFunction(
     throw Error('函数名不合法')
   }
   fns[meta.name] = impl
+  customRegisteredFns.add(meta.name)
+  customFnRevision++
+  compiledCache.clear()
   functionMetaMap.set(meta.name, meta)
   const existingIdx = functionCatalog.findIndex((m) => m.name === meta.name)
   if (existingIdx >= 0) functionCatalog[existingIdx] = meta
@@ -900,7 +903,551 @@ function compileNode(node: AstNode, source: string): CompiledFn {
   }
 }
 
-const compiledCache = new Map<string, { runner: FormulaRunner; analysis: FormulaAnalysis }>()
+// --- Zero-eval Stack Bytecode VM for Hot Formula Expressions ---
+
+const OP_CONST = 1
+const OP_PROP = 2
+const OP_LOAD_LOCAL = 3
+const OP_STORE_LOCAL = 4
+const OP_ADD = 5
+const OP_SUB = 6
+const OP_MUL = 7
+const OP_DIV = 8
+const OP_MOD = 9
+const OP_POW = 10
+const OP_NEG = 11
+const OP_POS = 12
+const OP_NOT = 13
+const OP_EQ = 14
+const OP_NEQ = 15
+const OP_LT = 16
+const OP_LTE = 17
+const OP_GT = 18
+const OP_GTE = 19
+const OP_JMP = 20
+const OP_JMP_IF_FALSE = 21
+const OP_JMP_IF_FALSE_PEEK = 22
+const OP_JMP_IF_TRUE_PEEK = 23
+const OP_CALL_FN = 24
+const OP_ROUND_FAST = 25
+const OP_EMPTY = 26
+const OP_TO_BOOL = 27
+
+export interface BytecodeProgram {
+  ops: Int32Array
+  consts: unknown[]
+  propNames: string[]
+  fnList: Array<(...args: unknown[]) => unknown>
+  localCount: number
+}
+
+const customRegisteredFns = new Set<string>()
+let customFnRevision = 0
+const vmStack: unknown[] = new Array(256)
+let vmSp = 0
+
+function checkResultFast(v: unknown): unknown {
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) throw Error('计算结果无效')
+    return v
+  }
+  if (typeof v === 'string') {
+    if (v.length >= 30000) throw Error('结果过长')
+    return v
+  }
+  if (v == null || typeof v === 'boolean') return v
+  return checkResult(v)
+}
+
+function compileBytecode(ast: AstNode): BytecodeProgram | null {
+  const ops: number[] = []
+  const consts: unknown[] = []
+  const propNames: string[] = []
+  const propIndex = new Map<string, number>()
+  const fnList: Array<(...args: unknown[]) => unknown> = []
+  const fnIndex = new Map<string, number>()
+  let localCount = 0
+
+  const addConst = (v: unknown): number => {
+    checkResult(v)
+    consts.push(v)
+    return consts.length - 1
+  }
+  const addProp = (name: string): number => {
+    let idx = propIndex.get(name)
+    if (idx === undefined) {
+      idx = propNames.length
+      propNames.push(name)
+      propIndex.set(name, idx)
+    }
+    return idx
+  }
+  const addFn = (name: string): number => {
+    let idx = fnIndex.get(name)
+    if (idx === undefined) {
+      idx = fnList.length
+      fnList.push(fns[name])
+      fnIndex.set(name, idx)
+    }
+    return idx
+  }
+
+  function emit(node: AstNode, locals: Map<string, number>): boolean {
+    switch (node.type) {
+      case 'literal':
+      case 'bool': {
+        ops.push(OP_CONST, addConst(node.value))
+        return true
+      }
+      case 'ident': {
+        const name = node.name!
+        const slot = locals.get(name)
+        if (slot !== undefined) {
+          ops.push(OP_LOAD_LOCAL, slot)
+        } else {
+          ops.push(OP_PROP, addProp(name))
+        }
+        return true
+      }
+      case 'unary': {
+        if (!emit(node.arg!, locals)) return false
+        const op = node.op!
+        if (op === '-') ops.push(OP_NEG)
+        else if (op === '+') ops.push(OP_POS)
+        else ops.push(OP_NOT)
+        return true
+      }
+      case 'binary': {
+        const op = node.op!
+        if (op === '&&' || op === 'and') {
+          if (!emit(node.left!, locals)) return false
+          ops.push(OP_JMP_IF_FALSE_PEEK, 0)
+          const patch = ops.length - 1
+          if (!emit(node.right!, locals)) return false
+          ops[patch] = ops.length
+          return true
+        }
+        if (op === '||' || op === 'or') {
+          if (!emit(node.left!, locals)) return false
+          ops.push(OP_JMP_IF_TRUE_PEEK, 0)
+          const patch = ops.length - 1
+          if (!emit(node.right!, locals)) return false
+          ops[patch] = ops.length
+          return true
+        }
+        if (!emit(node.left!, locals)) return false
+        if (!emit(node.right!, locals)) return false
+        switch (op) {
+          case '+': ops.push(OP_ADD); return true
+          case '-': ops.push(OP_SUB); return true
+          case '*': ops.push(OP_MUL); return true
+          case '/': ops.push(OP_DIV); return true
+          case '%': ops.push(OP_MOD); return true
+          case '^':
+          case '**': ops.push(OP_POW); return true
+          case '=':
+          case '==':
+          case '===': ops.push(OP_EQ); return true
+          case '!=':
+          case '!==': ops.push(OP_NEQ); return true
+          case '<': ops.push(OP_LT); return true
+          case '<=': ops.push(OP_LTE); return true
+          case '>': ops.push(OP_GT); return true
+          case '>=': ops.push(OP_GTE); return true
+          default: return false
+        }
+      }
+      case 'ternary': {
+        if (!emit(node.cond!, locals)) return false
+        ops.push(OP_JMP_IF_FALSE, 0)
+        const patchElse = ops.length - 1
+        if (!emit(node.yes!, locals)) return false
+        ops.push(OP_JMP, 0)
+        const patchEnd = ops.length - 1
+        ops[patchElse] = ops.length
+        if (!emit(node.no!, locals)) return false
+        ops[patchEnd] = ops.length
+        return true
+      }
+      case 'call': {
+        const name = node.name!
+        const args = node.args || []
+        if (name === 'prop') {
+          if (args.length === 1 && args[0].type === 'literal' && typeof args[0].value === 'string') {
+            ops.push(OP_PROP, addProp(args[0].value))
+            return true
+          }
+          return false
+        }
+        if (name === 'if') {
+          if (args.length !== 3) return false
+          if (!emit(args[0], locals)) return false
+          ops.push(OP_JMP_IF_FALSE, 0)
+          const patchElse = ops.length - 1
+          if (!emit(args[1], locals)) return false
+          ops.push(OP_JMP, 0)
+          const patchEnd = ops.length - 1
+          ops[patchElse] = ops.length
+          if (!emit(args[2], locals)) return false
+          ops[patchEnd] = ops.length
+          return true
+        }
+        if (name === 'ifs') {
+          if (!args.length) {
+            ops.push(OP_CONST, addConst(''))
+            return true
+          }
+          const endPatches: number[] = []
+          for (let j = 0; j < args.length; j += 2) {
+            if (j === args.length - 1) {
+              if (!emit(args[j], locals)) return false
+            } else {
+              if (!emit(args[j], locals)) return false
+              ops.push(OP_JMP_IF_FALSE, 0)
+              const patchNext = ops.length - 1
+              if (!emit(args[j + 1], locals)) return false
+              ops.push(OP_JMP, 0)
+              endPatches.push(ops.length - 1)
+              ops[patchNext] = ops.length
+            }
+          }
+          if (args.length % 2 === 0) {
+            ops.push(OP_CONST, addConst(''))
+          }
+          for (let p = 0; p < endPatches.length; p++) ops[endPatches[p]] = ops.length
+          return true
+        }
+        if (name === 'and') {
+          if (!args.length) {
+            ops.push(OP_CONST, addConst(true))
+            return true
+          }
+          const failPatches: number[] = []
+          for (let j = 0; j < args.length; j++) {
+            if (!emit(args[j], locals)) return false
+            if (j < args.length - 1) {
+              ops.push(OP_JMP_IF_FALSE, 0)
+              failPatches.push(ops.length - 1)
+            } else {
+              ops.push(OP_TO_BOOL)
+            }
+          }
+          if (failPatches.length) {
+            ops.push(OP_JMP, 0)
+            const endPatch = ops.length - 1
+            for (let p = 0; p < failPatches.length; p++) ops[failPatches[p]] = ops.length
+            ops.push(OP_CONST, addConst(false))
+            ops[endPatch] = ops.length
+          }
+          return true
+        }
+        if (name === 'or') {
+          if (!args.length) {
+            ops.push(OP_CONST, addConst(false))
+            return true
+          }
+          const okPatches: number[] = []
+          for (let j = 0; j < args.length; j++) {
+            if (!emit(args[j], locals)) return false
+            if (j < args.length - 1) {
+              ops.push(OP_NOT, OP_JMP_IF_FALSE, 0)
+              okPatches.push(ops.length - 1)
+            } else {
+              ops.push(OP_TO_BOOL)
+            }
+          }
+          if (okPatches.length) {
+            ops.push(OP_JMP, 0)
+            const endPatch = ops.length - 1
+            for (let p = 0; p < okPatches.length; p++) ops[okPatches[p]] = ops.length
+            ops.push(OP_CONST, addConst(true))
+            ops[endPatch] = ops.length
+          }
+          return true
+        }
+        if (name === 'let' || name === 'lets') {
+          if (name === 'let' && args.length !== 3) return false
+          if (args.length < 3 || args.length % 2 !== 1) return false
+          const nextLocals = new Map(locals)
+          for (let j = 0; j < args.length - 1; j += 2) {
+            if (args[j].type !== 'ident' || !args[j].name) return false
+            if (!emit(args[j + 1], nextLocals)) return false
+            const slot = localCount++
+            ops.push(OP_STORE_LOCAL, slot)
+            nextLocals.set(args[j].name!, slot)
+          }
+          return emit(args[args.length - 1], nextLocals)
+        }
+        if (name === 'id' || ITERATORS.has(name) || !Object.hasOwn(fns, name)) return false
+        if (name === 'round' && !customRegisteredFns.has('round') && (args.length === 1 || args.length === 2)) {
+          for (let j = 0; j < args.length; j++) if (!emit(args[j], locals)) return false
+          ops.push(OP_ROUND_FAST, args.length)
+          return true
+        }
+        if (name === 'empty' && !customRegisteredFns.has('empty') && args.length === 1) {
+          if (!emit(args[0], locals)) return false
+          ops.push(OP_EMPTY)
+          return true
+        }
+        for (let j = 0; j < args.length; j++) {
+          if (!emit(args[j], locals)) return false
+        }
+        ops.push(OP_CALL_FN, addFn(name), args.length)
+        return true
+      }
+      default:
+        return false
+    }
+  }
+
+  if (!emit(ast, new Map())) return null
+  return {
+    ops: Int32Array.from(ops),
+    consts,
+    propNames,
+    fnList,
+    localCount,
+  }
+}
+
+export function executeBytecode(
+  program: BytecodeProgram,
+  readProp: (propIdx: number) => unknown,
+  budget: { left: number },
+): unknown {
+  const ops = program.ops
+  const len = ops.length
+  const consts = program.consts
+  const fnList = program.fnList
+  const baseSp = vmSp
+  const localBase = baseSp
+  let sp = baseSp + program.localCount
+  vmSp = sp
+  try {
+    let ip = 0
+    while (ip < len) {
+      const op = ops[ip++]
+      switch (op) {
+        case OP_CONST:
+          vmStack[sp++] = consts[ops[ip++]]
+          break
+        case OP_PROP: {
+          const propIdx = ops[ip++]
+          vmSp = sp
+          vmStack[sp++] = checkResultFast(readProp(propIdx))
+          break
+        }
+        case OP_LOAD_LOCAL:
+          vmStack[sp++] = vmStack[localBase + ops[ip++]]
+          break
+        case OP_STORE_LOCAL:
+          vmStack[localBase + ops[ip++]] = vmStack[--sp]
+          break
+        case OP_ADD: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          let res: unknown
+          if (typeof a === 'number' && typeof b === 'number') {
+            res = a + b
+            if (!Number.isFinite(res as number)) throw Error('计算结果无效')
+          } else if (Array.isArray(a) && Array.isArray(b)) {
+            res = checkResult([...a, ...b])
+          } else if (typeof a === 'string' || typeof b === 'string') {
+            res = scalar(a) + scalar(b)
+            if ((res as string).length >= 30000) throw Error('结果过长')
+          } else {
+            res = toNum(a) + toNum(b)
+            if (!Number.isFinite(res as number)) throw Error('计算结果无效')
+          }
+          vmStack[sp++] = res
+          break
+        }
+        case OP_SUB: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          const res = (typeof a === 'number' ? a : toNum(a)) - (typeof b === 'number' ? b : toNum(b))
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp++] = res
+          break
+        }
+        case OP_MUL: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          const res = (typeof a === 'number' ? a : toNum(a)) * (typeof b === 'number' ? b : toNum(b))
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp++] = res
+          break
+        }
+        case OP_DIV: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          const res = (typeof a === 'number' ? a : toNum(a)) / (typeof b === 'number' ? b : toNum(b))
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp++] = res
+          break
+        }
+        case OP_MOD: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          const res = (typeof a === 'number' ? a : toNum(a)) % (typeof b === 'number' ? b : toNum(b))
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp++] = res
+          break
+        }
+        case OP_POW: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          const res = (typeof a === 'number' ? a : toNum(a)) ** (typeof b === 'number' ? b : toNum(b))
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp++] = res
+          break
+        }
+        case OP_NEG: {
+          const a = vmStack[sp - 1]
+          const res = -(typeof a === 'number' ? a : toNum(a))
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp - 1] = res
+          break
+        }
+        case OP_POS: {
+          const a = vmStack[sp - 1]
+          const res = typeof a === 'number' ? a : toNum(a)
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp - 1] = res
+          break
+        }
+        case OP_NOT:
+          vmStack[sp - 1] = !vmStack[sp - 1]
+          break
+        case OP_TO_BOOL:
+          vmStack[sp - 1] = Boolean(vmStack[sp - 1])
+          break
+        case OP_EQ: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          vmStack[sp++] = equalValues(a, b)
+          break
+        }
+        case OP_NEQ: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          vmStack[sp++] = !equalValues(a, b)
+          break
+        }
+        case OP_LT: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          vmStack[sp++] = (compareValue(a) as number) < (compareValue(b) as number)
+          break
+        }
+        case OP_LTE: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          vmStack[sp++] = (compareValue(a) as number) <= (compareValue(b) as number)
+          break
+        }
+        case OP_GT: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          vmStack[sp++] = (compareValue(a) as number) > (compareValue(b) as number)
+          break
+        }
+        case OP_GTE: {
+          const b = vmStack[--sp]
+          const a = vmStack[--sp]
+          vmStack[sp++] = (compareValue(a) as number) >= (compareValue(b) as number)
+          break
+        }
+        case OP_JMP:
+          ip = ops[ip]
+          break
+        case OP_JMP_IF_FALSE: {
+          const target = ops[ip++]
+          if (!vmStack[--sp]) ip = target
+          break
+        }
+        case OP_JMP_IF_FALSE_PEEK: {
+          const target = ops[ip++]
+          if (!vmStack[sp - 1]) ip = target
+          else sp--
+          break
+        }
+        case OP_JMP_IF_TRUE_PEEK: {
+          const target = ops[ip++]
+          if (vmStack[sp - 1]) ip = target
+          else sp--
+          break
+        }
+        case OP_EMPTY: {
+          if (--budget.left < 0) throw Error('公式计算量过大')
+          const x = vmStack[sp - 1]
+          vmStack[sp - 1] = x == null || x === 0 || x === false || x === '' || (Array.isArray(x) && !x.length)
+          break
+        }
+        case OP_ROUND_FAST: {
+          if (--budget.left < 0) throw Error('公式计算量过大')
+          const argc = ops[ip++]
+          let n = 0
+          if (argc === 2) n = Number(vmStack[--sp])
+          const x = vmStack[--sp]
+          const num = typeof x === 'number' ? x : toNum(x)
+          const p = 10 ** Math.min(12, Math.max(-12, n))
+          const res = Math.round(num * p) / p
+          if (!Number.isFinite(res)) throw Error('计算结果无效')
+          vmStack[sp++] = res
+          break
+        }
+        case OP_CALL_FN: {
+          if (--budget.left < 0) throw Error('公式计算量过大')
+          const fn = fnList[ops[ip++]]
+          const argc = ops[ip++]
+          let res: unknown
+          if (argc === 0) {
+            res = fn()
+          } else if (argc === 1) {
+            res = fn(vmStack[--sp])
+          } else if (argc === 2) {
+            const a1 = vmStack[--sp]
+            const a0 = vmStack[--sp]
+            res = fn(a0, a1)
+          } else if (argc === 3) {
+            const a2 = vmStack[--sp]
+            const a1 = vmStack[--sp]
+            const a0 = vmStack[--sp]
+            res = fn(a0, a1, a2)
+          } else if (argc === 4) {
+            const a3 = vmStack[--sp]
+            const a2 = vmStack[--sp]
+            const a1 = vmStack[--sp]
+            const a0 = vmStack[--sp]
+            res = fn(a0, a1, a2, a3)
+          } else {
+            const start = sp - argc
+            const callArgs = new Array<unknown>(argc)
+            for (let k = 0; k < argc; k++) callArgs[k] = vmStack[start + k]
+            sp = start
+            res = fn(...callArgs)
+          }
+          vmStack[sp++] = checkResultFast(res)
+          break
+        }
+      }
+    }
+    return checkResultFast(vmStack[--sp])
+  } finally {
+    const clearEnd = Math.max(sp, vmSp)
+    for (let k = baseSp; k < clearEnd; k++) vmStack[k] = undefined
+    vmSp = baseSp
+  }
+}
+
+export interface CompiledEntry {
+  runner: FormulaRunner
+  bytecode: BytecodeProgram | null
+  analysis: FormulaAnalysis
+}
+
+const compiledCache = new Map<string, CompiledEntry>()
 
 function mapColumnTypeToFormulaType(colType: string): FormulaValueType {
   switch (colType) {
@@ -1094,20 +1641,39 @@ export function analyzeFormula(
   }
 }
 
-export function compileFormula(rawSource: string): FormulaRunner {
+function getOrCompileEntry(rawSource: string): CompiledEntry | null {
   const normalized = String(rawSource || '').trim().replace(/^=/, '').trim()
+  if (!normalized) return null
   const hit = compiledCache.get(normalized)
-  if (hit) return hit.runner
+  if (hit) return hit
+  const { ast } = parseFormulaAst(normalized)
+  if (!ast) return null
+  const fn = compileNode(ast, normalized)
+  const bytecode = compileBytecode(ast)
+  const runner: FormulaRunner = bytecode
+    ? (get, _id, budget = { left: 30000 }) => executeBytecode(bytecode, (idx) => get(bytecode.propNames[idx]), budget)
+    : (get, id, budget = { left: 30000 }) =>
+        checkResult(fn({ get, id, vars: Object.create(null) as Record<string, unknown>, parent: null, budget }))
+  const analysis = analyzeFormula(normalized)
+  const entry: CompiledEntry = { runner, bytecode, analysis }
+  if (compiledCache.size > 300) compiledCache.clear()
+  compiledCache.set(normalized, entry)
+  return entry
+}
+
+export function compileFormula(rawSource: string): FormulaRunner {
+  const entry = getOrCompileEntry(rawSource)
+  return entry ? entry.runner : () => ''
+}
+
+export function compileFormulaAstOnly(rawSource: string): FormulaRunner {
+  const normalized = String(rawSource || '').trim().replace(/^=/, '').trim()
   if (!normalized) return () => ''
   const { ast } = parseFormulaAst(normalized)
   if (!ast) return () => ''
   const fn = compileNode(ast, normalized)
-  const runner: FormulaRunner = (get, id, budget = { left: 30000 }) =>
+  return (get, id, budget = { left: 30000 }) =>
     checkResult(fn({ get, id, vars: Object.create(null) as Record<string, unknown>, parent: null, budget }))
-  const analysis = analyzeFormula(normalized)
-  if (compiledCache.size > 300) compiledCache.clear()
-  compiledCache.set(normalized, { runner, analysis })
-  return runner
 }
 
 export function getCompiledMeta(rawSource: string): { volatile: boolean; dependencies: string[]; crossTableAccess: boolean } {
@@ -1116,8 +1682,7 @@ export function getCompiledMeta(rawSource: string): { volatile: boolean; depende
   let hit = compiledCache.get(normalized)
   if (!hit) {
     try {
-      compileFormula(normalized)
-      hit = compiledCache.get(normalized)
+      hit = getOrCompileEntry(normalized) || undefined
     } catch {
       return { volatile: false, dependencies: [], crossTableAccess: false }
     }
@@ -1150,8 +1715,27 @@ export interface GraphDatabase {
   columns: GraphColumn[]
 }
 
+export interface ColumnExecPlan {
+  runner: FormulaRunner
+  bytecode: BytecodeProgram | null
+  depCols: Array<GraphColumn | null>
+  hasComputedDep: boolean
+  compileError: string | null
+}
+
 export class FormulaDependencyGraph {
-  private schemaSig = ''
+  private snapCount = -1
+  private snapCols: GraphColumn[] = []
+  private snapNames: string[] = []
+  private snapTypes: string[] = []
+  private specialIdx: number[] = []
+  private specialFormulas: Array<string | undefined> = []
+  private specialRels: Array<string | undefined> = []
+  private specialProps: Array<string | undefined> = []
+  private specialTargets: Array<string | undefined> = []
+  private specialAggs: Array<string | undefined> = []
+  private specialPrefixes: Array<string | undefined> = []
+  private customVersion = -1
   // colId -> direct dependency colIds in same DB
   private deps = new Map<string, Set<string>>()
   // colId -> direct dependent colIds in same DB
@@ -1164,6 +1748,7 @@ export class FormulaDependencyGraph {
   private crossDbDeps = new Map<string, Set<string>>()
   private byName = new Map<string, GraphColumn>()
   private byId = new Map<string, GraphColumn>()
+  private colPlans = new Map<string, ColumnExecPlan>()
 
   getColumnByName(name: string): GraphColumn | undefined {
     return this.byName.get(name)
@@ -1173,25 +1758,80 @@ export class FormulaDependencyGraph {
     return this.byId.get(id)
   }
 
-  sync(db: GraphDatabase): void {
-    let sig = String(db.columns.length)
-    for (let i = 0; i < db.columns.length; i++) {
-      const c = db.columns[i]
-      sig += '|' + c.id + ':' + c.name + ':' + c.type + ':' + (c.formula || '') + ':' + (c.rel || '') + ':' + (c.prop || '') + ':' + (c.target || '') + ':' + (c.aggregation || '') + ':' + (c.prefix || '')
+  getColumnPlan(colId: string): ColumnExecPlan | undefined {
+    return this.colPlans.get(colId)
+  }
+
+  private isSchemaUnchanged(cols: GraphColumn[]): boolean {
+    const n = cols.length
+    if (n !== this.snapCount || this.customVersion !== customFnRevision) return false
+    const sIdx = this.specialIdx
+    for (let j = 0; j < sIdx.length; j++) {
+      const c = cols[sIdx[j]]
+      if (
+        c.formula !== this.specialFormulas[j] ||
+        c.rel !== this.specialRels[j] ||
+        c.prop !== this.specialProps[j] ||
+        c.target !== this.specialTargets[j] ||
+        c.aggregation !== this.specialAggs[j] ||
+        c.prefix !== this.specialPrefixes[j]
+      ) {
+        return false
+      }
     }
-    if (sig === this.schemaSig) return
+    const sc = this.snapCols
+    const sn = this.snapNames
+    const st = this.snapTypes
+    for (let i = 0; i < n; i++) {
+      const c = cols[i]
+      if (c !== sc[i] || c.name !== sn[i] || c.type !== st[i]) return false
+    }
+    return true
+  }
+
+  sync(db: GraphDatabase): void {
+    const cols = db.columns
+    if (this.isSchemaUnchanged(cols)) return
     // Schema edits do not change record timestamps. Cached errors also depend on the schema.
     valueCacheRegistry.delete(db)
-    this.schemaSig = sig
+    const n = cols.length
+    this.snapCount = n
+    this.customVersion = customFnRevision
+    this.snapCols.length = n
+    this.snapNames.length = n
+    this.snapTypes.length = n
+    this.specialIdx.length = 0
+    this.specialFormulas.length = 0
+    this.specialRels.length = 0
+    this.specialProps.length = 0
+    this.specialTargets.length = 0
+    this.specialAggs.length = 0
+    this.specialPrefixes.length = 0
+    for (let i = 0; i < n; i++) {
+      const c = cols[i]
+      this.snapCols[i] = c
+      this.snapNames[i] = c.name
+      this.snapTypes[i] = c.type
+      if (c.type === 'formula' || c.type === 'rollup' || c.type === 'relation' || c.type === 'id') {
+        this.specialIdx.push(i)
+        this.specialFormulas.push(c.formula)
+        this.specialRels.push(c.rel)
+        this.specialProps.push(c.prop)
+        this.specialTargets.push(c.target)
+        this.specialAggs.push(c.aggregation)
+        this.specialPrefixes.push(c.prefix)
+      }
+    }
     this.deps.clear()
     this.dependents.clear()
     this.cycles.clear()
     this.volatileCols.clear()
     this.crossDbDeps.clear()
+    this.colPlans.clear()
 
     const byName = new Map<string, GraphColumn>()
     const byId = new Map<string, GraphColumn>()
-    for (const c of db.columns) {
+    for (const c of cols) {
       byName.set(c.name, c)
       byId.set(c.id, c)
       this.deps.set(c.id, new Set())
@@ -1205,23 +1845,46 @@ export class FormulaDependencyGraph {
       this.dependents.get(depCol)?.add(fromCol)
     }
 
-    for (const c of db.columns) {
-      if (c.type === 'formula' && c.formula) {
-        const meta = getCompiledMeta(c.formula)
-        if (meta.volatile) this.volatileCols.add(c.id)
-        for (const depName of meta.dependencies) {
-          const target = byName.get(depName)
-          if (target) {
-            addEdge(c.id, target.id)
-            if (target.type === 'relation' && target.target && meta.crossTableAccess) {
-              let set = this.crossDbDeps.get(target.target)
-              if (!set) {
-                set = new Set()
-                this.crossDbDeps.set(target.target, set)
+    for (const c of cols) {
+      if (c.type === 'formula') {
+        if (!c.formula || !c.formula.trim()) {
+          this.colPlans.set(c.id, { runner: () => '', bytecode: null, depCols: [], hasComputedDep: false, compileError: null })
+          continue
+        }
+        try {
+          const entry = getOrCompileEntry(c.formula)
+          if (entry) {
+            const meta = entry.analysis
+            if (meta.volatile) this.volatileCols.add(c.id)
+            for (const depName of meta.dependencies) {
+              const target = byName.get(depName)
+              if (target) {
+                addEdge(c.id, target.id)
+                if (target.type === 'relation' && target.target && meta.crossTableAccess) {
+                  let set = this.crossDbDeps.get(target.target)
+                  if (!set) {
+                    set = new Set()
+                    this.crossDbDeps.set(target.target, set)
+                  }
+                  set.add(c.id)
+                }
               }
-              set.add(c.id)
             }
+            const depCols = entry.bytecode ? entry.bytecode.propNames.map((name) => byName.get(name) || null) : []
+            const hasComputedDep = depCols.some((d) => !!d && (d.type === 'formula' || d.type === 'rollup'))
+            this.colPlans.set(c.id, { runner: entry.runner, bytecode: entry.bytecode, depCols, hasComputedDep, compileError: null })
+          } else {
+            this.colPlans.set(c.id, { runner: () => '', bytecode: null, depCols: [], hasComputedDep: false, compileError: null })
           }
+        } catch (err) {
+          const msg = (err as Error)?.message || '公式语法错误'
+          this.colPlans.set(c.id, {
+            runner: () => { throw Error(msg) },
+            bytecode: null,
+            depCols: [],
+            hasComputedDep: false,
+            compileError: msg,
+          })
         }
       } else if (c.type === 'rollup' && c.rel) {
         const relCol = byId.get(c.rel)
@@ -1311,7 +1974,7 @@ interface CacheSlot {
 }
 
 const graphRegistry = new WeakMap<GraphDatabase, FormulaDependencyGraph>()
-// db -> recordId -> colId -> CacheSlot
+// Columnar layout: db -> colId -> recordId -> CacheSlot (avoids 100k per-row Map allocations!)
 const valueCacheRegistry = new WeakMap<GraphDatabase, Map<string, Map<string, CacheSlot>>>()
 
 export function getFormulaGraph(db: GraphDatabase): FormulaDependencyGraph {
@@ -1334,7 +1997,7 @@ export function getCachedComputed(
   const g = graph || getFormulaGraph(db)
   if (g.isVolatile(colId)) return undefined
   const dbCache = valueCacheRegistry.get(db)
-  const slot = dbCache?.get(recordId)?.get(colId)
+  const slot = dbCache?.get(colId)?.get(recordId)
   if (!slot) return undefined
   // Also guard against external direct mutation that bumped p.updated
   if (slot.updated !== recordUpdated) return undefined
@@ -1356,12 +2019,12 @@ export function setCachedComputed(
     dbCache = new Map()
     valueCacheRegistry.set(db, dbCache)
   }
-  let rowCache = dbCache.get(recordId)
-  if (!rowCache) {
-    rowCache = new Map()
-    dbCache.set(recordId, rowCache)
+  let colCache = dbCache.get(colId)
+  if (!colCache) {
+    colCache = new Map()
+    dbCache.set(colId, colCache)
   }
-  rowCache.set(colId, { ...slot, updated: recordUpdated })
+  colCache.set(recordId, { ok: slot.ok, value: slot.value, error: slot.error, updated: recordUpdated })
 }
 
 /**
@@ -1375,17 +2038,15 @@ export function invalidateFormulaRecord(
   if (!db) return []
   const dbCache = valueCacheRegistry.get(db)
   if (!dbCache) return []
-  const rowCache = dbCache.get(recordId)
-  if (!rowCache) return []
   if (!changedColId) {
-    rowCache.clear()
+    for (const colCache of dbCache.values()) colCache.delete(recordId)
     return []
   }
   const g = getFormulaGraph(db)
   const affected = g.getAffectedColumns(changedColId)
-  rowCache.delete(changedColId)
+  dbCache.get(changedColId)?.delete(recordId)
   for (let i = 0; i < affected.length; i++) {
-    rowCache.delete(affected[i])
+    dbCache.get(affected[i])?.delete(recordId)
   }
   return affected
 }

@@ -387,3 +387,27 @@ export function estimateWrappedRowHeight(
   const lines = Math.min(12, Math.max(1, Math.ceil(maxChars / charsPerLine)))
   return Math.max(baseHeight, lines * lineHeight + verticalPadding)
 }
+
+export interface GridPackMetrics {
+  colsPerRow: number
+  cardWidth: number
+  rowCount: number
+  gap: number
+}
+
+/**
+ * Computes responsive column packing for virtualized card grids (Gallery view).
+ */
+export function computeGridMetrics(
+  containerWidth: number,
+  minCardWidth: number,
+  itemCount: number,
+  gap = 12,
+): GridPackMetrics {
+  const safeWidth = Math.max(1, containerWidth)
+  const safeMin = Math.max(120, minCardWidth)
+  const colsPerRow = Math.max(1, Math.floor((safeWidth + gap) / (safeMin + gap)))
+  const cardWidth = Math.max(1, (safeWidth - (colsPerRow - 1) * gap) / colsPerRow)
+  const rowCount = itemCount > 0 ? Math.ceil(itemCount / colsPerRow) : 0
+  return { colsPerRow, cardWidth, rowCount, gap }
+}

@@ -346,9 +346,11 @@ def test_iter6_nested_span_merge_revise_and_safe_view_chart_value():
     assert cross.startswith('<span') and 'color-red fg-mark' in cross
     assert '合并词' in cross and '后半段' in cross
 
-    view = {"id": "v1", "layout": "chart", "group": "c_pub", "chartValue": "c_secret", "widths": {"c_secret": 120}}
+    view = {"id": "v1", "layout": "chart", "group": "c_pub", "subGroup": "c_secret", "chartValue": "c_secret", "chartAgg": "avg", "widths": {"c_secret": 120}}
     safe_view(view, {"c_secret"})
     assert "chartValue" not in view
+    assert "chartAgg" not in view
+    assert "subGroup" not in view
     assert view["group"] == "c_pub"
     assert view["widths"] == {}
 

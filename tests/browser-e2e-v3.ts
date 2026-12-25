@@ -260,7 +260,7 @@ async function runTests() {
         // Save a new formula after the original cells have already been rendered.
         ta.value = '1234567'
         ta.dispatchEvent(new Event('input', { bubbles: true }))
-        (document.querySelector('#dialog .modal-foot .primary') as any).click()
+        ;(document.querySelector('#dialog .modal-foot .primary') as any).click()
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         const saved = (document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_total"]') as any)?.textContent
         return { hasTokens, errText, hasWavy, sigVisible, previewText, saved }
@@ -290,14 +290,14 @@ async function runTests() {
           }
           if (cls.includes('layout-form')) {
             // Submit empty form -> expect validation error banner
-            (document.querySelector('.data-form button[type="submit"]') as any)?.click()
+            ;(document.querySelector('.data-form button[type="submit"]') as any)?.click()
             await new Promise((r) => requestAnimationFrame(r))
             const errShown = !(document.querySelector('.form-feedback.error') as any)?.hidden
             if (!errShown) throw Error('Form did not show validation error for empty title')
           }
         }
         // Switch back to table and verify Edge 6 (filter removes focused row safely)
-        (document.querySelector('.view-tab') as any)?.click()
+        ;(document.querySelector('.view-tab') as any)?.click()
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         const firstCell = (document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_qty"]') as any)
         firstCell?.click()
@@ -430,6 +430,135 @@ async function runTests() {
       assert.equal(ipadOverflow, false, 'iPad page has horizontal overflow')
       await tCtx.close()
       return `frozenCapped=${mobileCheck.frozenHeaders}, bulk=${mobileCheck.bulkPos}, sheet=ok, iPadOverflow=false`
+    })
+
+    await record('9. Windowed List/Gallery/Board/Timeline recycling, Sub-groups, Between filter, Chart agg/sort, Sharded IndexedDB & zero-leak view cycling', async () => {
+      const vCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+      const vPage = await vCtx.newPage()
+      const vErrors: string[] = []
+      vPage.on('pageerror', (e) => vErrors.push(e.message))
+      await loadScenario(vPage, baseUrl, 'daily')
+      const report = await vPage.evaluate(async () => {
+        const { S } = window.__E2E__.stateMod
+        const block = S.doc.pages[S.doc.home].blocks[0]
+        const db = S.doc.dbs.bench_main_db
+        const switchTo = async (layout: string) => {
+          const v = block.views.find((x: any) => x.layout === layout)
+          const tab = [...document.querySelectorAll('.view-tab')].find((t: any) => t.textContent.includes(v.name)) as any
+          tab?.click()
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          return v
+        }
+
+        // 1. Virtualized List, Gallery, Board, Timeline stay bounded when scrolled to bottom
+        const domBounds: Record<string, any> = {}
+        for (const layout of ['list', 'gallery', 'board', 'timeline']) {
+          await switchTo(layout)
+          const scroller = (document.querySelector('.vlayout-scroll') || document.querySelector('.board-cards-scroll')) as any
+          if (scroller) {
+            scroller.scrollTop = scroller.scrollHeight
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          }
+          domBounds[layout] = {
+            dom: document.querySelectorAll('*').length,
+            scrolled: scroller ? scroller.scrollTop > 0 : false,
+          }
+        }
+
+        // 2. Board swimlanes (subGroup) & Table nested subGroup render cleanly
+        const boardView = await switchTo('board')
+        boardView.subGroup = 'c_priority'
+        S.redrawRows(S.context(block.id))
+        await new Promise((r) => requestAnimationFrame(r))
+        const laneCount = document.querySelectorAll('.board-lane').length
+        delete boardView.subGroup
+
+        const tableView = await switchTo('table')
+        tableView.group = 'c_status'
+        tableView.subGroup = 'c_priority'
+        S.redrawRows(S.context(block.id))
+        await new Promise((r) => requestAnimationFrame(r))
+        const firstSubGroupBtn = document.querySelector('.db-vsubgroup .sub-group-label') as HTMLElement | null
+        if (firstSubGroupBtn) firstSubGroupBtn.click()
+        await new Promise((r) => requestAnimationFrame(r))
+        const subGroupRows = document.querySelectorAll('.db-vsubgroup').length
+        const reopenSubBtn = document.querySelector('.db-vsubgroup .sub-group-label') as HTMLElement | null
+        if (reopenSubBtn) reopenSubBtn.click()
+        await new Promise((r) => requestAnimationFrame(r))
+        delete tableView.group
+        delete tableView.subGroup
+
+        // 2b. `between` filter operator works and returns strictly in-range rows
+        tableView.filters = [{ col: 'c_qty', op: 'between', value: '10', valueEnd: '20' }]
+        S.redrawRows(S.context(block.id))
+        await new Promise((r) => requestAnimationFrame(r))
+        const betweenRows = S.context(block.id).rows
+        const betweenValid = betweenRows.length > 0 && betweenRows.every((r: any) => r.props.c_qty >= 10 && r.props.c_qty <= 20)
+        tableView.filters = []
+        S.redrawRows(S.context(block.id))
+        await new Promise((r) => requestAnimationFrame(r))
+
+        // 3. Chart aggregation (avg) & sorting (value_desc)
+        const chartView = await switchTo('chart')
+        chartView.chart = 'bar'
+        chartView.group = 'c_status'
+        chartView.chartValue = 'c_qty'
+        chartView.chartAgg = 'avg'
+        chartView.chartSort = 'value_desc'
+        S.redrawRows(S.context(block.id))
+        await new Promise((r) => requestAnimationFrame(r))
+        const chartTitle = document.querySelector('.chart-title')?.textContent || ''
+        const barTexts = [...document.querySelectorAll('.bar-value')].map((el: any) => el.textContent)
+        const barVals = barTexts.map((t: string) => (t === '—' || !t ? null : parseFloat(t.replace(/[^0-9.-]/g, ''))))
+        const numericBars = barVals.filter((v): v is number => v !== null && Number.isFinite(v))
+        const firstNullIdx = barVals.indexOf(null)
+        const nullsLast = firstNullIdx === -1 || barVals.slice(firstNullIdx).every((v) => v === null)
+        const chartSortedDesc =
+          numericBars.length >= 2 &&
+          nullsLast &&
+          numericBars.every((v, i) => i === 0 || numericBars[i - 1] >= v)
+
+        // 4. Sharded IndexedDB commit, incremental update & reverse-delta history load
+        const origVal = S.doc.pages.r_1.props.c_qty
+        const c1 = await S.store.commit(S.rev, S.doc, 'sharded-init')
+        const prevR1 = structuredClone(S.doc.pages.r_1)
+        S.doc.pages.r_1.props.c_qty = 4242
+        const c2 = await S.store.commit(c1.rev, S.doc, 'sharded-edit', S.base, {
+          changedPages: { r_1: structuredClone(S.doc.pages.r_1) },
+          changedDbs: {},
+          prevPages: { r_1: prevR1 },
+          prevDbs: {},
+        })
+        const reloadedHead = await S.store.load()
+        const reloadedPrev = await S.store.load(c1.rev)
+        const idbOk =
+          reloadedHead.doc.pages.r_1.props.c_qty === 4242 &&
+          reloadedPrev.doc.pages.r_1.props.c_qty === origVal
+
+        // 5. 12-cycle view switching stability (no DOM explosion)
+        await switchTo('table')
+        const domStart = document.querySelectorAll('*').length
+        for (let i = 0; i < 3; i++) {
+          for (const l of ['list', 'gallery', 'board', 'timeline', 'table']) await switchTo(l)
+        }
+        const domEnd = document.querySelectorAll('*').length
+
+        return { domBounds, laneCount, subGroupRows, betweenValid, chartTitle, barTexts, barVals, chartSortedDesc, idbOk, domStart, domEnd }
+      })
+      await vCtx.close()
+      assert.equal(vErrors.length, 0, `Suite 9 errors: ${vErrors.join('; ')}`)
+      assert.ok(report.domBounds.list.dom < 4000, `List DOM bloated: ${report.domBounds.list.dom}`)
+      assert.ok(report.domBounds.gallery.dom < 4000, `Gallery DOM bloated: ${report.domBounds.gallery.dom}`)
+      assert.ok(report.domBounds.board.dom < 7000, `Board DOM bloated: ${report.domBounds.board.dom}`)
+      assert.ok(report.domBounds.timeline.dom < 2000, `Timeline DOM bloated: ${report.domBounds.timeline.dom}`)
+      assert.ok(report.laneCount >= 2, `Board swimlanes failed: ${report.laneCount}`)
+      assert.ok(report.subGroupRows >= 2, `Table sub-groups failed: ${report.subGroupRows}`)
+      assert.equal(report.betweenValid, true, 'Between filter did not return strictly in-range rows')
+      assert.ok(report.chartTitle.includes('平均值') || report.chartTitle.includes('Average'))
+      assert.equal(report.chartSortedDesc, true, `Chart value_desc sort did not order bars descending: texts=${JSON.stringify(report.barTexts)} vals=${JSON.stringify(report.barVals)} title=${report.chartTitle}`)
+      assert.equal(report.idbOk, true, 'Sharded IndexedDB commit / reverse-delta load failed')
+      assert.ok(Math.abs(report.domEnd - report.domStart) < 120, `DOM drifted after view cycles: ${report.domStart} -> ${report.domEnd}`)
+      return `list=${report.domBounds.list.dom}, gallery=${report.domBounds.gallery.dom}, board=${report.domBounds.board.dom}, timeline=${report.domBounds.timeline.dom}, lanes=${report.laneCount}, subGroups=${report.subGroupRows}, between=ok, idb=ok`
     })
 
     assert.equal(pageErrors.length, 0, `Unhandled browser page errors: ${pageErrors.join('; ')}`)

@@ -302,4 +302,13 @@ function estimateWrappedRowHeight(maxChars, colWidth, baseHeight, lineHeight = 2
   return Math.max(baseHeight, lines * lineHeight + verticalPadding);
 }
 __name(estimateWrappedRowHeight, "estimateWrappedRowHeight");
-export {AdaptiveVirtualizer, FenwickTree, MAX_VIRTUAL_HEIGHT, computeColumnMetrics, computeScrollMapping, computeVisibleColumns, estimateWrappedRowHeight, toLogicalScrollTop, toScrollTopForLogical, toVisualTop}
+function computeGridMetrics(containerWidth, minCardWidth, itemCount, gap = 12) {
+  const safeWidth = Math.max(1, containerWidth);
+  const safeMin = Math.max(120, minCardWidth);
+  const colsPerRow = Math.max(1, Math.floor((safeWidth + gap) / (safeMin + gap)));
+  const cardWidth = Math.max(1, (safeWidth - (colsPerRow - 1) * gap) / colsPerRow);
+  const rowCount = itemCount > 0 ? Math.ceil(itemCount / colsPerRow) : 0;
+  return { colsPerRow, cardWidth, rowCount, gap };
+}
+__name(computeGridMetrics, "computeGridMetrics");
+export {AdaptiveVirtualizer, FenwickTree, MAX_VIRTUAL_HEIGHT, computeColumnMetrics, computeGridMetrics, computeScrollMapping, computeVisibleColumns, estimateWrappedRowHeight, toLogicalScrollTop, toScrollTopForLogical, toVisualTop}

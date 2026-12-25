@@ -20,6 +20,27 @@ export const pageURL=(p: any, params: Record<string, any> = {})=>(location.proto
 let undoStack=[],redoStack=[],groupKey='',groupTime=0
 const finishedUploads=new Map()
 let serial=0,storedSerial=0,saving=null,saveTimer,backupTimer,checking=false,paused=false,reason='',retryDelay=1600
+// Copy-on-write dirty tracking for O(1) sharded IndexedDB flushes on large workspaces (>400 pages)
+let baseShallow=false,dirtyFull=false
+const dirtyPrevPages=new Map<string, any>()
+const dirtyPrevDbs=new Map<string, any>()
+function shallowDoc(doc: any){
+  return {schema:doc.schema||1,name:doc.name,home:doc.home??null,favorites:[...(doc.favorites||[])],pages:{...doc.pages},dbs:{...doc.dbs}}
+}
+function setBaseDoc(doc: any){
+  const large=Object.keys(doc?.pages||{}).length>400
+  baseShallow=large
+  dirtyFull=false
+  dirtyPrevPages.clear()
+  dirtyPrevDbs.clear()
+  S.base=large?shallowDoc(doc):clone(doc)
+}
+function ensureMaterializedBase(){
+  if(baseShallow&&S.base){
+    S.base=clone(S.base)
+    baseShallow=false
+  }
+}
 const changed=()=>serial!==storedSerial
 const setStatus=(status,error='')=>{
   S.status=status;S.error=error
@@ -56,9 +77,11 @@ export function statusText(){
     offline:L('尚未同步，正在重试','Waiting to sync, retrying'),conflict:L('需要合并更改','Resolve changes')
   })[S.status]||''
 }
-function captureDelta(p,dbId){
-  const pages={},dbs={}
-  if(p&&S.doc.pages[p.id])pages[p.id]=clone(S.doc.pages[p.id])
+function captureDelta(pageList: any[], dbId?: any){
+  const pages: Record<string, any>={},dbs: Record<string, any>={}
+  for(const p of pageList||[]){
+    if(p&&S.doc.pages[p.id])pages[p.id]=clone(S.doc.pages[p.id])
+  }
   if(dbId&&S.doc.dbs[dbId])dbs[dbId]=clone(S.doc.dbs[dbId])
   return {delta:true,pages,dbs,page:S.pageId,peek:S.peekId}
 }
@@ -67,6 +90,11 @@ function applyDeltaEntry(entry){
   const touchedDbs=new Set<string>()
   for(const [id,val] of Object.entries<any>(entry.pages||{})){
     const cur=S.doc.pages[id]
+    if(!dirtyPrevPages.has(id)){
+      const orig=cur?clone(cur):null
+      dirtyPrevPages.set(id,orig)
+      if(S.base&&S.base.pages!==S.doc.pages&&S.base.pages[id]===cur)S.base.pages[id]=orig
+    }
     if(cur?.db)touchedDbs.add(cur.db)
     if(val?.db)touchedDbs.add(val.db)
     reverse.pages[id]=cur?clone(cur):null
@@ -74,8 +102,14 @@ function applyDeltaEntry(entry){
     else S.doc.pages[id]=clone(val)
   }
   for(const [id,val] of Object.entries(entry.dbs||{})){
+    const cur=S.doc.dbs[id]
+    if(!dirtyPrevDbs.has(id)){
+      const orig=cur?clone(cur):null
+      dirtyPrevDbs.set(id,orig)
+      if(S.base&&S.base.dbs!==S.doc.dbs&&S.base.dbs[id]===cur)S.base.dbs[id]=orig
+    }
     touchedDbs.add(id)
-    reverse.dbs[id]=S.doc.dbs[id]?clone(S.doc.dbs[id]):null
+    reverse.dbs[id]=cur?clone(cur):null
     if(val===null)delete S.doc.dbs[id]
     else S.doc.dbs[id]=clone(val)
   }
@@ -90,7 +124,7 @@ function checkpoint(group,deltaHint=null){
   if(!group||group!==groupKey||now-groupTime>1000){
     const pageCount=Object.keys(S.doc.pages).length
     if(deltaHint&&pageCount>400){
-      undoStack.push(captureDelta(deltaHint.p,deltaHint.db))
+      undoStack.push(captureDelta(deltaHint.pages,deltaHint.db))
       if(undoStack.length>60)undoStack.splice(0,undoStack.length-60)
     }else{
       const snapshot=JSON.stringify(S.doc)
@@ -108,10 +142,11 @@ function schedule(label){
   clearTimeout(saveTimer)
   saveTimer=setTimeout(flush,440)
   clearTimeout(backupTimer)
-  backupTimer=setTimeout(keepDraft,100)
+  if(Object.keys(S.doc?.pages||{}).length<=1000)backupTimer=setTimeout(keepDraft,100)
 }
 function keepDraft(){
   if(!changed())return
+  if(Object.keys(S.doc?.pages||{}).length>1000)return
   S.store.draft({base:S.rev,doc:S.doc,label:reason}).catch(()=>{})
 }
 export function change(label: any, fn: () => any, refresh: any = true, p: any = editing(), group: any = '', scope: any = 'workspace'){
@@ -124,8 +159,27 @@ export function change(label: any, fn: () => any, refresh: any = true, p: any = 
   }
   if(S.team)return S.team.change(label,fn,refresh,p,group,scope)
   if(!S.doc||paused)return
-  const deltaHint=refresh&&typeof refresh==='object'&&refresh.delta&&refresh.rows?.length===1?{p:refresh.rows[0],db:null}:
-    refresh&&typeof refresh==='object'&&refresh.type==='db'&&refresh.kind==='col-width'?{p:p,db:refresh.db}:null
+  const isCellDelta=Boolean(refresh&&typeof refresh==='object'&&(refresh.delta||refresh.multiDelta)&&Array.isArray(refresh.rows)&&refresh.rows.length>0&&refresh.rows.length<=200)
+  const isColWidth=Boolean(refresh&&typeof refresh==='object'&&refresh.type==='db'&&refresh.kind==='col-width')
+  const deltaHint=isCellDelta?{pages:refresh.rows,db:null}:isColWidth?{pages:p?[p]:[],db:refresh.db}:null
+  if(deltaHint){
+    for(const rec of deltaHint.pages){
+      if(rec&&S.doc.pages[rec.id]&&!dirtyPrevPages.has(rec.id)){
+        const orig=clone(rec)
+        dirtyPrevPages.set(rec.id,orig)
+        if(S.base&&S.base.pages!==S.doc.pages&&S.base.pages[rec.id]===rec)S.base.pages[rec.id]=orig
+      }
+    }
+    if(deltaHint.db&&S.doc.dbs[deltaHint.db]&&!dirtyPrevDbs.has(deltaHint.db)){
+      const dbObj=S.doc.dbs[deltaHint.db]
+      const orig=clone(dbObj)
+      dirtyPrevDbs.set(deltaHint.db,orig)
+      if(S.base&&S.base.dbs!==S.doc.dbs&&S.base.dbs[deltaHint.db]===dbObj)S.base.dbs[deltaHint.db]=orig
+    }
+  }else{
+    dirtyFull=true
+    ensureMaterializedBase()
+  }
   checkpoint(group,deltaHint)
   try{fn()}catch(err){
     const prior=undoStack.pop()
@@ -167,6 +221,8 @@ export function undo(redo=false){
   if(saved.delta){
     to.push(applyDeltaEntry(saved))
   }else{
+    dirtyFull=true
+    ensureMaterializedBase()
     to.push({snapshot:JSON.stringify(S.doc),page:S.pageId,peek:S.peekId})
     S.doc=JSON.parse(saved.snapshot)
   }
@@ -184,7 +240,7 @@ async function conflict(){
   const mine=clone(S.doc)
   const merged=mergeChanges(S.base,mine,head.doc)
   if(!merged.conflicts.length){
-    S.base=head.doc;S.rev=head.rev;S.doc=merged.doc
+    setBaseDoc(head.doc);S.rev=head.rev;S.doc=merged.doc
     clearHistory()
     S.render()
     schedule(L('合并改动','Merged changes'))
@@ -196,10 +252,10 @@ async function conflict(){
   const choose=async action=>{
     if(action==='export'){await exportAll(mine);return}
     if(action==='mine'){
-      S.doc=merged.doc;S.base=head.doc;S.rev=head.rev
+      S.doc=merged.doc;setBaseDoc(head.doc);dirtyFull=true;S.rev=head.rev
       paused=false;schedule(L('处理版本冲突','Resolved conflict'))
     }else{
-      S.base=head.doc;S.rev=head.rev;S.doc=clone(head.doc)
+      setBaseDoc(head.doc);S.rev=head.rev;S.doc=clone(head.doc)
       storedSerial=serial;paused=false;setStatus('saved')
       await S.store.draft(null)
     }
@@ -219,12 +275,66 @@ export async function flush(){
   clearTimeout(saveTimer)
   if(!changed()||paused)return
   if(saving){await saving;if(changed()&&!paused&&S.status!=='offline')return flush();return}
-  const target=serial,snapshot=clone(S.doc),base=S.rev,label=reason
+  const target=serial,base=S.rev,label=reason
+  const useDeltaFlush=!dirtyFull&&!S.store?.private&&(dirtyPrevPages.size>0||dirtyPrevDbs.size>0)
+  if(useDeltaFlush){
+    const batchPrevPages: Record<string, any>={}
+    const batchChangedPages: Record<string, any>={}
+    for(const [id,orig] of dirtyPrevPages){
+      batchPrevPages[id]=orig
+      batchChangedPages[id]=S.doc.pages[id]?clone(S.doc.pages[id]):null
+    }
+    const batchPrevDbs: Record<string, any>={}
+    const batchChangedDbs: Record<string, any>={}
+    for(const [id,orig] of dirtyPrevDbs){
+      batchPrevDbs[id]=orig
+      batchChangedDbs[id]=S.doc.dbs[id]?clone(S.doc.dbs[id]):null
+    }
+    dirtyPrevPages.clear()
+    dirtyPrevDbs.clear()
+    saving=(async()=>{
+      try{
+        const result=await S.store.commit(base,S.doc,label,S.base,{changedPages:batchChangedPages,changedDbs:batchChangedDbs,prevPages:batchPrevPages,prevDbs:batchPrevDbs})
+        if(result.conflict){
+          for(const [id,orig] of Object.entries(batchPrevPages))if(!dirtyPrevPages.has(id))dirtyPrevPages.set(id,orig)
+          for(const [id,orig] of Object.entries(batchPrevDbs))if(!dirtyPrevDbs.has(id))dirtyPrevDbs.set(id,orig)
+          await conflict();return
+        }
+        connectionStatus(true);S.rev=result.rev;storedSerial=target;retryDelay=1600
+        if(S.base&&S.base.pages!==S.doc.pages){
+          for(const [id,val] of Object.entries(batchChangedPages)){
+            if(val===null)delete S.base.pages[id];else S.base.pages[id]=val
+          }
+          for(const [id,val] of Object.entries(batchChangedDbs)){
+            if(val===null)delete S.base.dbs[id];else S.base.dbs[id]=val
+          }
+        }
+        if(!changed()){
+          setStatus('saved')
+          S.store.draft(null).catch(()=>{})
+        }
+      }catch(err){
+        for(const [id,orig] of Object.entries(batchPrevPages))if(!dirtyPrevPages.has(id))dirtyPrevPages.set(id,orig)
+        for(const [id,orig] of Object.entries(batchPrevDbs))if(!dirtyPrevDbs.has(id))dirtyPrevDbs.set(id,orig)
+        setStatus('offline',err.message)
+        keepDraft()
+        clearTimeout(saveTimer)
+        saveTimer=setTimeout(flush,retryDelay)
+        retryDelay=Math.min(retryDelay*2,22000)
+      }
+    })()
+    try{await saving}finally{
+      saving=null
+      if(changed()&&S.status==='saving'){clearTimeout(saveTimer);saveTimer=setTimeout(flush,180)}
+    }
+    return
+  }
+  const snapshot=clone(S.doc)
   saving=(async()=>{
     try{
       const result=await S.store.commit(base,snapshot,label,S.base)
       if(result.conflict){await conflict();return}
-      connectionStatus(true);S.rev=result.rev;S.base=snapshot;storedSerial=target;retryDelay=1600
+      connectionStatus(true);S.rev=result.rev;setBaseDoc(snapshot);storedSerial=target;retryDelay=1600
       if(!changed()){
         setStatus('saved')
         S.store.draft(null).catch(()=>{})
@@ -257,7 +367,7 @@ async function checkOtherTab(){
     if(rev!==S.rev){
       const head=await S.store.load()
       if(!changed()&&!saving&&!paused&&head.doc){
-        S.doc=validateDoc(head.doc);S.rev=head.rev;S.base=clone(S.doc)
+        S.doc=validateDoc(head.doc);S.rev=head.rev;setBaseDoc(S.doc)
         clearHistory();S.render();toast(L('已载入其他窗口的修改','Loaded changes from another window'))
       }
     }
@@ -283,7 +393,7 @@ export async function initialize(){
     const saved=await S.store.commit(0,sample,L('初始工作区','Initial workspace'))
     head=saved.conflict?await S.store.load():{doc:sample,rev:saved.rev}
   }
-  S.doc=validateDoc(head.doc);S.base=clone(S.doc);S.rev=head.rev
+  S.doc=validateDoc(head.doc);setBaseDoc(S.doc);S.rev=head.rev
   setStatus('saved')
   window.addEventListener('beforeunload',e=>{
     if($('#pop .cell-input')||$('#pop .date-pop'))dismiss()

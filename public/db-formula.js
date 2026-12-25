@@ -346,6 +346,9 @@ function registerFormulaFunction(meta, impl) {
     throw Error("\u51FD\u6570\u540D\u4E0D\u5408\u6CD5");
   }
   fns[meta.name] = impl;
+  customRegisteredFns.add(meta.name);
+  customFnRevision++;
+  compiledCache.clear();
   functionMetaMap.set(meta.name, meta);
   const existingIdx = functionCatalog.findIndex((m) => m.name === meta.name);
   if (existingIdx >= 0) functionCatalog[existingIdx] = meta;
@@ -756,6 +759,551 @@ function compileNode(node, source) {
   }
 }
 __name(compileNode, "compileNode");
+var OP_CONST = 1;
+var OP_PROP = 2;
+var OP_LOAD_LOCAL = 3;
+var OP_STORE_LOCAL = 4;
+var OP_ADD = 5;
+var OP_SUB = 6;
+var OP_MUL = 7;
+var OP_DIV = 8;
+var OP_MOD = 9;
+var OP_POW = 10;
+var OP_NEG = 11;
+var OP_POS = 12;
+var OP_NOT = 13;
+var OP_EQ = 14;
+var OP_NEQ = 15;
+var OP_LT = 16;
+var OP_LTE = 17;
+var OP_GT = 18;
+var OP_GTE = 19;
+var OP_JMP = 20;
+var OP_JMP_IF_FALSE = 21;
+var OP_JMP_IF_FALSE_PEEK = 22;
+var OP_JMP_IF_TRUE_PEEK = 23;
+var OP_CALL_FN = 24;
+var OP_ROUND_FAST = 25;
+var OP_EMPTY = 26;
+var OP_TO_BOOL = 27;
+var customRegisteredFns = /* @__PURE__ */ new Set();
+var customFnRevision = 0;
+var vmStack = new Array(256);
+var vmSp = 0;
+function checkResultFast(v) {
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+    return v;
+  }
+  if (typeof v === "string") {
+    if (v.length >= 3e4) throw Error("\u7ED3\u679C\u8FC7\u957F");
+    return v;
+  }
+  if (v == null || typeof v === "boolean") return v;
+  return checkResult(v);
+}
+__name(checkResultFast, "checkResultFast");
+function compileBytecode(ast) {
+  const ops = [];
+  const consts = [];
+  const propNames = [];
+  const propIndex = /* @__PURE__ */ new Map();
+  const fnList = [];
+  const fnIndex = /* @__PURE__ */ new Map();
+  let localCount = 0;
+  const addConst = /* @__PURE__ */ __name((v) => {
+    checkResult(v);
+    consts.push(v);
+    return consts.length - 1;
+  }, "addConst");
+  const addProp = /* @__PURE__ */ __name((name) => {
+    let idx = propIndex.get(name);
+    if (idx === void 0) {
+      idx = propNames.length;
+      propNames.push(name);
+      propIndex.set(name, idx);
+    }
+    return idx;
+  }, "addProp");
+  const addFn = /* @__PURE__ */ __name((name) => {
+    let idx = fnIndex.get(name);
+    if (idx === void 0) {
+      idx = fnList.length;
+      fnList.push(fns[name]);
+      fnIndex.set(name, idx);
+    }
+    return idx;
+  }, "addFn");
+  function emit(node, locals) {
+    switch (node.type) {
+      case "literal":
+      case "bool": {
+        ops.push(OP_CONST, addConst(node.value));
+        return true;
+      }
+      case "ident": {
+        const name = node.name;
+        const slot = locals.get(name);
+        if (slot !== void 0) {
+          ops.push(OP_LOAD_LOCAL, slot);
+        } else {
+          ops.push(OP_PROP, addProp(name));
+        }
+        return true;
+      }
+      case "unary": {
+        if (!emit(node.arg, locals)) return false;
+        const op = node.op;
+        if (op === "-") ops.push(OP_NEG);
+        else if (op === "+") ops.push(OP_POS);
+        else ops.push(OP_NOT);
+        return true;
+      }
+      case "binary": {
+        const op = node.op;
+        if (op === "&&" || op === "and") {
+          if (!emit(node.left, locals)) return false;
+          ops.push(OP_JMP_IF_FALSE_PEEK, 0);
+          const patch = ops.length - 1;
+          if (!emit(node.right, locals)) return false;
+          ops[patch] = ops.length;
+          return true;
+        }
+        if (op === "||" || op === "or") {
+          if (!emit(node.left, locals)) return false;
+          ops.push(OP_JMP_IF_TRUE_PEEK, 0);
+          const patch = ops.length - 1;
+          if (!emit(node.right, locals)) return false;
+          ops[patch] = ops.length;
+          return true;
+        }
+        if (!emit(node.left, locals)) return false;
+        if (!emit(node.right, locals)) return false;
+        switch (op) {
+          case "+":
+            ops.push(OP_ADD);
+            return true;
+          case "-":
+            ops.push(OP_SUB);
+            return true;
+          case "*":
+            ops.push(OP_MUL);
+            return true;
+          case "/":
+            ops.push(OP_DIV);
+            return true;
+          case "%":
+            ops.push(OP_MOD);
+            return true;
+          case "^":
+          case "**":
+            ops.push(OP_POW);
+            return true;
+          case "=":
+          case "==":
+          case "===":
+            ops.push(OP_EQ);
+            return true;
+          case "!=":
+          case "!==":
+            ops.push(OP_NEQ);
+            return true;
+          case "<":
+            ops.push(OP_LT);
+            return true;
+          case "<=":
+            ops.push(OP_LTE);
+            return true;
+          case ">":
+            ops.push(OP_GT);
+            return true;
+          case ">=":
+            ops.push(OP_GTE);
+            return true;
+          default:
+            return false;
+        }
+      }
+      case "ternary": {
+        if (!emit(node.cond, locals)) return false;
+        ops.push(OP_JMP_IF_FALSE, 0);
+        const patchElse = ops.length - 1;
+        if (!emit(node.yes, locals)) return false;
+        ops.push(OP_JMP, 0);
+        const patchEnd = ops.length - 1;
+        ops[patchElse] = ops.length;
+        if (!emit(node.no, locals)) return false;
+        ops[patchEnd] = ops.length;
+        return true;
+      }
+      case "call": {
+        const name = node.name;
+        const args = node.args || [];
+        if (name === "prop") {
+          if (args.length === 1 && args[0].type === "literal" && typeof args[0].value === "string") {
+            ops.push(OP_PROP, addProp(args[0].value));
+            return true;
+          }
+          return false;
+        }
+        if (name === "if") {
+          if (args.length !== 3) return false;
+          if (!emit(args[0], locals)) return false;
+          ops.push(OP_JMP_IF_FALSE, 0);
+          const patchElse = ops.length - 1;
+          if (!emit(args[1], locals)) return false;
+          ops.push(OP_JMP, 0);
+          const patchEnd = ops.length - 1;
+          ops[patchElse] = ops.length;
+          if (!emit(args[2], locals)) return false;
+          ops[patchEnd] = ops.length;
+          return true;
+        }
+        if (name === "ifs") {
+          if (!args.length) {
+            ops.push(OP_CONST, addConst(""));
+            return true;
+          }
+          const endPatches = [];
+          for (let j = 0; j < args.length; j += 2) {
+            if (j === args.length - 1) {
+              if (!emit(args[j], locals)) return false;
+            } else {
+              if (!emit(args[j], locals)) return false;
+              ops.push(OP_JMP_IF_FALSE, 0);
+              const patchNext = ops.length - 1;
+              if (!emit(args[j + 1], locals)) return false;
+              ops.push(OP_JMP, 0);
+              endPatches.push(ops.length - 1);
+              ops[patchNext] = ops.length;
+            }
+          }
+          if (args.length % 2 === 0) {
+            ops.push(OP_CONST, addConst(""));
+          }
+          for (let p = 0; p < endPatches.length; p++) ops[endPatches[p]] = ops.length;
+          return true;
+        }
+        if (name === "and") {
+          if (!args.length) {
+            ops.push(OP_CONST, addConst(true));
+            return true;
+          }
+          const failPatches = [];
+          for (let j = 0; j < args.length; j++) {
+            if (!emit(args[j], locals)) return false;
+            if (j < args.length - 1) {
+              ops.push(OP_JMP_IF_FALSE, 0);
+              failPatches.push(ops.length - 1);
+            } else {
+              ops.push(OP_TO_BOOL);
+            }
+          }
+          if (failPatches.length) {
+            ops.push(OP_JMP, 0);
+            const endPatch = ops.length - 1;
+            for (let p = 0; p < failPatches.length; p++) ops[failPatches[p]] = ops.length;
+            ops.push(OP_CONST, addConst(false));
+            ops[endPatch] = ops.length;
+          }
+          return true;
+        }
+        if (name === "or") {
+          if (!args.length) {
+            ops.push(OP_CONST, addConst(false));
+            return true;
+          }
+          const okPatches = [];
+          for (let j = 0; j < args.length; j++) {
+            if (!emit(args[j], locals)) return false;
+            if (j < args.length - 1) {
+              ops.push(OP_NOT, OP_JMP_IF_FALSE, 0);
+              okPatches.push(ops.length - 1);
+            } else {
+              ops.push(OP_TO_BOOL);
+            }
+          }
+          if (okPatches.length) {
+            ops.push(OP_JMP, 0);
+            const endPatch = ops.length - 1;
+            for (let p = 0; p < okPatches.length; p++) ops[okPatches[p]] = ops.length;
+            ops.push(OP_CONST, addConst(true));
+            ops[endPatch] = ops.length;
+          }
+          return true;
+        }
+        if (name === "let" || name === "lets") {
+          if (name === "let" && args.length !== 3) return false;
+          if (args.length < 3 || args.length % 2 !== 1) return false;
+          const nextLocals = new Map(locals);
+          for (let j = 0; j < args.length - 1; j += 2) {
+            if (args[j].type !== "ident" || !args[j].name) return false;
+            if (!emit(args[j + 1], nextLocals)) return false;
+            const slot = localCount++;
+            ops.push(OP_STORE_LOCAL, slot);
+            nextLocals.set(args[j].name, slot);
+          }
+          return emit(args[args.length - 1], nextLocals);
+        }
+        if (name === "id" || ITERATORS.has(name) || !Object.hasOwn(fns, name)) return false;
+        if (name === "round" && !customRegisteredFns.has("round") && (args.length === 1 || args.length === 2)) {
+          for (let j = 0; j < args.length; j++) if (!emit(args[j], locals)) return false;
+          ops.push(OP_ROUND_FAST, args.length);
+          return true;
+        }
+        if (name === "empty" && !customRegisteredFns.has("empty") && args.length === 1) {
+          if (!emit(args[0], locals)) return false;
+          ops.push(OP_EMPTY);
+          return true;
+        }
+        for (let j = 0; j < args.length; j++) {
+          if (!emit(args[j], locals)) return false;
+        }
+        ops.push(OP_CALL_FN, addFn(name), args.length);
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+  __name(emit, "emit");
+  if (!emit(ast, /* @__PURE__ */ new Map())) return null;
+  return {
+    ops: Int32Array.from(ops),
+    consts,
+    propNames,
+    fnList,
+    localCount
+  };
+}
+__name(compileBytecode, "compileBytecode");
+function executeBytecode(program, readProp, budget) {
+  const ops = program.ops;
+  const len = ops.length;
+  const consts = program.consts;
+  const fnList = program.fnList;
+  const baseSp = vmSp;
+  const localBase = baseSp;
+  let sp = baseSp + program.localCount;
+  vmSp = sp;
+  try {
+    let ip = 0;
+    while (ip < len) {
+      const op = ops[ip++];
+      switch (op) {
+        case OP_CONST:
+          vmStack[sp++] = consts[ops[ip++]];
+          break;
+        case OP_PROP: {
+          const propIdx = ops[ip++];
+          vmSp = sp;
+          vmStack[sp++] = checkResultFast(readProp(propIdx));
+          break;
+        }
+        case OP_LOAD_LOCAL:
+          vmStack[sp++] = vmStack[localBase + ops[ip++]];
+          break;
+        case OP_STORE_LOCAL:
+          vmStack[localBase + ops[ip++]] = vmStack[--sp];
+          break;
+        case OP_ADD: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          let res;
+          if (typeof a === "number" && typeof b === "number") {
+            res = a + b;
+            if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          } else if (Array.isArray(a) && Array.isArray(b)) {
+            res = checkResult([...a, ...b]);
+          } else if (typeof a === "string" || typeof b === "string") {
+            res = scalar(a) + scalar(b);
+            if (res.length >= 3e4) throw Error("\u7ED3\u679C\u8FC7\u957F");
+          } else {
+            res = toNum(a) + toNum(b);
+            if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          }
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_SUB: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          const res = (typeof a === "number" ? a : toNum(a)) - (typeof b === "number" ? b : toNum(b));
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_MUL: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          const res = (typeof a === "number" ? a : toNum(a)) * (typeof b === "number" ? b : toNum(b));
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_DIV: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          const res = (typeof a === "number" ? a : toNum(a)) / (typeof b === "number" ? b : toNum(b));
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_MOD: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          const res = (typeof a === "number" ? a : toNum(a)) % (typeof b === "number" ? b : toNum(b));
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_POW: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          const res = (typeof a === "number" ? a : toNum(a)) ** (typeof b === "number" ? b : toNum(b));
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_NEG: {
+          const a = vmStack[sp - 1];
+          const res = -(typeof a === "number" ? a : toNum(a));
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp - 1] = res;
+          break;
+        }
+        case OP_POS: {
+          const a = vmStack[sp - 1];
+          const res = typeof a === "number" ? a : toNum(a);
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp - 1] = res;
+          break;
+        }
+        case OP_NOT:
+          vmStack[sp - 1] = !vmStack[sp - 1];
+          break;
+        case OP_TO_BOOL:
+          vmStack[sp - 1] = Boolean(vmStack[sp - 1]);
+          break;
+        case OP_EQ: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          vmStack[sp++] = equalValues(a, b);
+          break;
+        }
+        case OP_NEQ: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          vmStack[sp++] = !equalValues(a, b);
+          break;
+        }
+        case OP_LT: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          vmStack[sp++] = compareValue(a) < compareValue(b);
+          break;
+        }
+        case OP_LTE: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          vmStack[sp++] = compareValue(a) <= compareValue(b);
+          break;
+        }
+        case OP_GT: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          vmStack[sp++] = compareValue(a) > compareValue(b);
+          break;
+        }
+        case OP_GTE: {
+          const b = vmStack[--sp];
+          const a = vmStack[--sp];
+          vmStack[sp++] = compareValue(a) >= compareValue(b);
+          break;
+        }
+        case OP_JMP:
+          ip = ops[ip];
+          break;
+        case OP_JMP_IF_FALSE: {
+          const target = ops[ip++];
+          if (!vmStack[--sp]) ip = target;
+          break;
+        }
+        case OP_JMP_IF_FALSE_PEEK: {
+          const target = ops[ip++];
+          if (!vmStack[sp - 1]) ip = target;
+          else sp--;
+          break;
+        }
+        case OP_JMP_IF_TRUE_PEEK: {
+          const target = ops[ip++];
+          if (vmStack[sp - 1]) ip = target;
+          else sp--;
+          break;
+        }
+        case OP_EMPTY: {
+          if (--budget.left < 0) throw Error("\u516C\u5F0F\u8BA1\u7B97\u91CF\u8FC7\u5927");
+          const x = vmStack[sp - 1];
+          vmStack[sp - 1] = x == null || x === 0 || x === false || x === "" || Array.isArray(x) && !x.length;
+          break;
+        }
+        case OP_ROUND_FAST: {
+          if (--budget.left < 0) throw Error("\u516C\u5F0F\u8BA1\u7B97\u91CF\u8FC7\u5927");
+          const argc = ops[ip++];
+          let n = 0;
+          if (argc === 2) n = Number(vmStack[--sp]);
+          const x = vmStack[--sp];
+          const num = typeof x === "number" ? x : toNum(x);
+          const p = 10 ** Math.min(12, Math.max(-12, n));
+          const res = Math.round(num * p) / p;
+          if (!Number.isFinite(res)) throw Error("\u8BA1\u7B97\u7ED3\u679C\u65E0\u6548");
+          vmStack[sp++] = res;
+          break;
+        }
+        case OP_CALL_FN: {
+          if (--budget.left < 0) throw Error("\u516C\u5F0F\u8BA1\u7B97\u91CF\u8FC7\u5927");
+          const fn = fnList[ops[ip++]];
+          const argc = ops[ip++];
+          let res;
+          if (argc === 0) {
+            res = fn();
+          } else if (argc === 1) {
+            res = fn(vmStack[--sp]);
+          } else if (argc === 2) {
+            const a1 = vmStack[--sp];
+            const a0 = vmStack[--sp];
+            res = fn(a0, a1);
+          } else if (argc === 3) {
+            const a2 = vmStack[--sp];
+            const a1 = vmStack[--sp];
+            const a0 = vmStack[--sp];
+            res = fn(a0, a1, a2);
+          } else if (argc === 4) {
+            const a3 = vmStack[--sp];
+            const a2 = vmStack[--sp];
+            const a1 = vmStack[--sp];
+            const a0 = vmStack[--sp];
+            res = fn(a0, a1, a2, a3);
+          } else {
+            const start = sp - argc;
+            const callArgs = new Array(argc);
+            for (let k = 0; k < argc; k++) callArgs[k] = vmStack[start + k];
+            sp = start;
+            res = fn(...callArgs);
+          }
+          vmStack[sp++] = checkResultFast(res);
+          break;
+        }
+      }
+    }
+    return checkResultFast(vmStack[--sp]);
+  } finally {
+    const clearEnd = Math.max(sp, vmSp);
+    for (let k = baseSp; k < clearEnd; k++) vmStack[k] = void 0;
+    vmSp = baseSp;
+  }
+}
+__name(executeBytecode, "executeBytecode");
 var compiledCache = /* @__PURE__ */ new Map();
 function mapColumnTypeToFormulaType(colType) {
   switch (colType) {
@@ -947,29 +1495,44 @@ function analyzeFormula(rawSource, columnTypes) {
   };
 }
 __name(analyzeFormula, "analyzeFormula");
-function compileFormula(rawSource) {
+function getOrCompileEntry(rawSource) {
   const normalized = String(rawSource || "").trim().replace(/^=/, "").trim();
+  if (!normalized) return null;
   const hit = compiledCache.get(normalized);
-  if (hit) return hit.runner;
+  if (hit) return hit;
+  const { ast } = parseFormulaAst(normalized);
+  if (!ast) return null;
+  const fn = compileNode(ast, normalized);
+  const bytecode = compileBytecode(ast);
+  const runner = bytecode ? (get, _id, budget = { left: 3e4 }) => executeBytecode(bytecode, (idx) => get(bytecode.propNames[idx]), budget) : (get, id, budget = { left: 3e4 }) => checkResult(fn({ get, id, vars: /* @__PURE__ */ Object.create(null), parent: null, budget }));
+  const analysis = analyzeFormula(normalized);
+  const entry = { runner, bytecode, analysis };
+  if (compiledCache.size > 300) compiledCache.clear();
+  compiledCache.set(normalized, entry);
+  return entry;
+}
+__name(getOrCompileEntry, "getOrCompileEntry");
+function compileFormula(rawSource) {
+  const entry = getOrCompileEntry(rawSource);
+  return entry ? entry.runner : () => "";
+}
+__name(compileFormula, "compileFormula");
+function compileFormulaAstOnly(rawSource) {
+  const normalized = String(rawSource || "").trim().replace(/^=/, "").trim();
   if (!normalized) return () => "";
   const { ast } = parseFormulaAst(normalized);
   if (!ast) return () => "";
   const fn = compileNode(ast, normalized);
-  const runner = /* @__PURE__ */ __name((get, id, budget = { left: 3e4 }) => checkResult(fn({ get, id, vars: /* @__PURE__ */ Object.create(null), parent: null, budget })), "runner");
-  const analysis = analyzeFormula(normalized);
-  if (compiledCache.size > 300) compiledCache.clear();
-  compiledCache.set(normalized, { runner, analysis });
-  return runner;
+  return (get, id, budget = { left: 3e4 }) => checkResult(fn({ get, id, vars: /* @__PURE__ */ Object.create(null), parent: null, budget }));
 }
-__name(compileFormula, "compileFormula");
+__name(compileFormulaAstOnly, "compileFormulaAstOnly");
 function getCompiledMeta(rawSource) {
   const normalized = String(rawSource || "").trim().replace(/^=/, "").trim();
   if (!normalized) return { volatile: false, dependencies: [], crossTableAccess: false };
   let hit = compiledCache.get(normalized);
   if (!hit) {
     try {
-      compileFormula(normalized);
-      hit = compiledCache.get(normalized);
+      hit = getOrCompileEntry(normalized) || void 0;
     } catch {
       return { volatile: false, dependencies: [], crossTableAccess: false };
     }
@@ -985,7 +1548,18 @@ var FormulaDependencyGraph = class {
   static {
     __name(this, "FormulaDependencyGraph");
   }
-  schemaSig = "";
+  snapCount = -1;
+  snapCols = [];
+  snapNames = [];
+  snapTypes = [];
+  specialIdx = [];
+  specialFormulas = [];
+  specialRels = [];
+  specialProps = [];
+  specialTargets = [];
+  specialAggs = [];
+  specialPrefixes = [];
+  customVersion = -1;
   // colId -> direct dependency colIds in same DB
   deps = /* @__PURE__ */ new Map();
   // colId -> direct dependent colIds in same DB
@@ -998,29 +1572,76 @@ var FormulaDependencyGraph = class {
   crossDbDeps = /* @__PURE__ */ new Map();
   byName = /* @__PURE__ */ new Map();
   byId = /* @__PURE__ */ new Map();
+  colPlans = /* @__PURE__ */ new Map();
   getColumnByName(name) {
     return this.byName.get(name);
   }
   getColumnById(id) {
     return this.byId.get(id);
   }
-  sync(db) {
-    let sig = String(db.columns.length);
-    for (let i = 0; i < db.columns.length; i++) {
-      const c = db.columns[i];
-      sig += "|" + c.id + ":" + c.name + ":" + c.type + ":" + (c.formula || "") + ":" + (c.rel || "") + ":" + (c.prop || "") + ":" + (c.target || "") + ":" + (c.aggregation || "") + ":" + (c.prefix || "");
+  getColumnPlan(colId) {
+    return this.colPlans.get(colId);
+  }
+  isSchemaUnchanged(cols) {
+    const n = cols.length;
+    if (n !== this.snapCount || this.customVersion !== customFnRevision) return false;
+    const sIdx = this.specialIdx;
+    for (let j = 0; j < sIdx.length; j++) {
+      const c = cols[sIdx[j]];
+      if (c.formula !== this.specialFormulas[j] || c.rel !== this.specialRels[j] || c.prop !== this.specialProps[j] || c.target !== this.specialTargets[j] || c.aggregation !== this.specialAggs[j] || c.prefix !== this.specialPrefixes[j]) {
+        return false;
+      }
     }
-    if (sig === this.schemaSig) return;
+    const sc = this.snapCols;
+    const sn = this.snapNames;
+    const st = this.snapTypes;
+    for (let i = 0; i < n; i++) {
+      const c = cols[i];
+      if (c !== sc[i] || c.name !== sn[i] || c.type !== st[i]) return false;
+    }
+    return true;
+  }
+  sync(db) {
+    const cols = db.columns;
+    if (this.isSchemaUnchanged(cols)) return;
     valueCacheRegistry.delete(db);
-    this.schemaSig = sig;
+    const n = cols.length;
+    this.snapCount = n;
+    this.customVersion = customFnRevision;
+    this.snapCols.length = n;
+    this.snapNames.length = n;
+    this.snapTypes.length = n;
+    this.specialIdx.length = 0;
+    this.specialFormulas.length = 0;
+    this.specialRels.length = 0;
+    this.specialProps.length = 0;
+    this.specialTargets.length = 0;
+    this.specialAggs.length = 0;
+    this.specialPrefixes.length = 0;
+    for (let i = 0; i < n; i++) {
+      const c = cols[i];
+      this.snapCols[i] = c;
+      this.snapNames[i] = c.name;
+      this.snapTypes[i] = c.type;
+      if (c.type === "formula" || c.type === "rollup" || c.type === "relation" || c.type === "id") {
+        this.specialIdx.push(i);
+        this.specialFormulas.push(c.formula);
+        this.specialRels.push(c.rel);
+        this.specialProps.push(c.prop);
+        this.specialTargets.push(c.target);
+        this.specialAggs.push(c.aggregation);
+        this.specialPrefixes.push(c.prefix);
+      }
+    }
     this.deps.clear();
     this.dependents.clear();
     this.cycles.clear();
     this.volatileCols.clear();
     this.crossDbDeps.clear();
+    this.colPlans.clear();
     const byName = /* @__PURE__ */ new Map();
     const byId = /* @__PURE__ */ new Map();
-    for (const c of db.columns) {
+    for (const c of cols) {
       byName.set(c.name, c);
       byId.set(c.id, c);
       this.deps.set(c.id, /* @__PURE__ */ new Set());
@@ -1032,23 +1653,48 @@ var FormulaDependencyGraph = class {
       this.deps.get(fromCol)?.add(depCol);
       this.dependents.get(depCol)?.add(fromCol);
     }, "addEdge");
-    for (const c of db.columns) {
-      if (c.type === "formula" && c.formula) {
-        const meta = getCompiledMeta(c.formula);
-        if (meta.volatile) this.volatileCols.add(c.id);
-        for (const depName of meta.dependencies) {
-          const target = byName.get(depName);
-          if (target) {
-            addEdge(c.id, target.id);
-            if (target.type === "relation" && target.target && meta.crossTableAccess) {
-              let set = this.crossDbDeps.get(target.target);
-              if (!set) {
-                set = /* @__PURE__ */ new Set();
-                this.crossDbDeps.set(target.target, set);
+    for (const c of cols) {
+      if (c.type === "formula") {
+        if (!c.formula || !c.formula.trim()) {
+          this.colPlans.set(c.id, { runner: /* @__PURE__ */ __name(() => "", "runner"), bytecode: null, depCols: [], hasComputedDep: false, compileError: null });
+          continue;
+        }
+        try {
+          const entry = getOrCompileEntry(c.formula);
+          if (entry) {
+            const meta = entry.analysis;
+            if (meta.volatile) this.volatileCols.add(c.id);
+            for (const depName of meta.dependencies) {
+              const target = byName.get(depName);
+              if (target) {
+                addEdge(c.id, target.id);
+                if (target.type === "relation" && target.target && meta.crossTableAccess) {
+                  let set = this.crossDbDeps.get(target.target);
+                  if (!set) {
+                    set = /* @__PURE__ */ new Set();
+                    this.crossDbDeps.set(target.target, set);
+                  }
+                  set.add(c.id);
+                }
               }
-              set.add(c.id);
             }
+            const depCols = entry.bytecode ? entry.bytecode.propNames.map((name) => byName.get(name) || null) : [];
+            const hasComputedDep = depCols.some((d) => !!d && (d.type === "formula" || d.type === "rollup"));
+            this.colPlans.set(c.id, { runner: entry.runner, bytecode: entry.bytecode, depCols, hasComputedDep, compileError: null });
+          } else {
+            this.colPlans.set(c.id, { runner: /* @__PURE__ */ __name(() => "", "runner"), bytecode: null, depCols: [], hasComputedDep: false, compileError: null });
           }
+        } catch (err) {
+          const msg = err?.message || "\u516C\u5F0F\u8BED\u6CD5\u9519\u8BEF";
+          this.colPlans.set(c.id, {
+            runner: /* @__PURE__ */ __name(() => {
+              throw Error(msg);
+            }, "runner"),
+            bytecode: null,
+            depCols: [],
+            hasComputedDep: false,
+            compileError: msg
+          });
         }
       } else if (c.type === "rollup" && c.rel) {
         const relCol = byId.get(c.rel);
@@ -1137,7 +1783,7 @@ function getCachedComputed(db, recordId, colId, recordUpdated, graph) {
   const g = graph || getFormulaGraph(db);
   if (g.isVolatile(colId)) return void 0;
   const dbCache = valueCacheRegistry.get(db);
-  const slot = dbCache?.get(recordId)?.get(colId);
+  const slot = dbCache?.get(colId)?.get(recordId);
   if (!slot) return void 0;
   if (slot.updated !== recordUpdated) return void 0;
   return slot;
@@ -1151,29 +1797,27 @@ function setCachedComputed(db, recordId, colId, recordUpdated, slot, graph) {
     dbCache = /* @__PURE__ */ new Map();
     valueCacheRegistry.set(db, dbCache);
   }
-  let rowCache = dbCache.get(recordId);
-  if (!rowCache) {
-    rowCache = /* @__PURE__ */ new Map();
-    dbCache.set(recordId, rowCache);
+  let colCache = dbCache.get(colId);
+  if (!colCache) {
+    colCache = /* @__PURE__ */ new Map();
+    dbCache.set(colId, colCache);
   }
-  rowCache.set(colId, { ...slot, updated: recordUpdated });
+  colCache.set(recordId, { ok: slot.ok, value: slot.value, error: slot.error, updated: recordUpdated });
 }
 __name(setCachedComputed, "setCachedComputed");
 function invalidateFormulaRecord(db, recordId, changedColId) {
   if (!db) return [];
   const dbCache = valueCacheRegistry.get(db);
   if (!dbCache) return [];
-  const rowCache = dbCache.get(recordId);
-  if (!rowCache) return [];
   if (!changedColId) {
-    rowCache.clear();
+    for (const colCache of dbCache.values()) colCache.delete(recordId);
     return [];
   }
   const g = getFormulaGraph(db);
   const affected = g.getAffectedColumns(changedColId);
-  rowCache.delete(changedColId);
+  dbCache.get(changedColId)?.delete(recordId);
   for (let i = 0; i < affected.length; i++) {
-    rowCache.delete(affected[i]);
+    dbCache.get(affected[i])?.delete(recordId);
   }
   return affected;
 }
@@ -1279,4 +1923,4 @@ function inspectFormulaCaret(source, caretPos) {
   };
 }
 __name(inspectFormulaCaret, "inspectFormulaCaret");
-export {FormulaDependencyGraph, analyzeFormula, compileFormula, functionCatalog, functionNames, getCachedComputed, getCompiledMeta, getFormulaGraph, getFunctionMeta, inspectFormulaCaret, invalidateCrossDatabaseDependents, invalidateFormulaDatabase, invalidateFormulaRecord, pageReference, parseFormulaAst, registerFormulaFunction, setCachedComputed, tokenizeFormula}
+export {FormulaDependencyGraph, analyzeFormula, compileFormula, compileFormulaAstOnly, executeBytecode, functionCatalog, functionNames, getCachedComputed, getCompiledMeta, getFormulaGraph, getFunctionMeta, inspectFormulaCaret, invalidateCrossDatabaseDependents, invalidateFormulaDatabase, invalidateFormulaRecord, pageReference, parseFormulaAst, registerFormulaFunction, setCachedComputed, tokenizeFormula}

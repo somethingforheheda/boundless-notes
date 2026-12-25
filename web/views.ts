@@ -12,7 +12,7 @@ function searchSessionFor(id){
   return s
 }
 const noValue=new Set(unaryFilters)
-const ops={eq:['是','Is'],neq:['不是','Is not'],contains:['包含','Contains'],excludes:['不包含','Does not contain'],starts:['开头是','Starts with'],ends:['结尾是','Ends with'],gt:['大于','Greater than'],gte:['大于或等于','At least'],lt:['小于','Less than'],lte:['小于或等于','At most'],empty:['为空','Is empty'],notEmpty:['不为空','Is not empty'],checked:['已勾选','Checked'],unchecked:['未勾选','Unchecked'],last7:['过去 7 天','Past 7 days'],next7:['未来 7 天','Next 7 days']}
+const ops={eq:['是','Is'],neq:['不是','Is not'],contains:['包含','Contains'],excludes:['不包含','Does not contain'],starts:['开头是','Starts with'],ends:['结尾是','Ends with'],gt:['大于','Greater than'],gte:['大于或等于','At least'],lt:['小于','Less than'],lte:['小于或等于','At most'],between:['介于','Between'],empty:['为空','Is empty'],notEmpty:['不为空','Is not empty'],checked:['已勾选','Checked'],unchecked:['未勾选','Unchecked'],last7:['过去 7 天','Past 7 days'],next7:['未来 7 天','Next 7 days']}
 const dates=['date','created','updated']
 Object.assign(ops,{thisWeek:['本周','This week'],thisMonth:['本月','This month'],lastMonth:['上月','Last month']})
 const layoutName=x=>L(...layouts[x])
@@ -20,7 +20,7 @@ function operators(c){
   if(!c)return []
   if(c.type==='check')return ['checked','unchecked']
   let keys=['contains','excludes','eq','neq','starts','ends']
-  if(['number','formula','rollup'].includes(c.type)||dates.includes(c.type))keys=['eq','neq','gt','gte','lt','lte']
+  if(['number','formula','rollup'].includes(c.type)||dates.includes(c.type))keys=['eq','neq','gt','gte','lt','lte','between']
   if(dates.includes(c.type))keys.push('last7','next7','thisWeek','thisMonth','lastMonth')
   if(['status','select'].includes(c.type))keys=['eq','neq']
   if(['multi','relation','person'].includes(c.type))keys=['contains','excludes']
@@ -74,13 +74,40 @@ function ruleEditor(db: any, f: any, redraw: any, onChange?: any){
   const set=v=>{f.value=v;onChange?.()}
   const blank=['',L('选择值…','Choose…'),{placeholder:true}]
   if(!noValue.has(f.op)){
-    if(tagTypes.includes(c.type))control=select([blank,...c.options.map(o=>[o.name,o.name,{color:o.color}])],f.value,set,'input',{label:c.name})
+    if(f.op==='between'){
+      const setEnd=v=>{f.valueEnd=v;onChange?.()}
+      if(dates.includes(c.type)){
+        control=div('between-inputs',
+          input(f.value||'',L('开始日期','Start'),set,{type:'date'}),
+          span('muted','–'),
+          input(f.valueEnd||'',L('结束日期','End'),setEnd,{type:'date'}))
+      }else{
+        control=div('between-inputs',
+          input(f.value??'',L('最小值','Min'),set,{type:'number',step:'any'}),
+          span('muted','–'),
+          input(f.valueEnd??'',L('最大值','Max'),setEnd,{type:'number',step:'any'}))
+      }
+    }else if(tagTypes.includes(c.type))control=select([blank,...c.options.map(o=>[o.name,o.name,{color:o.color}])],f.value,set,'input',{label:c.name})
     else if(c.type==='person'&&S.team?.info?.people){
       const people=personChoices(f.value)
       control=select([blank,...people.map(u=>[u.id,u.name,{icon:'person'}])],f.value,set,'input',{label:c.name,search:L('搜索成员…','Find a person…')})
     }else if(c.type==='relation'){
-      const db=S.doc.dbs[c.target]
-      control=select([blank,...(db?.order||[]).map(id=>S.doc.pages[id]).filter(p=>!trashed(S.doc,p)).map(p=>[p.id,title(p),{icon:'page'}])],f.value,set,'input',{label:c.name,search:L('搜索记录…','Find a page…')})
+      const targetDb=S.doc.dbs[c.target]
+      const relOpts: any[]=[]
+      const seenRel=new Set<string>()
+      if(f.value&&S.doc.pages[f.value]&&!trashed(S.doc,S.doc.pages[f.value])){
+        seenRel.add(f.value)
+        relOpts.push([f.value,title(S.doc.pages[f.value]),{icon:'page'}])
+      }
+      for(const id of targetDb?.order||[]){
+        if(seenRel.has(id))continue
+        const p=S.doc.pages[id]
+        if(trashed(S.doc,p))continue
+        seenRel.add(id)
+        relOpts.push([p.id,title(p),{icon:'page'}])
+        if(relOpts.length>=200)break
+      }
+      control=select([blank,...relOpts],f.value,set,'input',{label:c.name,search:L('搜索记录…','Find a page…')})
     }else if(dates.includes(c.type)){
       const relative=['today','yesterday','tomorrow'].includes(f.value)
       control=div('stack',select([['',L('指定日期','Exact date')],['today',L('今天','Today')],['yesterday',L('昨天','Yesterday')],['tomorrow',L('明天','Tomorrow')]],relative?f.value:'',v=>{set(v);redraw()},'input',{label:L('日期条件','Date condition')}),relative?null:input(f.value,'',set,{type:'date'}))
@@ -152,6 +179,10 @@ function ruleText(db,f){
     return v
   })
   if(noValue.has(op))return c.name+' '+opText(op,c)
+  if(op==='between'){
+    const leaf=f.filters?f.filters[0]:f
+    return c.name+' '+opText('between',c)+' '+(leaf.value||'…')+' – '+(leaf.valueEnd||'…')
+  }
   const desc=names.join(L('、',', '))
   return c.name+(op==='eq'||op==='contains'&&(tagTypes.includes(c.type)||c.type==='person')?' · ':' '+opText(op,c)+' ')+desc
 }
@@ -443,9 +474,19 @@ export function sorts(ctx: any, target: any, c?: any){
 }
 function groups(ctx: any, target: any, callback?: any){
   const r=pos(target),{v,db}=ctx
-  const set=id=>{viewChange(ctx,()=>{v.group=id;v.collapsed=[]});callback?.()}
+  const set=id=>{viewChange(ctx,()=>{v.group=id;if(!id||v.subGroup===id)delete v.subGroup;v.collapsed=[]});callback?.()}
+  const setSub=id=>{viewChange(ctx,()=>{if(!id)delete v.subGroup;else v.subGroup=id});callback?.()}
+  const allowSub=Boolean(v.group&&['table','board'].includes(v.layout))
+  const subMenu=()=>{
+    const choices=db.columns.filter(c=>c.id!==v.group&&!['file'].includes(c.type))
+    pop(r,[head(L('子分组','Sub-group'),()=>groups(ctx,r,callback)),
+      item('x',L('无子分组','None'),()=>setSub(''),!v.subGroup?icon('check',15):null),
+      ...choices.map(c=>item(typeIcon(c),c.name,()=>setSub(c.id),c.id===v.subGroup?icon('check',15):null))
+    ],{align:'right',width:252})
+  }
   pop(r,[head(L('分组依据','Group by'),callback),!['board','chart'].includes(v.layout)?item('x',L('不分组','None'),()=>set(''),!v.group?icon('check',15):null):null,
     db.columns.filter(c=>!['file'].includes(c.type)).map(c=>item(typeIcon(c),c.name,()=>set(c.id),c.id===v.group?icon('check',15):null)),
+    allowSub?[line(),viewItem('group',L('子分组','Sub-group'),subMenu,column(db,v.subGroup)?.name||L('无','None'))]:null,
     line(),toggle(L('隐藏空白分组','Hide empty groups'),v.hideEmpty??v.layout!=='board',x=>viewChange(ctx,()=>v.hideEmpty=x))],{align:'right',width:252})
 }
 function properties(ctx: any, target: any, mode: any = 'visibility'){
@@ -503,8 +544,11 @@ function layoutOptions(ctx){
       toggle(L('周日为一周开始','Start week on Sunday'),v.sunday??(pref.weekStart===0),x=>save('sunday',x)))
   }
   if(v.layout==='chart'){
-    options.push(field(L('图表类型','Chart type'),select([['bar',L('条形图','Horizontal bar')],['column',L('柱状图','Vertical bar')],['line',L('折线图','Line')],['donut',L('环形图','Donut')]],v.chart||'bar',x=>save('chart',x))),
-      field(L('统计值','Measure'),select([['',L('记录数','Count')],...db.columns.filter(c=>['number','formula','rollup'].includes(c.type)).map(c=>[c.id,L('求和 · ','Sum · ')+c.name])],v.chartValue||'',x=>save('chartValue',x))))
+    options.push(
+      field(L('图表类型','Chart type'),select([['bar',L('条形图','Horizontal bar')],['column',L('柱状图','Vertical bar')],['line',L('折线图','Line')],['donut',L('环形图','Donut')]],v.chart||'bar',x=>save('chart',x))),
+      field(L('统计值','Measure'),select([['',L('记录数','Count')],...db.columns.filter(c=>['number','formula','rollup'].includes(c.type)).map(c=>[c.id,c.name])],v.chartValue||'',x=>save('chartValue',x))),
+      ...(v.chartValue?[field(L('聚合方式','Aggregation'),select([['sum',L('求和','Sum')],['avg',L('平均值','Average')],['median',L('中位数','Median')],['min',L('最小值','Min')],['max',L('最大值','Max')]],v.chartAgg||'sum',x=>save('chartAgg',x)))]:[]),
+      field(L('排序方式','Sort'),select([['default',L('默认顺序','Default')],['value_desc',L('按数值降序','Value desc')],['value_asc',L('按数值升序','Value asc')],['label_asc',L('按名称','Label A–Z')]],v.chartSort||'default',x=>viewChange(ctx,()=>{if(x==='default')delete v.chartSort;else v.chartSort=x}))))
   }
   if(!ctx.p.database&&!ctx.expanded)options.push(toggle(L('显示数据库标题','Show database title'),!b.hideTitle,x=>viewChange(ctx,()=>b.hideTitle=!x)))
   return options
@@ -746,14 +790,20 @@ export function settings(ctx,target){
   }
   const chartMeasureMenu=()=>{
     const numeric=db.columns.filter(c=>['number','formula','rollup'].includes(c.type))
+    const curAgg=v.chartAgg||'sum'
+    const aggLabels: Record<string, string>={sum:L('求和','Sum'),avg:L('平均值','Average'),median:L('中位数','Median'),min:L('最小值','Min'),max:L('最大值','Max')}
     pop(r,[head(L('统计值','Measure'),back),
-      item('hash',L('记录数','Count'),()=>{viewChange(ctx,()=>{v.chartValue=''});back()},!v.chartValue?icon('check',15):null),
-      ...numeric.map(c=>item('hash',L('求和 · ','Sum · ')+c.name,()=>{viewChange(ctx,()=>{v.chartValue=c.id});back()},v.chartValue===c.id?icon('check',15):null)),
+      item('hash',L('记录数','Count'),()=>{viewChange(ctx,()=>{v.chartValue='';delete v.chartAgg});back()},!v.chartValue?icon('check',15):null),
+      ...numeric.map(c=>item('hash',(aggLabels[curAgg]||aggLabels.sum)+' · '+c.name,()=>{viewChange(ctx,()=>{v.chartValue=c.id;if(!v.chartAgg)v.chartAgg='sum'});back()},v.chartValue===c.id?icon('check',15):null)),
+      ...(v.chartValue?[
+        line(),label(L('聚合方式','Aggregation')),
+        ...Object.entries(aggLabels).map(([id,txt])=>item('sigma',txt,()=>{viewChange(ctx,()=>{v.chartAgg=id});back()},curAgg===id?icon('check',15):null))
+      ]:[]),
       line(),
       item('plus',L('新建数值列','New number property'),()=>{
         let name=L('数值','Value')
         for(let i=2;db.columns.some(c=>c.name===name);i++)name=L('数值 ','Value ')+i
-        viewChange(ctx,()=>{const created=col('number',name);db.columns.push(created);v.chartValue=created.id})
+        viewChange(ctx,()=>{const created=col('number',name);db.columns.push(created);v.chartValue=created.id;v.chartAgg='sum'})
         toast(L('已新建数值列并设为统计值','Added number property for chart'))
         back()
       })

@@ -13,10 +13,10 @@ const finished=(tx: any): Promise<void>=>new Promise<void>((resolve,reject)=>{
 })
 function localDatabase(){
   if(!globalThis.indexedDB)throw Error('请允许浏览器存储网站数据')
-  const req=indexedDB.open(databaseName,1)
+  const req=indexedDB.open(databaseName,2)
   req.onupgradeneeded=()=>{
     const db=req.result
-    for(const name of ['workspace','versions','assets','drafts'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name)
+    for(const name of ['workspace','versions','assets','drafts','pages','dbs'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name)
   }
   return request(req)
 }
@@ -101,9 +101,75 @@ export class NotebookStore {
     return s
   }
   readStore(name,key){return request(this.local.transaction(name).objectStore(name).get(key))}
+  async loadShardedHead(){
+    const tx=this.local.transaction(['workspace','pages','dbs'],'readonly')
+    const [meta,pageList,dbList]=await Promise.all([
+      request(tx.objectStore('workspace').get('head-meta')),
+      request(tx.objectStore('pages').getAll()),
+      request(tx.objectStore('dbs').getAll()),
+    ])
+    if(!meta||!meta.sharded)return null
+    const byId=new Map<string, any>()
+    for(let i=0;i<pageList.length;i++){
+      const item=pageList[i]
+      if(item&&item.id)byId.set(item.id,item)
+    }
+    const pages: Record<string, any>={}
+    for(const id of meta.pageOrder||[]){
+      const p=byId.get(id)
+      if(p){pages[id]=p;byId.delete(id)}
+    }
+    for(const [id,p] of byId)pages[id]=p
+    const dbs: Record<string, any>={}
+    for(let i=0;i<dbList.length;i++){
+      const d=dbList[i]
+      if(d&&d.id)dbs[d.id]=d
+    }
+    const doc={schema:meta.schema||1,name:meta.name||'无界笔记',home:meta.home??null,favorites:Array.isArray(meta.favorites)?meta.favorites:[],pages,dbs}
+    return {rev:meta.rev,edited:meta.edited,label:meta.label||'',doc}
+  }
   async load(rev?: any){
     if(this.private)return api(rev?'history/'+rev:'state')
-    return (await this.readStore(rev?'versions':'workspace',rev||'head'))||{rev:0,doc:null}
+    if(!rev){
+      const sharded=await this.loadShardedHead()
+      if(sharded)return sharded
+      return (await this.readStore('workspace','head'))||{rev:0,doc:null}
+    }
+    const entry=await this.readStore('versions',rev)
+    if(entry?.doc)return entry
+    const head=await this.loadShardedHead()
+    if(!head)return entry||{rev:0,doc:null}
+    if(rev===head.rev)return head
+    if(rev>head.rev||!entry)return {rev:0,doc:null}
+    // Reconstruct historical revision by walking reverse deltas from current sharded head
+    const doc=head.doc
+    const tx=this.local.transaction('versions','readonly')
+    const store=tx.objectStore('versions')
+    for(let r=head.rev;r>rev;r--){
+      const step=await request(store.get(r))
+      const delta=step?.undoDelta
+      if(!delta)return {rev:0,doc:null}
+      for(const [id,prev] of Object.entries<any>(delta.prevPages||{})){
+        if(prev===null)delete doc.pages[id]
+        else doc.pages[id]=prev
+      }
+      for(const [id,prev] of Object.entries<any>(delta.prevDbs||{})){
+        if(prev===null)delete doc.dbs[id]
+        else doc.dbs[id]=prev
+      }
+      if(delta.prevMeta){
+        doc.name=delta.prevMeta.name
+        doc.home=delta.prevMeta.home
+        doc.favorites=delta.prevMeta.favorites||[]
+        if(delta.prevMeta.pageOrder){
+          const ordered: Record<string, any>={}
+          for(const id of delta.prevMeta.pageOrder)if(has(doc.pages,id))ordered[id]=doc.pages[id]
+          for(const id of Object.keys(doc.pages))if(!has(ordered,id))ordered[id]=doc.pages[id]
+          doc.pages=ordered
+        }
+      }
+    }
+    return {rev,edited:entry.edited||head.edited,label:entry.label||'',doc}
   }
   async revision(signal?: any){
     if(this.private)return (await api('revision',{signal})).rev
@@ -113,31 +179,114 @@ export class NotebookStore {
     if(this.private)return api('history')
     return (await this.readStore('workspace','history'))||[]
   }
-  async commit(base: any, doc: any, label: any = '', previous?: any){
+  async commit(base: any, doc: any, label: any = '', previous?: any, dirtyHint?: any){
     if(this.private){
       const data=previous&&base&&this.config.delta?{base,delta:workspaceDelta(previous,doc),label}:{base,doc,label}
       return api('state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
     }
-    const tx=this.local.transaction(['workspace','versions'],'readwrite'),end=finished(tx)
+    const tx=this.local.transaction(['workspace','versions','pages','dbs'],'readwrite'),end=finished(tx)
     const state=tx.objectStore('workspace'),versions=tx.objectStore('versions')
+    const pagesStore=tx.objectStore('pages'),dbsStore=tx.objectStore('dbs')
     const op=new Promise((resolve,reject)=>{
       const r=state.get('rev')
       r.onsuccess=()=>{
         const rev=r.result||0
         if(rev!==base)return resolve({conflict:true,rev})
-        const h=state.get('history')
-        h.onsuccess=()=>{
+        const hReq=state.get('history')
+        const mReq=state.get('head-meta')
+        let historyVal: any=null,headMeta: any=null,doneCount=0
+        const onBoth=()=>{
+          if(++doneCount<2)return
           const meta={rev:rev+1,edited:Date.now(),label}
-          const history=[meta,...(h.result||[])]
-          const limit=Math.max(4,Math.min(48,Math.floor(64*1024*1024/Math.max(1,JSON.stringify(doc).length))))
+          const pageIds=Object.keys(doc.pages)
+          const dbIds=Object.keys(doc.dbs)
+          const nextHeadMeta={
+            ...meta,
+            sharded:true,
+            schema:doc.schema||1,
+            name:doc.name,
+            home:doc.home??null,
+            favorites:doc.favorites||[],
+            pageOrder:pageIds,
+            dbIds,
+          }
+          const history=[meta,...(historyVal||[])]
+          const limit=48
           for(const old of history.splice(limit))versions.delete(old.rev)
-          versions.put({...meta,doc},meta.rev)
+
+          const incremental=Boolean(headMeta?.sharded&&(dirtyHint||previous))
+          if(incremental){
+            const prevPages: Record<string, any>={}
+            const prevDbs: Record<string, any>={}
+            let orderChanged=false
+            if(dirtyHint){
+              for(const [id,val] of Object.entries<any>(dirtyHint.changedPages||{})){
+                if(val===null){pagesStore.delete(id);orderChanged=true}
+                else{
+                  pagesStore.put(val,id)
+                  if(!dirtyHint.prevPages||dirtyHint.prevPages[id]===null)orderChanged=true
+                }
+              }
+              for(const [id,val] of Object.entries<any>(dirtyHint.changedDbs||{})){
+                if(val===null)dbsStore.delete(id)
+                else dbsStore.put(val,id)
+              }
+              Object.assign(prevPages,dirtyHint.prevPages||{})
+              Object.assign(prevDbs,dirtyHint.prevDbs||{})
+            }else if(previous){
+              orderChanged=true
+              for(const id of Object.keys(previous.pages||{})){
+                if(!has(doc.pages,id)){
+                  pagesStore.delete(id)
+                  prevPages[id]=previous.pages[id]
+                }
+              }
+              for(const id of pageIds){
+                const prev=previous.pages?.[id]
+                const next=doc.pages[id]
+                if(prev!==next&&!same(prev,next)){
+                  pagesStore.put(next,id)
+                  prevPages[id]=prev===undefined?null:prev
+                }
+              }
+              for(const id of Object.keys(previous.dbs||{})){
+                if(!has(doc.dbs,id)){
+                  dbsStore.delete(id)
+                  prevDbs[id]=previous.dbs[id]
+                }
+              }
+              for(const id of dbIds){
+                const prev=previous.dbs?.[id]
+                const next=doc.dbs[id]
+                if(prev!==next&&!same(prev,next)){
+                  dbsStore.put(next,id)
+                  prevDbs[id]=prev===undefined?null:prev
+                }
+              }
+            }
+            const prevMeta: any={name:headMeta.name,home:headMeta.home,favorites:headMeta.favorites||[]}
+            if(orderChanged)prevMeta.pageOrder=headMeta.pageOrder
+            versions.put({...meta,undoDelta:{prevMeta,prevPages,prevDbs}},meta.rev)
+          }else{
+            // Initial sharded commit or full workspace replacement
+            pagesStore.clear()
+            dbsStore.clear()
+            for(let i=0;i<pageIds.length;i++)pagesStore.put(doc.pages[pageIds[i]],pageIds[i])
+            for(let i=0;i<dbIds.length;i++)dbsStore.put(doc.dbs[dbIds[i]],dbIds[i])
+            state.delete('head')
+            if(pageIds.length<=400)versions.put({...meta,doc},meta.rev)
+            else versions.put({...meta,sharded:true},meta.rev)
+          }
+
           state.put(history,'history')
           state.put(meta.rev,'rev')
-          state.put({...meta,doc},'head')
+          state.put(nextHeadMeta,'head-meta')
           resolve({rev:meta.rev})
         }
-        h.onerror=()=>reject(h.error)
+        hReq.onsuccess=()=>{historyVal=hReq.result;onBoth()}
+        mReq.onsuccess=()=>{headMeta=mReq.result;onBoth()}
+        hReq.onerror=()=>reject(hReq.error)
+        mReq.onerror=()=>reject(mReq.error)
       }
       r.onerror=()=>reject(r.error)
     })
