@@ -182,7 +182,7 @@ function moveTo(arr, from, to, after = false) {
   arr.splice(j < 0 ? arr.length : j + Number(after), 0, from);
 }
 function movePage(doc, p, to, before = null) {
-  if (p.db || ancestors(doc, to).some((a) => a.id === p.id) || to && !doc.pages[to]) return false;
+  if (p.db || ancestors(doc, to).some((a) => a.id === p.id) || to && (!doc.pages[to] || doc.pages[to].database)) return false;
   const old = doc.pages[p.parent];
   if (old) old.blocks = old.blocks.filter((b) => !(b.type === "page" && b.page === p.id));
   p.parent = to || null;
@@ -308,6 +308,23 @@ function reorderList(list, source, target) {
   list.splice(from, 1);
   list.splice(list.indexOf(target), 0, source);
   return true;
+}
+function stripHtmlToText(html) {
+  if (!html) return "";
+  return String(html).replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'");
+}
+function pageSearchText(doc, p) {
+  const fields = (p.blocks || []).map((b) => [
+    stripHtmlToText(b.html),
+    b.caption,
+    b.name,
+    b.url,
+    b.cells?.flat().map(stripHtmlToText).join(" "),
+    b.media?.name,
+    doc.dbs[b.db]?.title
+  ].filter(Boolean).join(" "));
+  if (p.db) fields.push(...(doc.dbs[p.db]?.columns || []).map((c) => display(doc, p, c)));
+  return fields.join(" ").replace(/\s+/g, " ").trim();
 }
 function blockTrees(blocks, roots) {
   const selected = new Set(roots);
@@ -858,4 +875,4 @@ function validateDoc(doc) {
   }
   return doc;
 }
-export {activeFilters, allViews, ancestors, applyMultiDelta, block, blockRemoval, blockTrees, calculate, calculateColumn, canMergeBlocks, cell, children, clamp, clone, col, colors, column, consumeCellEdits, copyPage, createDB, dayKey, dayRange, delimited, display, empty, escapeText, filterLeaves, getCachedColumnAggregate, groupBy, groupByNested, has, importedCaption, inferType, insertColumn, invalidateDB, layouts, matches, movePage, moveTo, needsTableRefresh, newPage, newView, normalizeColumnGroups, pages, parseCell, parseDelimited, plusDays, pruneFilters, purgeDatabase, purgePage, query, readOnly, recordTree, removeColumn, renameOption, reorderList, restoreDatabase, restorePage, row, safeURL, same, seedForView, setCachedColumnAggregate, setCell, setRecordParent, shiftBlockSubtree, sourceBlock, splicePastedBlocks, stringify, tagTypes, trashDatabase, trashPage, trashed, types, uid, unaryFilters, validateDoc, value, visibleCols, workspace, workspaceName}
+export {activeFilters, allViews, ancestors, applyMultiDelta, block, blockRemoval, blockTrees, calculate, calculateColumn, canMergeBlocks, cell, children, clamp, clone, col, colors, column, consumeCellEdits, copyPage, createDB, dayKey, dayRange, delimited, display, empty, escapeText, filterLeaves, getCachedColumnAggregate, groupBy, groupByNested, has, importedCaption, inferType, insertColumn, invalidateDB, layouts, matches, movePage, moveTo, needsTableRefresh, newPage, newView, normalizeColumnGroups, pageSearchText, pages, parseCell, parseDelimited, plusDays, pruneFilters, purgeDatabase, purgePage, query, readOnly, recordTree, removeColumn, renameOption, reorderList, restoreDatabase, restorePage, row, safeURL, same, seedForView, setCachedColumnAggregate, setCell, setRecordParent, shiftBlockSubtree, sourceBlock, splicePastedBlocks, stringify, stripHtmlToText, tagTypes, trashDatabase, trashPage, trashed, types, uid, unaryFilters, validateDoc, value, visibleCols, workspace, workspaceName}

@@ -2,8 +2,8 @@
 import {S, change, undo, canUndo, canRedo, title, editing, page, pageURL, showHistory, exportAll, flush, statusText, checkConnection} from './state.js'
 import {pageHistory} from './history.js'
 import {recentTracker, moveRecent} from './recents.js'
-import {workspaceName, pages, ancestors, children, trashed, trashPage, restorePage, restoreDatabase, purgePage, purgeDatabase, movePage, copyPage, newPage, block, createDB, display, dayKey} from './model.js'
-import {$, h, div, span, btn, ib, grow, line, icon, pageIcon, tip, toggle, input, select, item, label, note, L, pref, preferences, pop, submenu, closeFlyout, dismiss, toast, fail, modal, modalHead, closeModal, confirmAction, promptText, copyText, dragResize, prettyTime, stop, pos, append} from './ui.js'
+import {workspaceName, pages, ancestors, children, trashed, trashPage, restorePage, restoreDatabase, purgePage, purgeDatabase, movePage, copyPage, newPage, block, createDB, dayKey, pageSearchText} from './model.js'
+import {$, $$, h, div, span, btn, ib, grow, line, icon, pageIcon, tip, toggle, input, select, item, label, note, L, pref, preferences, pop, submenu, closeFlyout, dismiss, toast, fail, modal, modalHead, closeModal, confirmAction, promptText, copyText, dragResize, prettyTime, stop, pos, append} from './ui.js'
 import {plain} from './rich.js'
 import {setupSideMotion, slideSidebar, pulse, positions, reorder, motionPreference, reveal} from './motion.js'
 const small = () => matchMedia("(max-width:760px)").matches;
@@ -69,23 +69,29 @@ function trash(p) {
   toast(L("\u5DF2\u79FB\u5230\u56DE\u6536\u7AD9", "Moved to trash"), L("\u64A4\u9500", "Undo"), () => undo());
 }
 function duplicate(p) {
+  const rawParent = p.parent && !p.db ? S.doc.pages[p.parent] : null;
+  const canPlaceInParent = !!rawParent && !rawParent.locked && !rawParent.database && (!S.team || S.team.canEdit(rawParent));
+  const targetParent = canPlaceInParent ? rawParent : null;
+  if (S.team && !S.team.canNew(targetParent)) return;
   let copy;
   change(L("\u521B\u5EFA\u526F\u672C", "Duplicate"), () => {
-    copy = copyPage(S.doc, p, { title: title(p) + L(" \u526F\u672C", " copy"), locked: false });
-    if (p.parent && !p.db) {
-      const blocks = S.doc.pages[p.parent]?.blocks;
-      if (blocks) blocks.splice(blocks.findIndex((b) => b.page === p.id) + 1, 0, block("page", "", { page: copy.id }));
+    copy = copyPage(S.doc, p, { title: title(p) + L(" \u526F\u672C", " copy"), locked: false, ...targetParent ? {} : { parent: null } });
+    if (targetParent) {
+      const blocks = targetParent.blocks;
+      const idx = blocks.findIndex((b) => b.page === p.id);
+      blocks.splice(idx < 0 ? blocks.length : idx + 1, 0, block("page", "", { page: copy.id }));
     }
   }, false, null);
-  S.navigate(copy);
+  if (copy) S.navigate(copy);
 }
 function chooseParent(p) {
+  const canNestInto = (dest) => !dest.locked && !dest.database && (!S.team || S.team.canEdit(dest)) && !ancestors(S.doc, dest.id).some((a) => a.id === p.id);
   S.pickPage(L("\u79FB\u52A8\u5230", "Move to"), (dest) => {
-    if (dest?.locked) return;
+    if (dest && !canNestInto(dest)) return;
     change(L("\u79FB\u52A8\u9875\u9762", "Move page"), () => {
       movePage(S.doc, p, dest?.id || null);
     }, true, p);
-  }, (dest) => !dest.locked && !ancestors(S.doc, dest.id).some((a) => a.id === p.id), true);
+  }, canNestInto, true);
 }
 function rename(p) {
   promptText(L("\u91CD\u547D\u540D", "Rename"), p.title, (v) => change(title(p), () => {
@@ -380,8 +386,12 @@ function trashView(initialQuery = "", initialKind = "all") {
           div("trash-meta", span("", originOf(p)), span("", "\xB7"), span("", prettyTime(p.trash, true)))
         ),
         restorable ? ib("undo", L("\u6062\u590D", "Restore"), () => {
-          change(L("\u6062\u590D\u9875\u9762", "Restore page"), () => restorePage(S.doc, p));
+          change(L("\u6062\u590D\u9875\u9762", "Restore page"), () => restorePage(S.doc, p), true, null);
           render();
+          toast(L("\u5DF2\u6062\u590D\u300C" + title(p) + "\u300D", 'Restored "' + title(p) + '"'), L("\u6253\u5F00", "Open"), () => {
+            closeModal();
+            S.navigate(p);
+          });
         }) : null,
         purgeable ? ib("trash", L("\u6C38\u4E45\u5220\u9664", "Delete permanently"), () => confirmAction(
           L("\u6C38\u4E45\u5220\u9664\u9875\u9762\uFF1F", "Permanently delete?"),
@@ -442,9 +452,7 @@ function trashView(initialQuery = "", initialKind = "all") {
   modal([modalHead(L("\u56DE\u6536\u7AD9", "Trash")), div("modal-body stack", div("trash-toolbar", searchBox, filters), list), foot], { width: 620 });
 }
 function contents(p) {
-  const fields = p.blocks.map((b) => [b.html?.replace(/<[^>]*>/g, " "), b.caption, b.cells?.flat().join(" "), b.media?.name, S.doc.dbs[b.db]?.title].filter(Boolean).join(" "));
-  if (p.db) fields.push(...(S.doc.dbs[p.db]?.columns || []).map((c) => display(S.doc, p, c)));
-  return fields.join(" ").replace(/\s+/g, " ");
+  return pageSearchText(S.doc, p);
 }
 function highlightText(source, q) {
   if (!q) return source;
@@ -599,24 +607,32 @@ function sidePage(p, section2, depth = 0, tree = section2 === "tree") {
       },
       ondragend: () => {
         S.drag = null;
+        $$(".side-page.drop-before,.side-page.drop-over").forEach((el) => el.classList.remove("drop-before", "drop-over"));
       },
       ondragover: (e) => {
-        if (!S.drag || S.drag.type !== "page" || p.locked || p.db || ancestors(S.doc, p.id).some((a) => a.id === S.drag.id)) return;
+        if (!S.drag || S.drag.type !== "page" || p.db || S.drag.id === p.id || ancestors(S.doc, p.id).some((a) => a.id === S.drag.id)) return;
+        const r = pos(row), above = p.database || p.locked || S.team && !S.team.canEdit(p) || e.clientY - r.top < 8;
+        const destParent = above ? p.parent ? S.doc.pages[p.parent] : null : p;
+        if (destParent && (destParent.locked || destParent.database || S.team && !S.team.canEdit(destParent))) return;
         stop(e);
-        const r = pos(row);
         row.classList.remove("drop-before", "drop-over");
-        row.classList.add(e.clientY - r.top < 8 ? "drop-before" : "drop-over");
+        row.classList.add(above ? "drop-before" : "drop-over");
       },
       ondragleave: (e) => {
         if (!row.contains(e.relatedTarget)) row.classList.remove("drop-before", "drop-over");
       },
       ondrop: (e) => {
-        if (S.drag?.type !== "page" || p.locked || p.db) return;
+        const above = row.classList.contains("drop-before");
+        row.classList.remove("drop-before", "drop-over");
+        if (S.drag?.type !== "page" || p.db) return;
         stop(e);
-        const source = S.doc.pages[S.drag.id], above = row.classList.contains("drop-before");
+        const source = S.doc.pages[S.drag.id];
         S.drag = null;
-        if (source) change(L("\u79FB\u52A8\u9875\u9762", "Move page"), () => {
-          movePage(S.doc, source, above ? p.parent : p.id, above ? p.id : null);
+        if (!source || source.id === p.id || ancestors(S.doc, p.id).some((a) => a.id === source.id)) return;
+        const destParent = above ? p.parent ? S.doc.pages[p.parent] : null : p;
+        if (destParent && (destParent.locked || destParent.database || S.team && !S.team.canEdit(destParent))) return;
+        change(L("\u79FB\u52A8\u9875\u9762", "Move page"), () => {
+          if (!movePage(S.doc, source, above ? p.parent : p.id, above ? p.id : null)) return;
           if (!above && !pref.open.includes(p.id)) pref.open.push(p.id);
           preferences();
         }, true, source);

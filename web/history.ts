@@ -1,6 +1,6 @@
 import {S,change,flush,title,showHistory,undo} from './state.js'
 import {h,div,span,btn,ib,grow,icon,item,label,note,modal,modalHead,closeModal,toast,copyText,confirmAction,fail,L} from './ui.js'
-import {clone} from './model.js'
+import {clone,block} from './model.js'
 import {plain} from './rich.js'
 
 function previewText(doc,p,b){
@@ -31,6 +31,7 @@ function restoreContent(p,old){
     }else next.push(clone(b))
   }
   next.push(...stillPresent.values())
+  if(!next.length)next.push(block())
   change(L('恢复页面 · ','Restored page · ')+title(old),()=>{
     for(const k of ['title','icon','cover','position','small','full','font']){
       if(Object.hasOwn(old,k))p[k]=clone(old[k]);else delete p[k]

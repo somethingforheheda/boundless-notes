@@ -148,7 +148,7 @@ export function moveTo(arr,from,to,after=false){
   arr.splice(j<0?arr.length:j+Number(after),0,from)
 }
 export function movePage(doc: any, p: any, to: any, before: any = null): any {
-  if(p.db||ancestors(doc,to).some(a=>a.id===p.id)||to&&!doc.pages[to])return false
+  if(p.db||ancestors(doc,to).some(a=>a.id===p.id)||to&&(!doc.pages[to]||doc.pages[to].database))return false
   const old=doc.pages[p.parent]
   if(old)old.blocks=old.blocks.filter(b=>!(b.type==='page'&&b.page===p.id))
   p.parent=to||null
@@ -262,6 +262,31 @@ export function reorderList<T>(list: T[], source: T, target: T): boolean {
   list.splice(from,1)
   list.splice(list.indexOf(target),0,source)
   return true
+}
+export function stripHtmlToText(html: any): string {
+  if(!html)return ''
+  return String(html)
+    .replace(/<br\s*\/?>/gi,' ')
+    .replace(/<[^>]*>/g,' ')
+    .replace(/&nbsp;/gi,' ')
+    .replace(/&amp;/gi,'&')
+    .replace(/&lt;/gi,'<')
+    .replace(/&gt;/gi,'>')
+    .replace(/&quot;/gi,'"')
+    .replace(/&#39;/gi,"'")
+}
+export function pageSearchText(doc: any, p: any): string {
+  const fields=(p.blocks||[]).map((b: any)=>[
+    stripHtmlToText(b.html),
+    b.caption,
+    b.name,
+    b.url,
+    b.cells?.flat().map(stripHtmlToText).join(' '),
+    b.media?.name,
+    doc.dbs[b.db]?.title,
+  ].filter(Boolean).join(' '))
+  if(p.db)fields.push(...(doc.dbs[p.db]?.columns||[]).map((c: any)=>display(doc,p,c)))
+  return fields.join(' ').replace(/\s+/g,' ').trim()
 }
 export function blockTrees(blocks,roots){
   const selected=new Set(roots)

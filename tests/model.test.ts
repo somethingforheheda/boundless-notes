@@ -5,7 +5,7 @@ import {compileFormula} from '../public/formula.js'
 import {mergeChanges,collectMedia} from '../public/storage.js'
 import {cell,query,col,column,renameOption,removeColumn,groupBy,calculate,parseCell,delimited,parseDelimited,
   newView,visibleCols,validateDoc,clone,value,movePage,trashPage,trashDatabase,purgePage,purgeDatabase,restorePage,trashed,copyPage,dayKey,
-  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,applyMultiDelta,reorderList} from '../public/model.js'
+  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,applyMultiDelta,reorderList,pageSearchText} from '../public/model.js'
 function fixture(){
   const d=validateDoc(exampleWorkspace()),p=d.pages.library,b=p.blocks[1],db=d.dbs[b.db],v=b.views[0]
   return {d,p,b,db,v,first:d.pages[db.order[0]]}
@@ -357,4 +357,30 @@ test('Iter 3 (Wave 10): applyMultiDelta preserves per-row items on bulk edit & r
   assert.deepEqual(opts.map(o => o.name), ['A', 'B', 'C', 'D'])
   assert.equal(reorderList(opts, opts[2], opts[0]), true)
   assert.deepEqual(opts.map(o => o.name), ['C', 'A', 'B', 'D'])
+})
+
+test('Iter 4 (Wave 11): movePage forbids nesting into full-page databases & pageSearchText strips table HTML and indexes bookmarks', () => {
+  const doc = validateDoc(exampleWorkspace())
+  const dbPage = newPage('Full DB', null, { database: true })
+  doc.pages[dbPage.id] = dbPage
+  dbPage.blocks = [createDB(doc, dbPage, 'Full DB')]
+  const note = newPage('My Note', null)
+  doc.pages[note.id] = note
+
+  assert.equal(movePage(doc, note, dbPage.id, null), false)
+  assert.equal(note.parent, null)
+  assert.equal(dbPage.blocks.length, 1)
+
+  note.blocks = [
+    { id: 'b1', type: 'text', html: 'R&amp;D &lt;team&gt;' },
+    { id: 'b2', type: 'table', cells: [['<b>BoldCell</b>', '<a href="https://hidden.example">LinkLabel</a>']], widths: [120, 120] },
+    { id: 'b3', type: 'bookmark', name: 'Notion API Docs', url: 'https://developers.notion.com' },
+  ]
+  const txt = pageSearchText(doc, note)
+  assert.match(txt, /R&D <team>/)
+  assert.match(txt, /BoldCell/)
+  assert.match(txt, /LinkLabel/)
+  assert.doesNotMatch(txt, /<b>|<a href/)
+  assert.match(txt, /Notion API Docs/)
+  assert.match(txt, /developers\.notion\.com/)
 })

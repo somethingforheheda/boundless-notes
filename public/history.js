@@ -1,7 +1,7 @@
 // Auto-generated from web/history.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, flush, title, showHistory, undo} from './state.js'
 import {h, div, span, btn, grow, icon, note, modal, modalHead, toast, copyText, confirmAction, fail, L} from './ui.js'
-import {clone} from './model.js'
+import {clone, block} from './model.js'
 import {plain} from './rich.js'
 function previewText(doc, p, b) {
   if (b.type === "database") return "\u25A6 " + (doc.dbs[b.db]?.title || L("\u6570\u636E\u5E93", "Database"));
@@ -32,6 +32,7 @@ function restoreContent(p, old) {
     } else next.push(clone(b));
   }
   next.push(...stillPresent.values());
+  if (!next.length) next.push(block());
   change(L("\u6062\u590D\u9875\u9762 \xB7 ", "Restored page \xB7 ") + title(old), () => {
     for (const k of ["title", "icon", "cover", "position", "small", "full", "font"]) {
       if (Object.hasOwn(old, k)) p[k] = clone(old[k]);

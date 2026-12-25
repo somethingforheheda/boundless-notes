@@ -1258,3 +1258,14 @@ test('Iter 3 (Wave 10): bulk multi-pickers use commitMulti, datePicker formats t
   assert.match(teamTs, /!u\.disabled && u\.kind !== 'anonymous'/)
   assert.match(teamTs, /rows\.length > 1 \? \(has \? \{ remove: \[u\.id\] \} : \{ add: \[u\.id\] \}\)/)
 })
+
+test('Iter 4 (Wave 11): duplicate respects parent permissions, sidebar drag blocks full-page DB nesting, and history restore preserves editable block', async () => {
+  const { readFileSync } = await import('node:fs')
+  const navTs = readFileSync('web/navigation.ts', 'utf8')
+  assert.match(navTs, /const canPlaceInParent=!!rawParent&&!rawParent\.locked&&!rawParent\.database/)
+  assert.match(navTs, /const canNestInto=dest=>!dest\.locked&&!dest\.database/)
+  assert.match(navTs, /pageSearchText\(S\.doc,p\)/)
+  assert.match(navTs, /if\(!movePage\(S\.doc,source,above\?p\.parent:p\.id,above\?p\.id:null\)\)return/)
+  const histTs = readFileSync('web/history.ts', 'utf8')
+  assert.match(histTs, /if\(!next\.length\)next\.push\(block\(\)\)/)
+})
