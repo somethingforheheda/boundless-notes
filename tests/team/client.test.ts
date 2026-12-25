@@ -1191,6 +1191,7 @@ test('Wave 6: unlimited private/shared/favorite/spaces sidebar defaults, person 
   assert.match(viewsTs, /function personName/)
   assert.match(viewsTs, /const isPersonChoice=c\.type==='person'&&!!S\.team\?\.info\?\.people/)
   assert.match(viewsTs, /function updateInPlace/)
+  assert.match(viewsTs, /edit\?'':'keep'/)
 
   const mediaTs = readFileSync('web/media.ts', 'utf8')
   assert.match(mediaTs, /document\.addEventListener\('keydown',onKey\)/)

@@ -569,7 +569,8 @@ function properties(ctx, target, mode = "visibility") {
         typeIcon(c),
         c.name,
         () => edit ? propertySettings(ctx, c, r) : !fixed && toggleCol(c),
-        edit ? icon("right", 14) : fixed ? icon("lock", 14) : icon(hidden ? "hidden" : "eye", 16)
+        edit ? icon("right", 14) : fixed ? icon("lock", 14) : icon(hidden ? "hidden" : "eye", 16),
+        edit ? "" : "keep"
       );
       if (hidden && !edit) button.classList.add("dim-text");
       list.append(button);
