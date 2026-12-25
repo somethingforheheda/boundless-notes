@@ -1246,3 +1246,15 @@ test('Wave 7: person board/chart/form/drag support, timeline cancel cleanup, HTM
   assert.match(socialTs, /p \? title\(p\) : 'AI 对话通知'/)
   assert.match(socialTs, /\(data\.people \|\| \[\]\)\.map/)
 })
+
+test('Iter 3 (Wave 10): bulk multi-pickers use commitMulti, datePicker formats timed end-date & personPicker excludes anonymous users', async () => {
+  const { readFileSync } = await import('node:fs')
+  const propsTs = readFileSync('web/properties.ts', 'utf8')
+  assert.match(propsTs, /function commitMulti/)
+  assert.match(propsTs, /reorderList\(c\.options,source,o\)/)
+  assert.match(propsTs, /dayKey\(\)\+\(timed\?'T09:00':''\)/)
+  assert.match(propsTs, /v\.colors=v\.colors\.filter\(f=>f\.col!==c\.id\)/)
+  const teamTs = readFileSync('client/team.ts', 'utf8')
+  assert.match(teamTs, /!u\.disabled && u\.kind !== 'anonymous'/)
+  assert.match(teamTs, /rows\.length > 1 \? \(has \? \{ remove: \[u\.id\] \} : \{ add: \[u\.id\] \}\)/)
+})

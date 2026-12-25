@@ -543,18 +543,16 @@ class Team extends Sync {
       r,
       [
         ...this.info.people
-          .filter((u) => !u.disabled)
-          .map((u) =>
-            item(
+          .filter((u) => !u.disabled && u.kind !== 'anonymous')
+          .map((u) => {
+            const has = selected.includes(u.id)
+            return item(
               avatar(u),
               u.name,
-              () =>
-                cb(
-                  selected.includes(u.id) ? selected.filter((x: string) => x !== u.id) : [...selected, u.id],
-                ),
-              selected.includes(u.id) ? icon('check', 15) : null,
-            ),
-          ),
+              () => cb(rows.length > 1 ? (has ? { remove: [u.id] } : { add: [u.id] }) : (has ? selected.filter((x: string) => x !== u.id) : [...selected, u.id])),
+              has ? icon('check', 15) : null,
+            )
+          }),
         item('x', '清空', () => cb([])),
       ],
       { sheet: true, width: 236 },

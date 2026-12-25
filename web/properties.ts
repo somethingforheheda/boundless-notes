@@ -1,5 +1,5 @@
 import {S,change,typing,title,page,editing} from './state.js'
-import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn,invalidateDB,same} from './model.js'
+import {cell,value,display,calculate,col,column,readOnly,tagTypes,colors,empty,uid,stringify,types,parseCell,setCell,renameOption,removeColumn,allViews,dayRange,dayKey,plusDays,safeURL,clone,clamp,trashed,sourceBlock,row,pruneFilters,insertColumn,invalidateDB,same,applyMultiDelta,reorderList} from './model.js'
 import {filteredView} from './view-filters.js'
 import {compileFormula,functionNames,analyzeFormula,functionCatalog,getFunctionMeta,inspectFormulaCaret} from './formula.js'
 import {$,$$,h,div,span,append,btn,ib,grow,icon,input,field,select,checkbox,pageIcon,tag,item,label,line,note,toggle,modal,modalHead,closeModal,pop,dismiss,pos,tip,confirmAction,promptText,toast,copyText,fail,L,pref,stop,focusSoon,prettyTime,submenu} from './ui.js'
@@ -110,6 +110,15 @@ function commit(ctx: any, rows: any, c: any, v: any, after?: any){
     after?.()
   },hint,rows[0])
 }
+function commitMulti(ctx: any, rows: any[], c: any, added: any[] = [], removed: any[] = [], before?: any){
+  viewChange(ctx,()=>{
+    before?.()
+    for(const rec of rows){
+      if(rec.locked)continue
+      setCell(S.doc,rec,c,applyMultiDelta(cell(S.doc,rec,c)||[],added,removed))
+    }
+  })
+}
 function optionEdit(ctx: any, c: any, option: any, target: any, back?: any){
   const r=pos(target)
   const name=input(option.name,L('选项名称','Option name'),null,{onkeydown:e=>{if(e.key==='Enter'){stop(e);save()}}})
@@ -143,10 +152,15 @@ function tagsPicker(ctx,rows,c,target,initial=''){
   const reopen=()=>tagsPicker(ctx,rows,c,r)
   function choose(name,remove=false,newName=false){
     const prev=selected()
-    let next=multi?prev.includes(name)?prev.filter(x=>x!==name):[...prev,name]:remove?'':name
-    if(!multi)dismiss()
-    commit(ctx,rows,c,next,newName?()=>c.options.push({name,color:colors[(c.options.length+4)%colors.length]}):null)
-    if(multi){text.value='';draw();text.focus()}
+    const addOption=newName?()=>c.options.push({name,color:colors[(c.options.length+4)%colors.length]}):null
+    if(!multi){
+      dismiss()
+      commit(ctx,rows,c,remove?'':name,addOption)
+      return
+    }
+    const removing=remove||prev.includes(name)
+    commitMulti(ctx,rows,c,removing?[]:[name],removing?[name]:[],addOption)
+    text.value='';draw();text.focus()
   }
   function draw(){
     const q=text.value.trim().toLowerCase(),items=selected()
@@ -185,8 +199,9 @@ function relationPicker(ctx,rows,c,target){
       const p=S.doc.pages[id]
       if(trashed(S.doc,p)||!title(p).toLowerCase().includes(term.toLowerCase()))continue
       list.append(item(pageIcon(p),title(p),()=>{
-        const next=selected.includes(id)?selected.filter(x=>x!==id):c.single?[id]:[...selected,id]
-        commit(ctx,rows,c,next)
+        const removing=selected.includes(id)
+        if(c.single)commit(ctx,rows,c,removing?[]:[id])
+        else commitMulti(ctx,rows,c,removing?[]:[id],removing?[id]:[])
         if(c.single)dismiss();else{query.value='';draw();query.focus()}
       },selected.includes(id)?icon('check',15):null,'keep'))
     }
@@ -264,9 +279,9 @@ function datePicker(ctx,rows,c,target){
   }
   update()
   pop(target,[dates,header,cal,line(),
-    toggle(L('结束日期','End date'),range,v=>{range=v;if(range){start=start||dayKey();end=end||start;endpoint=1}modified=true;update()},'calendar'),
+    toggle(L('结束日期','End date'),range,v=>{range=v;if(range){start=start||(dayKey()+(timed?'T09:00':''));end=end||start;endpoint=1}modified=true;update()},'calendar'),
     toggle(L('包含时间','Include time'),timed,v=>{
-      timed=v;const fmt=x=>x.slice(0,10)+(v?'T09:00':'')
+      timed=v;const fmt=x=>v?(x.includes('T')?x.slice(0,16):x.slice(0,10)+'T09:00'):x.slice(0,10)
       start=fmt(start||dayKey());end=end?fmt(end):'';modified=true;update()
     },'clock'),line(),div('row',btn(null,L('清除','Clear'),()=>{dismiss('escape');commit(ctx,rows,c,'')},'btn subtle'),
       btn(null,L('今天','Today'),()=>pick(dayKey()),'btn subtle'),grow(),btn(null,L('完成','Done'),()=>dismiss(),'btn primary'))],
@@ -275,7 +290,7 @@ function datePicker(ctx,rows,c,target){
 function filesPicker(ctx,rows,c,target){
   const r=pos(target)
   const files=cell(S.doc,rows[0],c)
-  const add=added=>commit(ctx,rows,c,[...files,...added])
+  const add=added=>rows.length>1?commitMulti(ctx,rows,c,added,[]):commit(ctx,rows,c,[...files,...added])
   const actions=div('row',
     btn('upload',L('添加文件','Add files'),()=>mediaPicker(r,'file',add,{multiple:true}),'btn block-btn'),
     btn('link',L('链接','Link'),()=>mediaPicker(r,'file',add,{multiple:true,tab:'url'}),'btn'))
@@ -306,7 +321,10 @@ export function editCell(ctx,p,c,target,options: any = {}){
   }
   const v=cell(S.doc,p,c)
   const r=pos(target)
-  if(c.type==='person'&&S.team)return S.team.personPicker(rows,c,r,next=>commit(ctx,rows,c,next))
+  if(c.type==='person'&&S.team)return S.team.personPicker(rows,c,r,next=>{
+    if(next&&!Array.isArray(next)&&(next.add||next.remove))commitMulti(ctx,rows,c,next.add||[],next.remove||[])
+    else commit(ctx,rows,c,next)
+  })
   if(tagTypes.includes(c.type))return tagsPicker(ctx,rows,c,r,options.initial)
   if(c.type==='date')return datePicker(ctx,rows,c,r)
   if(c.type==='check')return commit(ctx,rows,c,!v)
@@ -401,6 +419,7 @@ function changeType(ctx,c,type,target){
       for(const v of allViews(S.doc,ctx.db)){
         delete v.calc[c.id]
         v.filters=pruneFilters(v.filters,c.id)
+        if(v.colors)v.colors=v.colors.filter(f=>f.col!==c.id)
       }
     })
     propertySettings(ctx,c,target)
@@ -709,13 +728,16 @@ export function propertySettings(ctx,c,target,selectName=false){
       const current=item('grip',labelFor(c,o.name),()=>optionEdit(ctx,c,o,r,again),icon('more',17))
       current.draggable=true
       current.ondragstart=e=>{S.drag={type:'tag-order',o};e.dataTransfer.setData('text/plain',o.name)}
-      current.ondragover=e=>{if(S.drag?.type==='tag-order'){stop(e);current.classList.add('drop-before')}}
+      current.ondragend=()=>{S.drag=null;current.classList.remove('drop-before')}
+      current.ondragover=e=>{if(S.drag?.type==='tag-order'&&S.drag.o!==o){stop(e);current.classList.add('drop-before')}}
       current.ondragleave=()=>current.classList.remove('drop-before')
       current.ondrop=e=>{
+        current.classList.remove('drop-before')
         if(S.drag?.type!=='tag-order')return
         stop(e)
         const source=S.drag.o;S.drag=null
-        viewChange(ctx,()=>{c.options.splice(c.options.indexOf(source),1);c.options.splice(c.options.indexOf(o),0,source)})
+        if(source===o)return
+        viewChange(ctx,()=>{reorderList(c.options,source,o)})
         again()
       }
       list.append(current)

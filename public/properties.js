@@ -1,6 +1,6 @@
 // Auto-generated from web/properties.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, title} from './state.js'
-import {cell, value, display, col, column, readOnly, tagTypes, colors, empty, uid, stringify, types, parseCell, setCell, renameOption, removeColumn, allViews, dayRange, dayKey, plusDays, safeURL, clone, clamp, trashed, sourceBlock, row, pruneFilters, insertColumn, invalidateDB, same} from './model.js'
+import {cell, value, display, col, column, readOnly, tagTypes, colors, empty, uid, stringify, types, parseCell, setCell, renameOption, removeColumn, allViews, dayRange, dayKey, plusDays, safeURL, clone, clamp, trashed, sourceBlock, row, pruneFilters, insertColumn, invalidateDB, same, applyMultiDelta, reorderList} from './model.js'
 import {filteredView} from './view-filters.js'
 import {compileFormula, analyzeFormula, functionCatalog, inspectFormulaCaret} from './formula.js'
 import {$, h, div, span, btn, ib, grow, icon, input, field, select, checkbox, pageIcon, tag, item, label, line, note, toggle, modal, modalHead, closeModal, pop, dismiss, pos, confirmAction, toast, copyText, L, pref, stop, submenu} from './ui.js'
@@ -117,6 +117,15 @@ function commit(ctx, rows, c, v, after) {
     after?.();
   }, hint, rows[0]);
 }
+function commitMulti(ctx, rows, c, added = [], removed = [], before) {
+  viewChange(ctx, () => {
+    before?.();
+    for (const rec of rows) {
+      if (rec.locked) continue;
+      setCell(S.doc, rec, c, applyMultiDelta(cell(S.doc, rec, c) || [], added, removed));
+    }
+  });
+}
 function optionEdit(ctx, c, option, target, back) {
   const r = pos(target);
   const name = input(option.name, L("\u9009\u9879\u540D\u79F0", "Option name"), null, { onkeydown: (e) => {
@@ -170,14 +179,17 @@ function tagsPicker(ctx, rows, c, target, initial = "") {
   const reopen = () => tagsPicker(ctx, rows, c, r);
   function choose(name, remove = false, newName = false) {
     const prev = selected();
-    let next = multi ? prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name] : remove ? "" : name;
-    if (!multi) dismiss();
-    commit(ctx, rows, c, next, newName ? () => c.options.push({ name, color: colors[(c.options.length + 4) % colors.length] }) : null);
-    if (multi) {
-      text.value = "";
-      draw();
-      text.focus();
+    const addOption2 = newName ? () => c.options.push({ name, color: colors[(c.options.length + 4) % colors.length] }) : null;
+    if (!multi) {
+      dismiss();
+      commit(ctx, rows, c, remove ? "" : name, addOption2);
+      return;
     }
+    const removing = remove || prev.includes(name);
+    commitMulti(ctx, rows, c, removing ? [] : [name], removing ? [name] : [], addOption2);
+    text.value = "";
+    draw();
+    text.focus();
   }
   function draw() {
     const q = text.value.trim().toLowerCase(), items = selected();
@@ -219,8 +231,9 @@ function relationPicker(ctx, rows, c, target) {
       const p = S.doc.pages[id];
       if (trashed(S.doc, p) || !title(p).toLowerCase().includes(term.toLowerCase())) continue;
       list.append(item(pageIcon(p), title(p), () => {
-        const next = selected.includes(id) ? selected.filter((x) => x !== id) : c.single ? [id] : [...selected, id];
-        commit(ctx, rows, c, next);
+        const removing = selected.includes(id);
+        if (c.single) commit(ctx, rows, c, removing ? [] : [id]);
+        else commitMulti(ctx, rows, c, removing ? [] : [id], removing ? [id] : []);
         if (c.single) dismiss();
         else {
           query.value = "";
@@ -353,7 +366,7 @@ function datePicker(ctx, rows, c, target) {
       toggle(L("\u7ED3\u675F\u65E5\u671F", "End date"), range, (v) => {
         range = v;
         if (range) {
-          start = start || dayKey();
+          start = start || dayKey() + (timed ? "T09:00" : "");
           end = end || start;
           endpoint = 1;
         }
@@ -362,7 +375,7 @@ function datePicker(ctx, rows, c, target) {
       }, "calendar"),
       toggle(L("\u5305\u542B\u65F6\u95F4", "Include time"), timed, (v) => {
         timed = v;
-        const fmt = (x) => x.slice(0, 10) + (v ? "T09:00" : "");
+        const fmt = (x) => v ? x.includes("T") ? x.slice(0, 16) : x.slice(0, 10) + "T09:00" : x.slice(0, 10);
         start = fmt(start || dayKey());
         end = end ? fmt(end) : "";
         modified = true;
@@ -386,7 +399,7 @@ function datePicker(ctx, rows, c, target) {
 function filesPicker(ctx, rows, c, target) {
   const r = pos(target);
   const files = cell(S.doc, rows[0], c);
-  const add = (added) => commit(ctx, rows, c, [...files, ...added]);
+  const add = (added) => rows.length > 1 ? commitMulti(ctx, rows, c, added, []) : commit(ctx, rows, c, [...files, ...added]);
   const actions = div(
     "row",
     btn("upload", L("\u6DFB\u52A0\u6587\u4EF6", "Add files"), () => mediaPicker(r, "file", add, { multiple: true }), "btn block-btn"),
@@ -441,7 +454,10 @@ function editCell(ctx, p, c, target, options = {}) {
   }
   const v = cell(S.doc, p, c);
   const r = pos(target);
-  if (c.type === "person" && S.team) return S.team.personPicker(rows, c, r, (next) => commit(ctx, rows, c, next));
+  if (c.type === "person" && S.team) return S.team.personPicker(rows, c, r, (next) => {
+    if (next && !Array.isArray(next) && (next.add || next.remove)) commitMulti(ctx, rows, c, next.add || [], next.remove || []);
+    else commit(ctx, rows, c, next);
+  });
   if (tagTypes.includes(c.type)) return tagsPicker(ctx, rows, c, r, options.initial);
   if (c.type === "date") return datePicker(ctx, rows, c, r);
   if (c.type === "check") return commit(ctx, rows, c, !v);
@@ -560,6 +576,7 @@ function changeType(ctx, c, type, target) {
       for (const v of allViews(S.doc, ctx.db)) {
         delete v.calc[c.id];
         v.filters = pruneFilters(v.filters, c.id);
+        if (v.colors) v.colors = v.colors.filter((f) => f.col !== c.id);
       }
     });
     propertySettings(ctx, c, target);
@@ -976,21 +993,26 @@ function propertySettings(ctx, c, target, selectName = false) {
         S.drag = { type: "tag-order", o };
         e.dataTransfer.setData("text/plain", o.name);
       };
+      current.ondragend = () => {
+        S.drag = null;
+        current.classList.remove("drop-before");
+      };
       current.ondragover = (e) => {
-        if (S.drag?.type === "tag-order") {
+        if (S.drag?.type === "tag-order" && S.drag.o !== o) {
           stop(e);
           current.classList.add("drop-before");
         }
       };
       current.ondragleave = () => current.classList.remove("drop-before");
       current.ondrop = (e) => {
+        current.classList.remove("drop-before");
         if (S.drag?.type !== "tag-order") return;
         stop(e);
         const source = S.drag.o;
         S.drag = null;
+        if (source === o) return;
         viewChange(ctx, () => {
-          c.options.splice(c.options.indexOf(source), 1);
-          c.options.splice(c.options.indexOf(o), 0, source);
+          reorderList(c.options, source, o);
         });
         again();
       };

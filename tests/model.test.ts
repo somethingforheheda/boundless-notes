@@ -5,7 +5,7 @@ import {compileFormula} from '../public/formula.js'
 import {mergeChanges,collectMedia} from '../public/storage.js'
 import {cell,query,col,column,renameOption,removeColumn,groupBy,calculate,parseCell,delimited,parseDelimited,
   newView,visibleCols,validateDoc,clone,value,movePage,trashPage,trashDatabase,purgePage,purgeDatabase,restorePage,trashed,copyPage,dayKey,
-  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks} from '../public/model.js'
+  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,applyMultiDelta,reorderList} from '../public/model.js'
 function fixture(){
   const d=validateDoc(exampleWorkspace()),p=d.pages.library,b=p.blocks[1],db=d.dbs[b.db],v=b.views[0]
   return {d,p,b,db,v,first:d.pages[db.order[0]]}
@@ -336,4 +336,25 @@ test('Iter 1 (Wave 8): splicePastedBlocks preserves text before divider/table/co
   assert.equal(out[3].html, ' world')
   assert.equal(out[3].columns, 'g1')
   assert.equal(out[3].side, 1)
+})
+
+test('Iter 3 (Wave 10): applyMultiDelta preserves per-row items on bulk edit & reorderList is safe on self-drop', () => {
+  // Bulk add TagC onto rows with different existing tags
+  assert.deepEqual(applyMultiDelta(['TagA'], ['TagC'], []), ['TagA', 'TagC'])
+  assert.deepEqual(applyMultiDelta(['TagB'], ['TagC'], []), ['TagB', 'TagC'])
+  // Deduplicates primitives and file objects by asset/url
+  assert.deepEqual(applyMultiDelta(['TagA'], ['TagA', 'TagC'], []), ['TagA', 'TagC'])
+  assert.deepEqual(
+    applyMultiDelta([{ asset: 'a1', name: '1.png' }], [{ asset: 'a1', name: '1.png' }, { asset: 'a2', name: '2.png' }], []),
+    [{ asset: 'a1', name: '1.png' }, { asset: 'a2', name: '2.png' }],
+  )
+  // Bulk remove preserves unrelated tags
+  assert.deepEqual(applyMultiDelta(['TagA', 'TagB'], [], ['TagA']), ['TagB'])
+
+  // Option reorder self-drop must be a no-op (previously moved A to index -1)
+  const opts = [{ name: 'A' }, { name: 'B' }, { name: 'C' }, { name: 'D' }]
+  assert.equal(reorderList(opts, opts[0], opts[0]), false)
+  assert.deepEqual(opts.map(o => o.name), ['A', 'B', 'C', 'D'])
+  assert.equal(reorderList(opts, opts[2], opts[0]), true)
+  assert.deepEqual(opts.map(o => o.name), ['C', 'A', 'B', 'D'])
 })

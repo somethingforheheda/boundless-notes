@@ -244,6 +244,25 @@ export function splicePastedBlocks(target: any, before: string, after: string, p
   }
   return out
 }
+export function applyMultiDelta(existing: any[], added: any[] = [], removed: any[] = []): any[] {
+  const keyOf=(x: any)=>x&&typeof x==='object'?(x.asset||x.url||JSON.stringify(x)):x
+  const drop=new Set(removed.map(keyOf))
+  const out=(Array.isArray(existing)?existing:[]).filter(x=>!drop.has(keyOf(x)))
+  const seen=new Set(out.map(keyOf))
+  for(const item of added){
+    const k=keyOf(item)
+    if(!seen.has(k)){seen.add(k);out.push(item)}
+  }
+  return out
+}
+export function reorderList<T>(list: T[], source: T, target: T): boolean {
+  if(source===target)return false
+  const from=list.indexOf(source),to=list.indexOf(target)
+  if(from<0||to<0||from===to)return false
+  list.splice(from,1)
+  list.splice(list.indexOf(target),0,source)
+  return true
+}
 export function blockTrees(blocks,roots){
   const selected=new Set(roots)
   let depth=null
