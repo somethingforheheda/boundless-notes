@@ -544,7 +544,7 @@ function search(initial = "", opts = {}) {
     if (matchedActions.length) {
       results.append(label(L("\u5FEB\u6377\u64CD\u4F5C", "Quick actions")));
       for (const a of matchedActions) {
-        results.append(item(a.ic, highlightText(a.name, q), () => {
+        results.append(item(a.ic, span("truncate", highlightText(a.name, q)), () => {
           closeModal();
           a.run();
         }, a.hint || null, "search-action"));

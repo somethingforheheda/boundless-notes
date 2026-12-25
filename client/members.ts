@@ -6,6 +6,7 @@ import { plain } from '../public/rich.js'
 import {
   h,
   icon,
+  append,
   div,
   span,
   btn,
@@ -1053,7 +1054,8 @@ export async function historyPage(p: Page) {
       )
       preview.scrollTop = 0
       const canRestore = !p.locked && !p.database && r.rev !== latestRev
-      footer.append(
+      append(
+        footer,
         btn('duplicate', '复制纯文本', () => copyText([old.title || '无标题', ...entries.map((x: any) => x.text)].join('\n')), 'btn subtle'),
         grow(),
         r.rev === latestRev ? badge('当前最新版本') : null,
