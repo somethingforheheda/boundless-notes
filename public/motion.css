@@ -31,8 +31,16 @@
   .board .record-card.drop-before::after{top:-5px}
   .board .record-card.drop-after::after{bottom:-5px}
   .group-label>.ic:first-child{transform-origin:center}
-  :is(button,[role=button])>.i-down{transition:transform 195ms var(--settle),color 120ms ease;transform-origin:center}
-  :is(button,[role=button])[aria-expanded=true]>.i-down{transform:rotate(-180deg)}
+  :is(button,[role=button]):not(.section-text,.group-label,.toggle-marker)>.i-down{transition:transform 195ms var(--settle),color 120ms ease;transform-origin:center}
+  :is(button,[role=button]):not(.section-text,.group-label,.toggle-marker)[aria-expanded=true]>.i-down{transform:rotate(-180deg)}
+  .nav-btn>.ic,.side-page .ic{transition:color 130ms ease,transform 165ms var(--settle)}
+  .nav-btn:not(:disabled):hover>.ic{color:var(--fg)}
+  .side-search{transition:background-color 120ms ease,border-color 140ms ease,color 120ms ease,scale 240ms var(--release)}
+  .side-search:hover{border-color:color-mix(in srgb,var(--text) 18%,transparent);color:var(--text)}
+  .side-search kbd{transition:background-color 120ms ease,color 120ms ease}
+  .side-search:hover kbd{color:var(--fg)}
+  .side-page:hover .side-actions,.side-page:focus-within .side-actions{animation:side-act-in 145ms var(--settle)}
+  .side-page.tree:hover .hover-arrow{animation:side-ico-in 145ms var(--settle)}
   :is(.icon-btn,.btn,.pill)[aria-expanded=true]:not(.picker,.filter-chip){color:var(--fg)}
   .btn.primary:not(:disabled):hover{box-shadow:0 2px 9px color-mix(in srgb,var(--blue) 34%,transparent),inset 0 1px 0 #ffffff24}
   .btn.primary:not(:disabled):active{box-shadow:0 0 0 transparent}
@@ -50,6 +58,8 @@
 @keyframes drop-line-in{from{opacity:.58}to{opacity:1}}
 @keyframes draw-tick{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 @keyframes motion-rise{from{translate:0 5px;opacity:0}to{translate:0 0;opacity:1}}
+@keyframes side-act-in{from{opacity:0;translate:4px 0}to{opacity:1;translate:0 0}}
+@keyframes side-ico-in{from{opacity:.35;scale:.82}to{opacity:1;scale:1}}
 @media(hover:hover) and (prefers-reduced-motion:no-preference){
   :root:not([data-still]) .record-card:hover{box-shadow:0 0 0 1px var(--border2),0 5px 14px #0002}
   :root:not([data-still]) .record-card:hover .card-preview img{scale:1.025}

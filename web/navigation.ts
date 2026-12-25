@@ -556,6 +556,24 @@ export function renderSidebar(){
         :btn(null,[S.team?.workspaceLogo?.()||h('img',{class:'workspace-logo',src:$('link[rel="icon"][type="image/svg+xml"]')?.href||'/boundless.svg?v=2',alt:'',width:20,height:20}),span('truncate',workspaceName(S.doc)),icon('down',13)],(e,b)=>workspaceMenu(b),'btn'),
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size].filter(Boolean))
   if(previous&&prevTab===list.dataset.tab)list.scrollTop=prevScroll
+  if(previous&&prevTab&&list.dataset.tab&&prevTab!==list.dataset.tab){
+    const tabs=[...root.querySelectorAll('.bl-nav-tab')]
+    const activeTab=root.querySelector('.bl-nav-tab.active')
+    const prevIdx=Number(previous.dataset.tabIdx??-1)
+    const nextIdx=tabs.indexOf(activeTab)
+    if(nextIdx>=0)list.dataset.tabIdx=String(nextIdx)
+    const dir=prevIdx>=0&&nextIdx>=0&&nextIdx!==prevIdx?(nextIdx>prevIdx?1:-1):1
+    if(activeTab){
+      activeTab.style.transformOrigin=dir>0?'left center':'right center'
+      animateUI(activeTab,[{opacity:.72,transform:'scaleX(.84)'},{opacity:1,transform:'scaleX(1)'}],185)
+    }
+    animateUI(list,[{opacity:.62,translate:(dir*8)+'px 0'},{opacity:1,translate:'0 0'}],185)
+  }else if(list.dataset.tab){
+    const tabs=[...root.querySelectorAll('.bl-nav-tab')]
+    const activeTab=root.querySelector('.bl-nav-tab.active')
+    const idx=tabs.indexOf(activeTab)
+    if(idx>=0)list.dataset.tabIdx=String(idx)
+  }
   if(sectionEvent){
     reorder(oldSections,root,'[data-section]','section',215)
     if(oldSpaces)reorder(oldSpaces,root,'.bl-space[data-space]','space',215)

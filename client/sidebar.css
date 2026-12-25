@@ -20,6 +20,30 @@
   justify-content: center;
   gap: 6px;
   color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease, scale 220ms var(--release);
+}
+.bl-nav-tab:hover {
+  color: var(--fg);
+}
+.bl-nav-tab > .ic {
+  transition: transform 165ms var(--settle), color 120ms ease;
+}
+.bl-nav-tab:not(.active):hover > .ic {
+  transform: scale(1.07);
+}
+.bl-ai-new {
+  transition: background-color 120ms ease, border-color 140ms ease, color 120ms ease, box-shadow 170ms var(--settle), scale 220ms var(--release);
+}
+.bl-ai-new > .ic {
+  transition: transform 200ms var(--release), color 120ms ease;
+}
+.bl-ai-new:hover {
+  border-color: color-mix(in srgb, var(--line-blue) 40%, transparent);
+  color: var(--fg);
+}
+.bl-ai-new:hover > .ic {
+  transform: rotate(12deg) scale(1.1);
+  color: var(--line-blue);
 }
 .bl-nav-tab.active {
   flex: 0 1 auto;
@@ -89,10 +113,16 @@
   visibility: visible;
 }
 @media (hover: hover) and (pointer: fine) {
+  .bl-side-list .side-section-head .icon-btn {
+    transition: opacity 145ms ease, translate 165ms var(--settle), background-color 115ms ease, color 120ms ease, scale 220ms var(--release);
+  }
   .bl-side-list .side-section-head:not(:hover, :focus-within, :has([aria-expanded=true].icon-btn)) .icon-btn,
   .bl-sort-row:not(:hover, :focus-within, :has([aria-expanded=true])) .icon-btn:not(.bl-sort-grip) {
     opacity: 0;
+    translate: 3px 0;
   }
+  .bl-side-list .side-section-head:hover .icon-btn:nth-last-child(2) { transition-delay: 18ms }
+  .bl-side-list .side-section-head:hover .icon-btn:nth-last-child(1) { transition-delay: 34ms }
 }
 .bl-section-rows .side-page:hover .bl-share-mark,
 .bl-section-rows .side-page:focus-within .bl-share-mark {
