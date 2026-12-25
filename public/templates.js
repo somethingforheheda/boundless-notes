@@ -2,6 +2,7 @@
 import {S, change, title} from './state.js'
 import {newPage, block, createDB, col, newView, row, setCell, dayKey, plusDays} from './model.js'
 import {div, span, h, btn, icon, input, modal, modalHead, closeModal, toast, L, grow, pref} from './ui.js'
+import {animateUI} from './motion.js'
 const TEMPLATES = [
   {
     id: "daily",
@@ -270,6 +271,7 @@ function templateGallery(targetPage = null) {
   const canEditTarget = !targetPage || !S.team || S.team.canEdit(targetPage);
   let activeCat = "\u5168\u90E8";
   let activeId = TEMPLATES[0].id;
+  let renderedId = "";
   let queryTerm = "";
   const catBar = div("tpl-cats");
   const listEl = div("tpl-list");
@@ -347,6 +349,10 @@ function templateGallery(targetPage = null) {
       grow(),
       div("tpl-preview-foot", actions)
     );
+    if (renderedId && renderedId !== tpl.id) {
+      animateUI(previewEl, [{ opacity: 0.48, translate: "0 5px" }, { opacity: 1, translate: "0 0" }], 170);
+    }
+    renderedId = tpl.id;
   }
   function draw() {
     catBar.replaceChildren(...categories.map((cat) => {

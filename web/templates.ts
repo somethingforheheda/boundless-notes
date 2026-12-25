@@ -1,6 +1,7 @@
 import {S,change,title} from './state.js'
 import {newPage,block,createDB,col,newView,row,setCell,dayKey,plusDays} from './model.js'
 import {div,span,h,btn,ib,icon,input,modal,modalHead,closeModal,toast,L,grow,pref} from './ui.js'
+import {animateUI} from './motion.js'
 
 export const TEMPLATES=[
   {
@@ -272,6 +273,7 @@ export function templateGallery(targetPage: any = null){
   const canEditTarget = !targetPage || !S.team || S.team.canEdit(targetPage)
   let activeCat='全部'
   let activeId=TEMPLATES[0].id
+  let renderedId=''
   let queryTerm=''
   const catBar=div('tpl-cats')
   const listEl=div('tpl-list')
@@ -338,6 +340,10 @@ export function templateGallery(targetPage: any = null){
       grow(),
       div('tpl-preview-foot',actions),
     )
+    if(renderedId&&renderedId!==tpl.id){
+      animateUI(previewEl,[{opacity:.48,translate:'0 5px'},{opacity:1,translate:'0 0'}],170)
+    }
+    renderedId=tpl.id
   }
 
   function draw(){

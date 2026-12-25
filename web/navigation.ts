@@ -5,7 +5,7 @@ import {workspaceName,pages,ancestors,children,trashed,trashPage,restorePage,res
 import {$,$$,h,div,span,btn,ib,grow,line,icon,pageIcon,tag,tip,toggle,field,input,select,item,label,note,L,pref,preferences,pop,submenu,closeFlyout,dismiss,toast,fail,modal,modalHead,closeModal,confirmAction,promptText,copyText,dragResize,prettyTime,stop,pos,append,focusSoon} from './ui.js'
 import {plain} from './rich.js'
 
-import {setupSideMotion,slideSidebar,pulse,positions,reorder,motionPreference,reveal} from './motion.js'
+import {setupSideMotion,slideSidebar,pulse,positions,reorder,motionPreference,reveal,animateUI} from './motion.js'
 const small=()=>matchMedia('(max-width:760px)').matches
 const recent=()=>pref.recent.map(id=>S.doc.pages[id]).filter(p=>p&&!p.template&&!trashed(S.doc,p))
 export const recordVisit=recentTracker(pref,
@@ -441,7 +441,8 @@ export function search(initial='',opts: any = {}){
     div('search-footer',span('',L('↑↓ 选择　↵ 打开　Esc 关闭','↑↓ Select　↵ Open　Esc Close')),grow(),icon('page',15),workspaceName(S.doc))
   ],{cls:'search-modal',width:680,arrows:true,focus:box,title:headline})
 }
-function sidePage(p,section,depth=0,tree=section==='tree'){
+let toggledTree: {id: string, opened: boolean} | null = null
+function sidePage(p,section,depth=0,tree=section==='tree',parentKey=''){
   const isOpen=pref.open.includes(p.id)
   const sub=tree?children(S.doc,p.id).filter(child=>!S.team||!S.team.info.areas[child.id]||
     S.team.info.areas[child.id]===S.team.info.areas[p.id]):[]
@@ -450,12 +451,13 @@ function sidePage(p,section,depth=0,tree=section==='tree'){
   const go=()=>S.navigate(p,{fromRecents:section==='recent'})
   const arrow=expandable
     ?btn(null,[span('normal-icon',pageIcon(p,18)),span('hover-arrow',icon(isOpen?'down':'right',14))],()=>{
+      toggledTree={id:p.id,opened:!isOpen}
       pref.open=isOpen?pref.open.filter(id=>id!==p.id):[...pref.open,p.id]
       preferences();renderSidebar()
     },'side-ico',L('展开或收起','Toggle'))
     :h('span',{class:'side-ico','aria-hidden':'true'},pageIcon(p,18))
   const row=h('div',{class:'side-page'+(S.pageId===p.id&&!S.expanded?' active':'')+(expandable?' tree':''),style:{paddingLeft:'calc(var(--side-indent, 8px) + '+(depth*18)+'px)'},
-    draggable:!p.db&&!p.locked,'data-page':p.id,'data-motion-id':section+':'+p.id,oncontextmenu:e=>{stop(e);pageMenu(p,e,true)},onclick:go,
+    draggable:!p.db&&!p.locked,'data-page':p.id,'data-parent-id':parentKey||null,'data-motion-id':section+':'+p.id,oncontextmenu:e=>{stop(e);pageMenu(p,e,true)},onclick:go,
     ondragstart:e=>{S.drag={type:'page',id:p.id};e.dataTransfer.setData('text/plain',pageURL(p));e.dataTransfer.effectAllowed='move'},
     ondragend:()=>{S.drag=null;$$('.side-page.drop-before,.side-page.drop-over').forEach(el=>el.classList.remove('drop-before','drop-over'))},
     ondragover:e=>{
@@ -487,8 +489,8 @@ function sidePage(p,section,depth=0,tree=section==='tree'){
     div('side-actions',ib('more',L('更多操作','Actions'),(e,b)=>pageMenu(p,b,true),'tiny',16),
       !p.locked&&!p.database?ib('plus',L('添加子页面','Add subpage'),()=>newNote(p),'tiny',16):null))
   if(!expandable||!isOpen)return row
-  return [row,sub.map(child=>sidePage(child,section,depth+1,true)),
-    viewList.map(v=>h('button',{class:'nav-btn',style:{paddingLeft:'calc(var(--side-indent, 8px) + '+(22+depth*18)+'px)'},onclick:()=>{
+  return [row,sub.map(child=>sidePage(child,section,depth+1,true,p.id)),
+    viewList.map(v=>h('button',{class:'nav-btn','data-parent-id':p.id,style:{paddingLeft:'calc(var(--side-indent, 8px) + '+(22+depth*18)+'px)'},onclick:()=>{
       pref.views[p.blocks[0].id]=v.id;preferences();S.navigate(p)
     }},icon('bullet',15),v.name))]
 }
@@ -540,6 +542,16 @@ export function renderSidebar(){
       ib('help',L('帮助和快捷键','Help & shortcuts'),shortcutHelp),ib('grid',L('工作区工具','Workspace tools'),(e,b)=>sidebarMore(b))),size].filter(Boolean))
   if(previous&&prevTab===list.dataset.tab)list.scrollTop=prevScroll
   reorder(oldRows,root,'.side-page','motionId',245)
+  const treeEvent=toggledTree;toggledTree=null
+  if(treeEvent){
+    const parentRow=root.querySelector('.side-page[data-page="'+CSS.escape(treeEvent.id)+'"]')
+    const arrowSvg=parentRow?.querySelector('.hover-arrow svg')
+    if(arrowSvg)animateUI(arrowSvg,[{rotate:treeEvent.opened?'-90deg':'90deg'},{rotate:'0deg'}],170)
+    if(treeEvent.opened){
+      const kids=[...root.querySelectorAll('[data-parent-id="'+CSS.escape(treeEvent.id)+'"]')].slice(0,8)
+      kids.forEach((child,idx)=>animateUI(child,[{opacity:.25,translate:'0 -5px'},{opacity:1,translate:'0 0'}],165+idx*16))
+    }
+  }
 }
 export function topActions(p){
   if(!p)return []

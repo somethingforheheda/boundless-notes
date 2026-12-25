@@ -1998,3 +1998,35 @@ test('Manual chart UX: slash keywords, configureView defaults, inline controls, 
   assert.match(viewsTs, /viewItem\('hash',L\('统计值','Measure'\)/)
   assert.match(viewsTs, /if\(kind==='chart'\)\{/)
 })
+
+test('Motion craft wave: opaque side peek/modals, chart grow/draw animations, settings/template/sidebar transitions', async () => {
+  const { readFileSync } = await import('node:fs')
+  const motionTs = readFileSync('web/motion.ts', 'utf8')
+  const motionCss = readFileSync('public/motion.css', 'utf8')
+  const layoutsTs = readFileSync('web/layouts.ts', 'utf8')
+  const settingsTs = readFileSync('client/settings.ts', 'utf8')
+  const templatesTs = readFileSync('web/templates.ts', 'utf8')
+  const navTs = readFileSync('web/navigation.ts', 'utf8')
+
+  // 1. Side peek slides fully opaque (no double-exposure bleed); center peek separates scrim & card opacity
+  assert.match(motionTs, /overlay\.style\.opacity='1'[\s\S]*panel\.style\.transform='translateX\('\+\(100\*\(1-p\)\)\+'%\)'/)
+  assert.match(motionTs, /panel\.style\.opacity=String\(Math\.min\(1,p\*2\.8\)\)/)
+  // 2. Modals animate backdrop backgroundColor independently from solid modal box (enter & exit)
+  assert.match(motionTs, /animateUI\(dim,\[\{backgroundColor:'rgba\(0,0,0,0\)'\},\{backgroundColor:veil\}\],175/)
+  assert.match(motionTs, /if\(kind==='modal'&&!box\.classList\.contains\('lightbox'\)\)/)
+  // 3. Popovers front-load opacity and database view switch avoids dim flash (.74 floor)
+  assert.match(motionTs, /\{opacity:0,transform:start\},\{opacity:1,offset:\.36\}/)
+  assert.match(motionTs, /animateUI\(root\.querySelector\('\.db-canvas'\),\[\{opacity:\.74/)
+  // 4. Complete chart animations: column grow-col, line draw-line + pop-dot, staggered bars/values/legends
+  assert.match(layoutsTs, /class:'line-path',pathLength:'100'/)
+  assert.match(layoutsTs, /class:'line-dot',style:'--i:'/)
+  assert.match(layoutsTs, /setProperty\('--i'/)
+  assert.match(motionCss, /@keyframes grow-col\{from\{transform:scaleY\(0\)\}to\{transform:scaleY\(1\)\}\}/)
+  assert.match(motionCss, /@keyframes draw-line\{from\{stroke-dashoffset:100\}to\{stroke-dashoffset:0\}\}/)
+  assert.match(motionCss, /@keyframes pop-dot\{from\{transform:scale\(0\);opacity:0\}to\{transform:scale\(1\);opacity:1\}\}/)
+  // 5. Settings tab switch, template preview switch, and sidebar tree expand animations
+  assert.match(settingsTs, /if \(switching\) animateUI\(inner,/)
+  assert.match(templatesTs, /if\(renderedId&&renderedId!==tpl\.id\)\{[\s\S]*animateUI\(previewEl,/)
+  assert.match(navTs, /if\(arrowSvg\)animateUI\(arrowSvg,/)
+  assert.match(navTs, /data-parent-id/)
+})

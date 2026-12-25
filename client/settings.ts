@@ -1,6 +1,6 @@
 import { S, exportAll, page, showHistory } from '../public/state.js'
 import { workspaceName } from '../public/model.js'
-import { motionPreference } from '../public/motion.js'
+import { animateUI, motionPreference } from '../public/motion.js'
 import {
   $,
   append,
@@ -940,9 +940,10 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
 
   const headingEl = h('h2', '', '')
   const subtitleEl = h('p', '', '')
+  const headCopy = div('bl-settings-head-copy', headingEl, subtitleEl)
   const head = div(
     'bl-settings-head',
-    div('bl-settings-head-copy', headingEl, subtitleEl),
+    headCopy,
     ib('x', '关闭', closeModal),
   )
   const inner = div('bl-settings-inner')
@@ -1073,14 +1074,17 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
     return memberPanel(tab, await infoRead(fresh), {}, undefined, () => refresh(true))
   }
 
+  let renderedTab: SettingsTab | null = null
   async function show(tab: SettingsTab, fresh = false) {
     if (closed) return
+    const switching = renderedTab !== null && renderedTab !== tab
     currentTab = tab
     lastSettingsTab = tab
     const current = ++revision
     const entry = entries.find((e) => e.id === tab) || entries[0]
     headingEl.textContent = entry.isProfile ? '账号与个人资料' : entry.title
     subtitleEl.textContent = entry.subtitle
+    if (switching) animateUI(headCopy, [{ opacity: 0.5, translate: '0 3px' }, { opacity: 1, translate: '0 0' }], 150)
     dialog.setAttribute('aria-label', '设置 · ' + entry.title)
     drawNav()
     foot.hidden = true
@@ -1091,9 +1095,8 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
       if (!closed && currentTab === tab) await show(tab, force)
     }
 
-    if (!fresh) inner.replaceChildren()
     const loading = setTimeout(() => {
-      if (!closed && current === revision && !inner.childElementCount) {
+      if (!closed && current === revision) {
         inner.replaceChildren(sub('正在加载…'))
       }
     }, 120)
@@ -1104,6 +1107,8 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
       if (closed || current !== revision) return
       inner.replaceChildren()
       append(inner, panel.content)
+      if (switching) animateUI(inner, [{ opacity: 0.48, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], 175)
+      renderedTab = tab
       if (panel.footer) {
         append(foot, panel.footer)
         foot.hidden = !foot.childElementCount

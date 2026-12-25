@@ -535,7 +535,11 @@ function chart(ctx) {
     return String(k);
   };
   const show = (idx, t) => pop(t, [label(stringifyLabel(groups[idx][0])), ...groups[idx][1].slice(0, 100).map((p) => item(pageIcon(p), title(p), () => ctx.open(p)))], { width: 280 });
-  const legend = div("chart-legend", groups.map(([key], i) => btn(null, [h("span", { class: "dot", style: { background: palette[i] } }), groupLabel(ctx, prop, key), grow(), span("val", formatNumber(values[i], data))], (e, t) => show(i, t), "legend-item")));
+  const legend = div("chart-legend", groups.map(([key], i) => {
+    const it = btn(null, [h("span", { class: "dot", style: { background: palette[i] } }), groupLabel(ctx, prop, key), grow(), span("val", formatNumber(values[i], data))], (e, t) => show(i, t), "legend-item");
+    it.style.setProperty("--i", String(Math.min(i, 10)));
+    return it;
+  }));
   if (v.chart === "donut") {
     const disk = div("donut", div("donut-core", span("donut-num", formatNumber(values.reduce((a, b) => a + (Number(b) || 0), 0), data)), span("muted", L("\u5408\u8BA1", "Total"))));
     let offset = 0;
@@ -564,9 +568,9 @@ function chart(ctx) {
       make("text", { x: 36, y: 16 + 46 * i, "text-anchor": "end", fill: "currentColor", "font-size": 11 }).textContent = String(Math.round(val * 100) / 100);
     }
     const points = nums.map((n, i) => [50 + 548 * i / Math.max(nums.length - 1, 1), 12 + (hi - n) / (hi - lo) * 184]);
-    make("polyline", { points: points.map((p) => p.join(",")).join(" "), fill: "none", stroke: "var(--blue-txt)", "stroke-width": "2.3" });
+    make("polyline", { class: "line-path", pathLength: "100", points: points.map((p) => p.join(",")).join(" "), fill: "none", stroke: "var(--blue-txt)", "stroke-width": "2.3" });
     points.forEach(([cx, cy], i) => {
-      const dot = make("circle", { cx, cy, r: 5, fill: palette[i], stroke: "var(--bg)", "stroke-width": 1.5, cursor: "pointer" });
+      const dot = make("circle", { class: "line-dot", style: "--i:" + Math.min(i, 12), cx, cy, r: 5, fill: palette[i], stroke: "var(--bg)", "stroke-width": 1.5, cursor: "pointer" });
       dot.onclick = () => show(i, dot);
       const tipEl = document.createElementNS(svg.namespaceURI, "title");
       tipEl.textContent = stringifyLabel(groups[i][0]) + " \xB7 " + values[i];
@@ -574,13 +578,21 @@ function chart(ctx) {
     });
     panel.append(svg, legend);
   } else if (v.chart === "column") {
-    panel.append(div("column-chart", groups.map(([key], i) => btn(null, [
-      span("col-val", formatNumber(values[i], data)),
-      div("col-space", h("div", { class: "col-fill", style: { height: Math.max(2, Math.abs(Number(values[i]) || 0) / max * 100) + "%", background: palette[i] } })),
-      div("col-name", groupLabel(ctx, prop, key))
-    ], (e, t) => show(i, t), "col-item"))));
+    panel.append(div("column-chart", groups.map(([key], i) => {
+      const it = btn(null, [
+        span("col-val", formatNumber(values[i], data)),
+        div("col-space", h("div", { class: "col-fill", style: { height: Math.max(2, Math.abs(Number(values[i]) || 0) / max * 100) + "%", background: palette[i] } })),
+        div("col-name", groupLabel(ctx, prop, key))
+      ], (e, t) => show(i, t), "col-item");
+      it.style.setProperty("--i", String(Math.min(i, 10)));
+      return it;
+    })));
   } else {
-    panel.append(div("bar-chart", groups.map(([key], i) => btn(null, [div("bar-name", groupLabel(ctx, prop, key)), div("bar-space", h("div", { class: "bar-fill", style: { width: Math.abs(Number(values[i]) || 0) / max * 100 + "%", background: palette[i] } })), span("bar-value", formatNumber(values[i], data))], (e, t) => show(i, t), "bar-item"))));
+    panel.append(div("bar-chart", groups.map(([key], i) => {
+      const it = btn(null, [div("bar-name", groupLabel(ctx, prop, key)), div("bar-space", h("div", { class: "bar-fill", style: { width: Math.abs(Number(values[i]) || 0) / max * 100 + "%", background: palette[i] } })), span("bar-value", formatNumber(values[i], data))], (e, t) => show(i, t), "bar-item");
+      it.style.setProperty("--i", String(Math.min(i, 10)));
+      return it;
+    })));
   }
   return panel;
 }

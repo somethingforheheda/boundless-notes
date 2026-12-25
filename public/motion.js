@@ -239,8 +239,9 @@ function menuIn(box, rect) {
   const dx = left <= 0 ? -7 : left >= w ? 7 : 0, dy = top <= 0 ? -7 : top >= h ? 7 : 0;
   box.style.transformOrigin = sheet ? "50% 100%" : left + "px " + top + "px";
   box.style.setProperty("--menu-exit", "translate(" + dx + "px," + dy + "px) scale(.968)");
-  const start = sheet ? "translateY(58%)" : "translate(" + dx + "px," + dy + "px) scale(.953)";
-  animateUI(box, [{ opacity: 0, transform: start }, { opacity: 1, transform: "none" }], sheet ? 305 : 222, "cubic-bezier(.2,.82,.24,1)");
+  const start = sheet ? "translateY(58%)" : "translate(" + dx + "px," + dy + "px) scale(.958)";
+  const frames = sheet ? [{ transform: start }, { transform: "none" }] : [{ opacity: 0, transform: start }, { opacity: 1, offset: 0.36 }, { opacity: 1, transform: "none" }];
+  animateUI(box, frames, sheet ? 295 : 195, "cubic-bezier(.2,.84,.24,1)");
 }
 function retire(root, kind) {
   const el = root.firstElementChild;
@@ -258,7 +259,8 @@ function retire(root, kind) {
   const sheet = box?.classList.contains("motion-sheet");
   const pos = el.getBoundingClientRect();
   const cs = getComputedStyle(box), transform = cs.transform, opacity = getComputedStyle(el).opacity;
-  const end = sheet ? "translateY(102%)" : kind === "menu" || kind === "flyout" ? box.style.getPropertyValue("--menu-exit") || "scale(.968)" : kind === "toast" ? "translateY(6px)" : "translateY(7px) scale(.982)";
+  const bg = kind === "modal" ? getComputedStyle(el).backgroundColor : "";
+  const end = sheet ? "translateY(102%)" : kind === "menu" || kind === "flyout" ? box.style.getPropertyValue("--menu-exit") || "scale(.968)" : kind === "toast" ? "translateY(6px)" : "translateY(7px) scale(.98)";
   el.inert = true;
   el.setAttribute("aria-hidden", "true");
   el.classList.add("leaving");
@@ -267,12 +269,18 @@ function retire(root, kind) {
   document.body.append(el);
   outgoing.set(kind, el);
   const zoom = box.returnImage?.();
-  const endTime = zoom ? 235 : sheet ? 220 : kind === "modal" ? 155 : kind === "menu" ? 155 : 120;
-  if (!box.classList.contains("lightbox")) animateUI(box, [{ transform }, { transform: end }], endTime, "cubic-bezier(.45,0,.75,.55)");
-  animateUI(el, [{ opacity }, { opacity: 0 }], endTime, "ease-in", () => {
+  const endTime = zoom ? 235 : sheet ? 220 : kind === "modal" ? 140 : kind === "menu" ? 145 : 120;
+  const cleanup = () => {
     el.remove();
     if (outgoing.get(kind) === el) outgoing.delete(kind);
-  });
+  };
+  if (kind === "modal" && !box.classList.contains("lightbox")) {
+    animateUI(box, sheet ? [{ transform }, { transform: end }] : [{ transform, opacity: 1 }, { transform: end, opacity: 0 }], endTime, "cubic-bezier(.4,0,.75,1)");
+    animateUI(el, [{ backgroundColor: bg || "rgba(0,0,0,0)" }, { backgroundColor: "rgba(0,0,0,0)" }], endTime, "ease-in", cleanup);
+    return;
+  }
+  if (!box.classList.contains("lightbox")) animateUI(box, [{ transform }, { transform: end }], endTime, "cubic-bezier(.45,0,.75,.55)");
+  animateUI(el, [{ opacity }, { opacity: 0 }], endTime, "ease-in", cleanup);
 }
 function cancelRetired(kind) {
   outgoing.get(kind)?.remove();
@@ -280,9 +288,15 @@ function cancelRetired(kind) {
 }
 function modalIn(dim, box, prior) {
   if (prior && morphSurface(box, prior, 310, true)) return;
-  animateUI(dim, [{ opacity: 0 }, { opacity: 1 }], 180);
-  if (box.classList.contains("lightbox")) return;
-  animateUI(box, [{ transform: box.classList.contains("motion-sheet") ? "translateY(65%)" : "translateY(12px) scale(.965)" }, { transform: "none" }], 270);
+  if (box.classList.contains("lightbox")) {
+    animateUI(dim, [{ opacity: 0 }, { opacity: 1 }], 180);
+    return;
+  }
+  const sheet = box.classList.contains("motion-sheet");
+  const veil = getComputedStyle(dim).backgroundColor;
+  animateUI(dim, [{ backgroundColor: "rgba(0,0,0,0)" }, { backgroundColor: veil }], 175, ease);
+  const frames = sheet ? [{ transform: "translateY(65%)" }, { transform: "none" }] : [{ opacity: 0, transform: "translateY(10px) scale(.972)" }, { opacity: 1, offset: 0.35 }, { opacity: 1, transform: "none" }];
+  animateUI(box, frames, sheet ? 260 : 220, "cubic-bezier(.2,.82,.22,1)");
 }
 function bindSheet(el, close, cls = "motion-sheet") {
   if (!matchMedia("(max-width:680px)").matches) return;
@@ -511,7 +525,8 @@ function viewAfter(previous, root) {
     if (marker.isConnected) marker.style.transform = "translateX(" + pair.x.value + "px) scaleX(" + pair.w.value / 100 + ")";
   }
   if (switched || root.className !== previous.layout) {
-    reveal(root.querySelector(".db-canvas"), tab.offsetLeft < previous.left ? -8 : 8, 0, 200);
+    const dx = tab.offsetLeft < previous.left ? -6 : 6;
+    animateUI(root.querySelector(".db-canvas"), [{ opacity: 0.74, translate: dx + "px 0" }, { opacity: 1, translate: "0 0" }], 175);
   } else {
     reorder(previous.rows, root, "[data-row]", "row");
     if (!previous.search) reveal(root.querySelector(".db-search"), 6, 0);
@@ -522,10 +537,23 @@ const peekDrive = spring(0, (v) => {
   if (!peekSurface) return;
   const { panel, overlay, center } = peekSurface;
   const p = Math.max(0, Math.min(1, v));
-  const distance = matchMedia("(max-width:680px)").matches ? 100 : 18;
-  overlay.style.opacity = center || distance < 100 ? String(p) : "1";
-  panel.style.transform = center ? "translateY(" + (1 - p) * 15 + "px) scale(" + (0.96 + 0.04 * p) + ")" : "translateX(" + distance * (1 - p) + "%)";
-}, 26);
+  if (center) {
+    overlay.style.opacity = "1";
+    overlay.style.backgroundColor = "color-mix(in srgb,var(--veil) " + Math.round(p * 100) + "%,transparent)";
+    panel.style.opacity = String(Math.min(1, p * 2.8));
+    panel.style.transform = "translateY(" + (1 - p) * 12 + "px) scale(" + (0.968 + 0.032 * p) + ")";
+  } else {
+    overlay.style.opacity = "1";
+    panel.style.opacity = "";
+    panel.style.transform = "translateX(" + 100 * (1 - p) + "%)";
+  }
+}, 29);
+function resetPeekStyle(panel, overlay) {
+  panel.style.transform = "";
+  panel.style.opacity = "";
+  overlay.style.opacity = "";
+  overlay.style.backgroundColor = "";
+}
 function peekIn(overlay, center, id, close, before) {
   const panel = overlay.querySelector(".peek-panel");
   const prior = peekSurface;
@@ -535,12 +563,15 @@ function peekIn(overlay, center, id, close, before) {
   peekSurface = { panel, overlay, center, id, rect: panel.getBoundingClientRect() };
   if (first || peekDrive.value !== 1) {
     const v = Math.max(0, Math.min(1, peekDrive.value));
-    overlay.style.opacity = String(v);
-    if (!center) panel.style.transform = "translateX(" + (1 - v) * (matchMedia("(max-width:680px)").matches ? 100 : 18) + "%)";
-    peekDrive.to(1, () => {
-      panel.style.transform = "";
-      overlay.style.opacity = "";
-    });
+    overlay.style.opacity = "1";
+    if (center) {
+      overlay.style.backgroundColor = "color-mix(in srgb,var(--veil) " + Math.round(v * 100) + "%,transparent)";
+      panel.style.opacity = String(Math.min(1, v * 2.8));
+      panel.style.transform = "translateY(" + (1 - v) * 12 + "px) scale(" + (0.968 + 0.032 * v) + ")";
+    } else {
+      panel.style.transform = "translateX(" + 100 * (1 - v) + "%)";
+    }
+    peekDrive.to(1, () => resetPeekStyle(panel, overlay));
   } else if (swap) {
     morphSurface(panel, before, 385);
     const veil = getComputedStyle(overlay).getPropertyValue("--veil");
@@ -556,10 +587,7 @@ function peekIn(overlay, center, id, close, before) {
     if (moving()) peekDrive.set(1 - Math.min(1, Math.max(0, dx / width)), -Math.max(-4, Math.min(4, speed * 1e3 / width)));
     if (!final) return;
     if (final === "end" && (dx > width * 0.32 || dx > 32 && speed > 0.48)) close();
-    else peekDrive.to(1, () => {
-      panel.style.transform = "";
-      overlay.style.opacity = "";
-    });
+    else peekDrive.to(1, () => resetPeekStyle(panel, overlay));
   });
 }
 function peekOut(root, instant = false) {
