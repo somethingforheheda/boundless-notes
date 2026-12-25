@@ -155,8 +155,17 @@
   :root:not([data-still]) .view-tab.active{transition:color 130ms,scale 220ms var(--settle)}
   .db-grid .row-name,.table-cell-title,.simple-edit,.crumb .truncate{transition:color .14s}
   .block .toggle-marker svg,.nav-btn svg,.view-tab svg{transition:color .15s}
-  .new-split{transition:box-shadow .17s}
+  .new-split{transition:box-shadow 170ms var(--settle),scale 220ms var(--release)}
+  .new-split:hover{box-shadow:0 2px 9px color-mix(in srgb,var(--blue) 34%,transparent),inset 0 1px 0 #ffffff24}
+  .new-split button{--press:1}
+  .new-split:has(button:not(:disabled):active){scale:.97;box-shadow:0 0 0 transparent;transition:scale 65ms ease-out,box-shadow 65ms ease-out}
   .new-split:focus-within{box-shadow:0 0 0 3px var(--focus)}
+  .view-tab>.ic{transition:transform 165ms var(--settle),color 120ms ease}
+  .view-tab:not(:disabled):hover>.ic{transform:scale(1.07)}
+  .add-view,.db-name-more{transition:opacity 150ms ease,translate 165ms var(--settle),background-color 115ms ease,color 120ms ease,scale 220ms var(--release)}
+  .database:not(:hover) .add-view:not(:focus):not([aria-expanded=true]):not(.view-tab:only-of-type+.add-view){translate:-4px 0}
+  .db-title-row:not(:hover) .db-name-more:not(:focus):not([aria-expanded=true]){translate:-4px 0}
+  .filter-chip.filter-rule{animation:motion-rise 155ms var(--settle)}
   .format-bar,.block-toolbar{animation:motion-rise .15s var(--settle)}
 }
 

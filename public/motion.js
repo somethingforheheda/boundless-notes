@@ -530,7 +530,13 @@ function viewAfter(previous, root) {
       reveal(root.querySelector(".db-canvas"), 0, 5, 210);
     } else {
       reorder(previous.rows, root, "[data-row]", "row");
-      if (!previous.search) reveal(root.querySelector(".db-search"), 6, 0);
+      if (!previous.search) {
+        const sb = root.querySelector(".db-search");
+        if (sb) {
+          sb.style.transformOrigin = "right center";
+          animateUI(sb, [{ opacity: 0.25, transform: "scaleX(.68) translateX(10px)" }, { opacity: 1, offset: 0.4 }, { opacity: 1, transform: "none" }], 195);
+        }
+      }
     }
     return;
   }
@@ -574,7 +580,13 @@ function viewAfter(previous, root) {
     animateUI(root.querySelector(".db-canvas"), [{ opacity: 0.74, translate: dx + "px 0" }, { opacity: 1, translate: "0 0" }], 175);
   } else {
     reorder(previous.rows, root, "[data-row]", "row");
-    if (!previous.search) reveal(root.querySelector(".db-search"), 6, 0);
+    if (!previous.search) {
+      const sb = root.querySelector(".db-search");
+      if (sb) {
+        sb.style.transformOrigin = "right center";
+        animateUI(sb, [{ opacity: 0.25, transform: "scaleX(.68) translateX(10px)" }, { opacity: 1, offset: 0.4 }, { opacity: 1, transform: "none" }], 195);
+      }
+    }
   }
 }
 let peekSurface = null;
