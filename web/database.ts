@@ -1318,7 +1318,7 @@ class VirtualTableController{
     }
   }
 
-  buildSummaryCell(c: any, x: any, rows: any, metrics?: any){
+  buildSummaryCell(c: any, x: any, rows: any, mode: any){
     const ctx=this.ctx
     const lbl=aggLabel(mode)
     let val=null,deferred=false
@@ -1627,10 +1627,12 @@ class VirtualTableController{
       if(entry.item.kind!=='summary'||!entry.colMap)continue
       for(const x of changedColIndices){
         const c=ctx.cols[x]
-        if(!ctx.v.calc?.[c.id])continue
+        const mode=ctx.v.calc?.[c.id]
+        if(!mode)continue
         const oldNode=entry.colMap.get(x)
         if(!oldNode)continue
-        const fresh=this.buildSummaryCell(c,x,entry.item.rows)
+        const fresh=this.buildSummaryCell(c,x,entry.item.rows,mode)
+        positionColumnElement(fresh,this.metrics,x)
         oldNode.replaceWith(fresh)
         entry.colMap.set(x,fresh)
       }

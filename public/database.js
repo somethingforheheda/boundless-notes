@@ -1417,14 +1417,14 @@ class VirtualTableController {
     for (const x of visible) {
       if (colMap.has(x)) continue;
       const c = ctx.cols[x];
-      const mode2 = ctx.v.calc?.[c.id];
-      const node = mode2 ? this.buildSummaryCell(c, x, item2.rows, mode2) : div("db-vcell");
+      const mode = ctx.v.calc?.[c.id];
+      const node = mode ? this.buildSummaryCell(c, x, item2.rows, mode) : div("db-vcell");
       positionColumnElement(node, metrics, x);
       colMap.set(x, node);
       el.append(node);
     }
   }
-  buildSummaryCell(c, x, rows, metrics) {
+  buildSummaryCell(c, x, rows, mode) {
     const ctx = this.ctx;
     const lbl = aggLabel(mode);
     let val = null, deferred = false;
@@ -1445,7 +1445,7 @@ class VirtualTableController {
     if (deferred) this.scheduleSummaryCalc(valEl, c, mode, rows);
     return el;
   }
-  scheduleSummaryCalc(valEl, c, mode2, rows) {
+  scheduleSummaryCalc(valEl, c, mode, rows) {
     const token = this.summaryToken, db = this.ctx.db, doc = S.doc;
     const vals = new Array(rows.length);
     let cursor = 0;
@@ -1464,11 +1464,11 @@ class VirtualTableController {
         this.summaryFrames.add(fid2);
         return;
       }
-      const res = calculate(vals, mode2);
-      setCachedColumnAggregate(db, rows, c, mode2, res);
+      const res = calculate(vals, mode);
+      setCachedColumnAggregate(db, rows, c, mode, res);
       if (!this.destroyed && this.summaryToken === token && valEl.isConnected) {
-        valEl.textContent = typeof res === "number" ? formatNumber(res, ["sum", "avg", "median", "min", "max", "range"].includes(mode2) ? c : null) : String(res);
-        valEl.parentElement.setAttribute("aria-label", c.name + " \xB7 " + aggLabel(mode2) + " " + valEl.textContent);
+        valEl.textContent = typeof res === "number" ? formatNumber(res, ["sum", "avg", "median", "min", "max", "range"].includes(mode) ? c : null) : String(res);
+        valEl.parentElement.setAttribute("aria-label", c.name + " \xB7 " + aggLabel(mode) + " " + valEl.textContent);
       }
     };
     const fid = requestAnimationFrame(() => {
@@ -1728,10 +1728,12 @@ class VirtualTableController {
       if (entry.item.kind !== "summary" || !entry.colMap) continue;
       for (const x of changedColIndices) {
         const c = ctx.cols[x];
-        if (!ctx.v.calc?.[c.id]) continue;
+        const mode = ctx.v.calc?.[c.id];
+        if (!mode) continue;
         const oldNode = entry.colMap.get(x);
         if (!oldNode) continue;
-        const fresh = this.buildSummaryCell(c, x, entry.item.rows);
+        const fresh = this.buildSummaryCell(c, x, entry.item.rows, mode);
+        positionColumnElement(fresh, this.metrics, x);
         oldNode.replaceWith(fresh);
         entry.colMap.set(x, fresh);
       }

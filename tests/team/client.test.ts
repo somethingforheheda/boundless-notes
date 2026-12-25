@@ -1408,3 +1408,11 @@ test('Iter 8 (Wave 15): previewModel handles flat add_property & filters unknown
   assert.match(assistantTs, /yes\|no\|是\|否\|完成\|已完成/)
   assert.match(assistantTs, /公式语法校验未通过/)
 })
+
+test('Hotfix: VirtualTableController.buildSummaryCell accepts mode parameter and tsconfig.web.json enforces moduleDetection', async () => {
+  const { readFileSync } = await import('node:fs')
+  const dbTs = readFileSync('web/database.ts', 'utf8')
+  assert.match(dbTs, /buildSummaryCell\(c: any, x: any, rows: any, mode: any\)/)
+  const webCfg = JSON.parse(readFileSync('tsconfig.web.json', 'utf8'))
+  assert.equal(webCfg.compilerOptions.moduleDetection, 'force')
+})
