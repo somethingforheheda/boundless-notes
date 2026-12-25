@@ -229,6 +229,8 @@ textarea.input{resize:vertical}
 .search-results{overflow:auto;flex:1;max-height:56vh;min-height:176px;padding:0 8px 10px}
 .search-item{height:54px;padding:0 10px;gap:10px}.search-item .result-name{font-weight:530;line-height:1.5}
 .result-sub{color:var(--muted);font-size:12px;line-height:1.6}
+.search-hit{background:var(--focus);color:var(--fg);border-radius:3px;padding:0 2px;font-weight:600}
+.search-create{margin-top:4px;border-top:1px solid var(--border)}
 .search-footer{border-top:1px solid var(--border2);font-size:12px;color:var(--hint)}
 .peek-overlay{position:fixed;inset:0;z-index:25;display:flex;justify-content:flex-end}
 .peek-overlay.center{align-items:center;justify-content:center;background:var(--veil)}

@@ -26,9 +26,9 @@ import { uid, workspaceName } from '../public/model.js'
 import { send, config, workspaceBase, type Page, type Person, type Block, type Data } from './net'
 import { avatar, tone, sub, labels, button, box, hide, clean } from './widgets'
 import { share, members, historyPage } from './members'
-import { openSettings, workspaceGlyph, workspaceSwitcherMenu } from './settings'
-import { comments, reminder, refresh, counts, paintQuotes } from './social'
-import { sidebar, pinViewItem, refreshSidebar } from './sidebar'
+import { openSettings, workspaceGlyph, workspaceSwitcherMenu, createWorkspaceDialog } from './settings'
+import { comments, reminder, refresh, counts, paintQuotes, inbox } from './social'
+import { sidebar, pinViewItem, refreshSidebar, customizeSidebar } from './sidebar'
 import { assistant } from './assistant'
 import { cfg } from './ai-config'
 import { label } from '../public/ui.js'
@@ -145,6 +145,15 @@ class Team extends Sync {
   }
   workspaceMenu(target: HTMLElement) {
     return workspaceSwitcherMenu(target)
+  }
+  createWorkspace() {
+    return createWorkspaceDialog()
+  }
+  openInbox() {
+    return inbox()
+  }
+  customizeSidebar() {
+    return customizeSidebar()
   }
   workspaceLogo() {
     return workspaceGlyph(this.info?.workspace, true)
@@ -491,10 +500,14 @@ class Team extends Sync {
       t,
       [
         item('link', '复制链接', () => copyText(pageURL(p))),
+        item('code', '复制页面内容', () => S.copyMarkdown(p), 'Markdown'),
+        item('download', '导出页面', () => S.export(p)),
+        item('monitor', '打印或另存为 PDF', () => window.print()),
+        line(),
         this.public ? item('person', '用我的账号打开', () => this.openAsAccount(p)) : null,
         item('comment', '查看讨论', () => comments(p)),
         this.public ? item('pen', '设置访客昵称', () => this.nickname()) : this.pageItems(p, false),
-        item('monitor', '切换明暗外观', () => {
+        item('sun', '切换明暗外观', () => {
           pref.theme = pref.theme === 'dark' ? 'light' : 'dark'
           preferences()
         }),

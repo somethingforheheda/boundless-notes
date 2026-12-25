@@ -318,13 +318,23 @@ function generalPanel(refresh: TabRefresh): TabPanel {
     maxlength: 65,
     readOnly: !canEdit,
   })
+  const syncWorkspaceMeta = async (updated?: { name?: string; icon?: string }) => {
+    const me = await send<Data>('me')
+    Object.assign(t.info, me)
+    const nextName = updated?.name ?? t.info.workspace?.name
+    if (nextName) {
+      S.doc.name = nextName
+      if (S.base) S.base.name = nextName
+    }
+    await t.refresh()
+    S.render('nav')
+  }
   const saveName = action('保存', async () => {
     const cleanName = nameInput.value.trim()
     if (!cleanName) throw Error('请输入工作空间名称')
     await clean()
-    const updated = await send('workspace-update', { name: cleanName })
-    S.doc.name = updated.name
-    await t.sync()
+    const updated = await send<{ name?: string }>('workspace-update', { name: cleanName })
+    await syncWorkspaceMeta(updated)
     toast('已更新工作空间名称')
     await refresh(true)
   })
@@ -337,8 +347,8 @@ function generalPanel(refresh: TabRefresh): TabPanel {
             S.emojiPicker(el, async (emoji: string) => {
               try {
                 await clean()
-                await send('workspace-update', { icon: emoji })
-                await t.sync()
+                const updated = await send<{ icon?: string }>('workspace-update', { icon: emoji })
+                await syncWorkspaceMeta(updated)
                 toast('已更新工作空间图标')
                 await refresh(true)
               } catch (e) {
@@ -351,8 +361,8 @@ function generalPanel(refresh: TabRefresh): TabPanel {
         ws.icon
           ? quiet('恢复默认', async () => {
               await clean()
-              await send('workspace-update', { icon: '' })
-              await t.sync()
+              const updated = await send<{ icon?: string }>('workspace-update', { icon: '' })
+              await syncWorkspaceMeta(updated)
               toast('已恢复默认图标')
               await refresh(true)
             })
@@ -368,7 +378,7 @@ function generalPanel(refresh: TabRefresh): TabPanel {
         canEdit ? '最多 65 个字符，会同步显示在侧边栏和工作空间切换菜单中。' : '仅工作空间管理员可更改名称。',
         canEdit ? [nameInput, saveName] : span('bl-sub', ws.name),
       ),
-      setRow('图标', '选择一个表情符号作为工作空间图标，显示在侧边栏左下角和切换列表中。', iconControls),
+      setRow('图标', '选择一个表情符号作为工作空间图标，显示在侧边栏左上角和切换列表中。', iconControls),
       setRow(
         '工作空间类型',
         ws.isPrimary
@@ -643,7 +653,7 @@ function publicPagesPanel(data: Data, refresh: TabRefresh): TabPanel {
                     '持有原公开链接的访客将无法再用它访问此页。',
                     async () => {
                       await send('link', { page: item.page, role: 0 })
-                      await S.team.sync()
+                      await S.team.refresh()
                       toast('已停止公开')
                       await refresh(true)
                     },

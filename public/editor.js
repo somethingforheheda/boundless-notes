@@ -1,7 +1,7 @@
 // Auto-generated from web/editor.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, typing, title, editing, locationFor, pageURL} from './state.js'
 import {workspaceName, newPage, block, pages, ancestors, trashed, copyPage, newView, createDB, col, layouts, sourceBlock, dayKey, uid, clone, clamp, safeURL, colors} from './model.js'
-import {$, $$, h, div, span, grow, append, btn, ib, icon, input, toggle, label, item, line, note, checkbox, pageIcon, pop, submenu, closeFlyout, hasPop, dismiss, pos, modal, modalHead, closeModal, promptText, copyText, tip, L, pref, stop, prettyTime} from './ui.js'
+import {$, $$, h, div, span, grow, append, btn, ib, icon, input, toggle, label, item, line, note, checkbox, pageIcon, pop, submenu, closeFlyout, hasPop, dismiss, pos, modal, modalHead, closeModal, promptText, copyText, tip, L, pref, preferences, stop, prettyTime} from './ui.js'
 import {cleanHTML, fillRich, plain, textHTML, saveRange, restoreRange, insertRich, wrapRange, splitAt, caret, offsetOf, parseMarkdown, colorList, linkPrompt, setupRich} from './rich.js'
 import {simpleTable, simpleData} from './simple.js'
 import {parseDelimited} from './model.js'
@@ -310,12 +310,18 @@ function insertKind(p, b, type, opts = {}) {
   if (type === "linked") return linkDatabase(p, b, opts);
   if (type === "link") return S.pickPage(L("\u94FE\u63A5\u5230\u9875\u9762", "Link to page"), (target) => putBlock(p, b, block("link", "", { page: target.id }), opts), (dest) => dest.id !== p.id);
   if (type === "page") {
+    if (S.team && !S.team.canNew(p)) return;
     const child = newPage("", p.id);
+    if (pref.defaultFull) child.full = true;
+    if (pref.defaultSmall) child.small = true;
     change(title(p), () => {
       S.doc.pages[child.id] = child;
       const i = p.blocks.indexOf(b), replace = opts.replace || !opts.below && b.type === "text" && !plain(b.html);
       p.blocks.splice(i + Number(!replace), Number(replace), block("page", "", { page: child.id }));
-      if (!pref.open.includes(p.id)) pref.open.push(p.id);
+      if (!pref.open.includes(p.id)) {
+        pref.open.push(p.id);
+        preferences();
+      }
     }, false, p);
     S.navigate(child, { focus: true });
     return;
@@ -465,18 +471,18 @@ function editInput(e, p, b, el) {
   }
   if (slash) dismiss();
   if (at === text.length && b.type === "text" && ["---", "```"].includes(text)) {
-    e.preventDefault();
+    e?.preventDefault?.();
     insertKind(p, b, text === "---" ? "divider" : "code", { replace: true });
     return;
   }
   if (at === text.length && e.inputType === "insertText" && /[*~`]$/.test(text) && getSelection()?.anchorNode?.nodeType === 3) {
-    const token = text.match(/(\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|`([^`\n]+)`)$/);
+    const token = text.match(/(\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|`([^`\n]+)`|(?<!\*)\*([^*\s](?:[^*\n]*[^*\s])?)\*)$/);
     if (token) {
       const r = saveRange();
       if (r && r.startOffset >= token[0].length) {
-        const tag = token[2] ? "strong" : token[3] ? "s" : "code";
+        const tag = token[2] ? "strong" : token[3] ? "s" : token[4] ? "code" : "em";
         r.setStart(r.startContainer, r.startOffset - token[0].length);
-        wrapRange(el, r, tag, {}, token[2] || token[3] || token[4]);
+        wrapRange(el, r, tag, {}, token[2] || token[3] || token[4] || token[5]);
       }
     }
   }

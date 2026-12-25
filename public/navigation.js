@@ -24,15 +24,18 @@ function favorite(p) {
   }, "nav", null);
   pulse($(S.peekId === p.id ? "#peek .favorite-action .ic" : "#bar .favorite-action .ic"), true);
 }
-function newNote(parent = null, database = false, kind = "") {
+function newNote(parent = null, database = false, kind = "", initialTitle = "") {
   if (S.team && !S.team.canNew(parent)) return;
   let p;
   change(L("\u65B0\u5EFA\u9875\u9762", "New page"), () => {
-    p = newPage("", parent?.id || null);
+    p = newPage(initialTitle, parent?.id || null);
     S.doc.pages[p.id] = p;
     if (parent) {
       parent.blocks.push(block("page", "", { page: p.id }));
-      if (!pref.open.includes(parent.id)) pref.open.push(parent.id);
+      if (!pref.open.includes(parent.id)) {
+        pref.open.push(parent.id);
+        preferences();
+      }
     }
     if (database) {
       p.database = true;
@@ -87,7 +90,7 @@ function chooseParent(p) {
 function rename(p) {
   promptText(L("\u91CD\u547D\u540D", "Rename"), p.title, (v) => change(title(p), () => {
     p.title = v.trim();
-    if (p.database) S.doc.dbs[p.blocks[0]?.db].title = p.title;
+    if (p.database && S.doc.dbs[p.blocks[0]?.db]) S.doc.dbs[p.blocks[0].db].title = p.title;
   }, true, p));
 }
 function editedTime(stamp) {
@@ -267,15 +270,16 @@ function workspaceMenu(target) {
   ], { width: 281, above: true, sheet: true });
 }
 function sidebarMore(target) {
+  const canCreate = !S.team || !!S.team.info?.canCreate;
   pop(target, [
     item("library", L("\u9875\u9762\u5E93", "Library"), () => search("", { library: true })),
     item("book", L("\u6A21\u677F\u4E2D\u5FC3", "Templates"), () => S.templates?.()),
-    item("table", L("\u65B0\u5EFA\u6570\u636E\u5E93", "New database"), () => newNote(null, true)),
-    item("upload", L("\u5BFC\u5165", "Import"), () => S.importFiles(page())),
+    canCreate ? item("table", L("\u65B0\u5EFA\u6570\u636E\u5E93", "New database"), () => newNote(null, true)) : null,
+    canCreate ? item("upload", L("\u5BFC\u5165", "Import"), () => S.importFiles(page())) : null,
     item("download", L("\u5BFC\u51FA\u5B8C\u6574\u5907\u4EFD", "Back up workspace"), () => exportAll().catch(fail)),
     item("code", L("AI \u5DE5\u5177\u4E0E Markdown", "AI tools & Markdown"), () => S.aiTools(editing())),
     item("history", L("\u5386\u53F2\u7248\u672C", "Version history"), showHistory),
-    item("trash", L("\u56DE\u6536\u7AD9", "Trash"), trashView)
+    canCreate ? item("trash", L("\u56DE\u6536\u7AD9", "Trash"), trashView) : null
   ], { above: true });
 }
 function shortcutHelp() {
@@ -283,6 +287,7 @@ function shortcutHelp() {
     ["\u2318 / Ctrl  K", L("\u5168\u5C40\u641C\u7D22", "Search workspace")],
     ["\u2318 / Ctrl  N", L("\u65B0\u5EFA\u9875\u9762\uFF08\u6D4F\u89C8\u5668\u53EF\u80FD\u4FDD\u7559\u6B64\u5FEB\u6377\u952E\uFF09", "New page (browser may reserve this shortcut)")],
     ["\u2318 / Ctrl  \\", L("\u663E\u793A\u6216\u6536\u8D77\u4FA7\u680F", "Toggle sidebar")],
+    ["\u2318 / Ctrl  ,", L("\u6253\u5F00\u8BBE\u7F6E", "Open settings")],
     ["\u2318 / Ctrl  Z", L("\u64A4\u9500", "Undo")],
     ["\u2318 / Ctrl  \u21E7 Z", L("\u91CD\u505A", "Redo")],
     ["\u2318 / Ctrl  \u21E7 L", L("\u590D\u5236\u9875\u9762\u94FE\u63A5", "Copy link")],
@@ -441,18 +446,53 @@ function contents(p) {
   if (p.db) fields.push(...(S.doc.dbs[p.db]?.columns || []).map((c) => display(S.doc, p, c)));
   return fields.join(" ").replace(/\s+/g, " ");
 }
+function highlightText(source, q) {
+  if (!q) return source;
+  const text = String(source || "");
+  const lower = text.toLowerCase(), term = q.toLowerCase();
+  const idx = lower.indexOf(term);
+  if (idx < 0) return text;
+  const parts = [];
+  let pos2 = 0, found = idx;
+  while (found >= 0 && parts.length < 12) {
+    if (found > pos2) parts.push(text.slice(pos2, found));
+    parts.push(h("mark", "search-hit", text.slice(found, found + term.length)));
+    pos2 = found + term.length;
+    found = lower.indexOf(term, pos2);
+  }
+  if (pos2 < text.length) parts.push(text.slice(pos2));
+  return parts;
+}
 function search(initial = "", opts = {}) {
   const headline = opts.title || (opts.library ? L("\u9875\u9762\u5E93", "Library") : L("\u641C\u7D22", "Search"));
   const all = pages(S.doc).filter((p) => opts.allow ? opts.allow(p) : true);
-  const box = input(initial, opts.title || L("\u641C\u7D22\u9875\u9762\u548C\u5185\u5BB9\u2026", "Search pages and content\u2026"), draw, { class: "search-box", autocomplete: "off" });
+  const box = input(initial, opts.title || L("\u641C\u7D22\u9875\u9762\u3001\u5185\u5BB9\u6216\u5FEB\u6377\u64CD\u4F5C\u2026", "Search pages, content or actions\u2026"), draw, { class: "search-box", autocomplete: "off" });
   const results = div("search-results");
   const sort = select([["recent", L("\u6700\u8FD1\u8BBF\u95EE", "Recently visited"), { icon: "history", menuOnly: true }], ["edited", L("\u6700\u540E\u7F16\u8F91", "Last edited"), { icon: "clock", menuOnly: true }], ["title", L("\u6309\u540D\u79F0", "Name"), { icon: "type", menuOnly: true }]], opts.library ? "edited" : "recent", draw, "search-filter", { label: L("\u7ED3\u679C\u6392\u5E8F", "Sort results") });
   const kind = select([["all", L("\u5168\u90E8", "All")], ["notes", L("\u9875\u9762", "Pages")], ["db", L("\u542B\u6570\u636E\u5E93", "Databases")], ["row", L("\u6570\u636E\u5E93\u6761\u76EE", "Database pages")], ["fav", L("\u6536\u85CF", "Favorites")]].map(([id, name], i) => [id, name, { icon: ["grid", "page", "table", "list", "star"][i], menuOnly: true }]), opts.kind || "all", draw, "search-filter", { label: L("\u5185\u5BB9\u7C7B\u578B", "Content type") });
   const order = recent().map((p) => p.id);
   const textById = /* @__PURE__ */ new Map();
+  const canCreate = !S.team || !!S.team.info?.canCreate;
+  const quickActions = !opts.pick && !opts.library ? [
+    canCreate ? { ic: "edit", name: L("\u65B0\u5EFA\u9875\u9762", "New page"), hint: "\u2318 N", keys: "\u65B0\u5EFA \u9875\u9762 new page create add", run: () => newNote() } : null,
+    canCreate ? { ic: "table", name: L("\u65B0\u5EFA\u6570\u636E\u5E93", "New database"), hint: "", keys: "\u65B0\u5EFA \u6570\u636E\u5E93 \u8868\u683C new database table", run: () => newNote(null, true) } : null,
+    { ic: "book", name: L("\u6253\u5F00\u6A21\u677F\u4E2D\u5FC3", "Open templates"), hint: "", keys: "\u6A21\u677F \u4E2D\u5FC3 templates gallery", run: () => S.templates?.() },
+    S.team && !S.team.public ? { ic: "settings", name: L("\u6253\u5F00\u8BBE\u7F6E", "Open settings"), hint: "\u2318 ,", keys: "\u8BBE\u7F6E \u504F\u597D \u8D26\u53F7 \u6210\u5458 settings preferences", run: () => S.team.settings() } : null,
+    S.team && !S.team.public ? { ic: "inbox", name: L("\u6253\u5F00\u6536\u4EF6\u7BB1", "Open inbox"), hint: "", keys: "\u6536\u4EF6\u7BB1 \u901A\u77E5 inbox notifications", run: () => S.team.openInbox?.() } : null,
+    S.team && !S.team.public && canCreate ? { ic: "plus", name: L("\u65B0\u5EFA\u5DE5\u4F5C\u7A7A\u95F4", "New workspace"), hint: "", keys: "\u65B0\u5EFA \u5DE5\u4F5C\u7A7A\u95F4 workspace create", run: () => S.team.createWorkspace?.() } : null,
+    S.team && !S.team.public ? { ic: "panel", name: L("\u81EA\u5B9A\u4E49\u4FA7\u8FB9\u680F", "Customize sidebar"), hint: "", keys: "\u81EA\u5B9A\u4E49 \u4FA7\u8FB9\u680F sidebar customize", run: () => S.team.customizeSidebar?.() } : null,
+    { ic: pref.theme === "dark" ? "sun" : "moon", name: pref.theme === "dark" ? L("\u5207\u6362\u5230\u6D45\u8272\u5916\u89C2", "Switch to light mode") : L("\u5207\u6362\u5230\u6DF1\u8272\u5916\u89C2", "Switch to dark mode"), hint: "", keys: "\u4E3B\u9898 \u5916\u89C2 \u6DF1\u8272 \u6D45\u8272 \u6697\u9ED1 dark light theme appearance", run: () => {
+      pref.theme = pref.theme === "dark" ? "light" : "dark";
+      preferences();
+    } },
+    canCreate ? { ic: "upload", name: L("\u5BFC\u5165\u6587\u4EF6", "Import files"), hint: "", keys: "\u5BFC\u5165 import markdown csv zip ink", run: () => S.importFiles(page()) } : null,
+    page() ? { ic: "download", name: L("\u5BFC\u51FA\u5F53\u524D\u9875\u9762", "Export current page"), hint: "", keys: "\u5BFC\u51FA export markdown html pdf", run: () => S.export(page()) } : null,
+    canCreate ? { ic: "trash", name: L("\u6253\u5F00\u56DE\u6536\u7AD9", "Open trash"), hint: "", keys: "\u56DE\u6536\u7AD9 \u5220\u9664 trash deleted restore", run: () => trashView() } : null,
+    { ic: "help", name: L("\u952E\u76D8\u5FEB\u6377\u952E", "Keyboard shortcuts"), hint: "\u2318 \u21E7 /", keys: "\u5FEB\u6377\u952E \u5E2E\u52A9 shortcuts help keyboard", run: () => shortcutHelp() }
+  ].filter(Boolean) : [];
   function draw() {
     results.replaceChildren();
-    const q = box.value.trim().toLowerCase();
+    const rawQ = box.value.trim(), q = rawQ.toLowerCase();
     if (opts.root && !q) results.append(item("home", workspaceName(S.doc), () => {
       closeModal();
       opts.pick(null);
@@ -473,14 +513,17 @@ function search(initial = "", opts = {}) {
       matches.push({ p, score, detail, index: i < 0 ? 9999 : i });
     }
     matches.sort((a, b) => a.score - b.score || (sort.value === "title" ? title(a.p).localeCompare(title(b.p), "zh") : sort.value === "recent" ? a.index - b.index || b.p.updated - a.p.updated : b.p.updated - a.p.updated));
-    results.append(label(q ? L("\u641C\u7D22\u7ED3\u679C", "Results") + " \xB7 " + matches.length : sort.options[sort.selectedIndex].text));
+    const matchedActions = q && quickActions.length ? quickActions.filter((a) => (a.name + " " + a.keys).toLowerCase().includes(q)).slice(0, 5) : [];
+    if (matches.length || !matchedActions.length) {
+      results.append(label(q ? L("\u9875\u9762", "Pages") + " \xB7 " + matches.length : sort.options[sort.selectedIndex].text));
+    }
     let count = 0;
     function more() {
       for (const { p, detail } of matches.slice(count, count + 80)) {
         const trail = ancestors(S.doc, p.id).slice(0, -1).map(title).join(" / ");
         const row = item(
           pageIcon(p, 20),
-          div("grow", div("truncate result-name", title(p)), div("truncate result-sub", detail || trail || workspaceName(S.doc))),
+          div("grow", div("truncate result-name", highlightText(title(p), q)), div("truncate result-sub", detail ? highlightText(detail, q) : trail || workspaceName(S.doc))),
           () => {
             closeModal();
             if (opts.pick) opts.pick(p);
@@ -498,7 +541,22 @@ function search(initial = "", opts = {}) {
       }, "btn subtle"));
     }
     more();
-    if (!matches.length && !opts.root) results.append(div("empty-state", icon("search", 26), L("\u6CA1\u6709\u627E\u5230\u5339\u914D\u7684\u9875\u9762", "No matching pages")));
+    if (matchedActions.length) {
+      results.append(label(L("\u5FEB\u6377\u64CD\u4F5C", "Quick actions")));
+      for (const a of matchedActions) {
+        results.append(item(a.ic, highlightText(a.name, q), () => {
+          closeModal();
+          a.run();
+        }, a.hint || null, "search-action"));
+      }
+    }
+    if (!opts.pick && q && canCreate && !matches.some((m) => title(m.p).toLowerCase() === q)) {
+      results.append(item("plus", L("\u65B0\u5EFA\u9875\u9762\u300C" + rawQ + "\u300D", 'Create page "' + rawQ + '"'), () => {
+        closeModal();
+        newNote(null, false, "", rawQ);
+      }, L("\u65B0\u9875\u9762", "New"), "search-create"));
+    }
+    if (!matches.length && !matchedActions.length && !opts.root && !(q && canCreate && !opts.pick)) results.append(div("empty-state", icon("search", 26), L("\u6CA1\u6709\u627E\u5230\u5339\u914D\u7684\u9875\u9762", "No matching pages")));
     $(".item", results)?.classList.add("current");
   }
   draw();
@@ -632,7 +690,7 @@ function renderSidebar() {
     btn("trash", L("\u56DE\u6536\u7AD9", "Trash"), trashView, "nav-btn")
   );
   root.replaceChildren(...[
-    div("side-top", ib("panel", tip(L("\u6536\u8D77\u4FA7\u8FB9\u680F", "Close sidebar"), "\u2318 \\"), () => sidebarClosed(true), "", 19), S.team?.workspaceButton ? S.team.workspaceButton() : S.team?.profileButton(), grow(), custom?.inbox, ib("history", L("\u7248\u672C\u8BB0\u5F55", "Version history"), showHistory, "", 19), ib("edit", L("\u65B0\u5EFA\u9875\u9762", "New page"), () => newNote(), "", 19)),
+    div("side-top", ib("panel", tip(L("\u6536\u8D77\u4FA7\u8FB9\u680F", "Close sidebar"), "\u2318 \\"), () => sidebarClosed(true), "", 19), S.team?.workspaceButton ? S.team.workspaceButton() : S.team?.profileButton(), grow(), custom?.inbox, ib("history", L("\u7248\u672C\u8BB0\u5F55", "Version history"), showHistory, "", 19), !S.team || S.team.info?.canCreate ? ib("edit", L("\u65B0\u5EFA\u9875\u9762", "New page"), () => newNote(), "", 19) : null),
     btn(null, [L("\u641C\u7D22", "Search"), grow(), h("kbd", "", "\u2318K")], () => search(), "side-search"),
     custom?.tabs || div(
       "side-mode",
@@ -673,7 +731,7 @@ function renderBar() {
     if (i) crumbs.append(span("sep", "/"));
     if (i === trail.length - 2 && i > 1) crumbs.append(ib("more", L("\u4E0A\u7EA7\u9875\u9762", "Ancestors"), (e, b) => pop(b, trail.slice(1, -2).map((a) => item(pageIcon(a), title(a), () => S.navigate(a)))))), crumbs.append(span("sep", "/"));
     crumbs.append(btn(pageIcon(x, 16), title(x), () => {
-      if (i === trail.length - 1 && !x.locked && !S.expanded) rename(x);
+      if (i === trail.length - 1 && !x.locked && !S.expanded && (!S.team || S.team.canEdit(x))) rename(x);
       else S.navigate(x);
     }, "btn crumb"));
   });

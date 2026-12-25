@@ -1,7 +1,7 @@
 // Auto-generated from web/templates.ts by ops/web-build.ts. Do not edit directly.
 import {S, change, title} from './state.js'
 import {newPage, block, createDB, col, newView, row, setCell, dayKey, plusDays} from './model.js'
-import {div, span, h, btn, icon, input, modal, modalHead, closeModal, toast, L, grow} from './ui.js'
+import {div, span, h, btn, icon, input, modal, modalHead, closeModal, toast, L, grow, pref} from './ui.js'
 const TEMPLATES = [
   {
     id: "daily",
@@ -254,7 +254,11 @@ const TEMPLATES = [
 function applyTemplate(doc, targetPage, tplId) {
   const tpl = TEMPLATES.find((t) => t.id === tplId) || TEMPLATES[0];
   const page = targetPage || newPage("");
-  if (!targetPage) doc.pages[page.id] = page;
+  if (!targetPage) {
+    if (pref.defaultFull) page.full = true;
+    if (pref.defaultSmall) page.small = true;
+    doc.pages[page.id] = page;
+  }
   tpl.build(doc, page);
   page.updated = Date.now();
   return page;
@@ -262,7 +266,7 @@ function applyTemplate(doc, targetPage, tplId) {
 function templateGallery(targetPage = null) {
   const categories = ["\u5168\u90E8", ...new Set(TEMPLATES.map((t) => t.category))];
   const catEn = Object.fromEntries(TEMPLATES.map((t) => [t.category, t.categoryEn]));
-  const canCreateNew = !S.team || S.team.canNew(null);
+  const canCreateNew = !S.team || !!S.team.info?.canCreate;
   const canEditTarget = !targetPage || !S.team || S.team.canEdit(targetPage);
   let activeCat = "\u5168\u90E8";
   let activeId = TEMPLATES[0].id;

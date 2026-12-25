@@ -585,7 +585,7 @@ function layoutOptions(ctx) {
     const props = db.columns.filter((c) => c.type === "date");
     options.push(
       field(L("\u65E5\u671F\u5C5E\u6027", "Show by"), select(props.map((c) => [c.id, c.name, { icon: "calendar" }]), v.date || props[0]?.id, (id) => save("date", id))),
-      toggle(L("\u5468\u65E5\u4E3A\u4E00\u5468\u5F00\u59CB", "Start week on Sunday"), v.sunday, (x) => save("sunday", x))
+      toggle(L("\u5468\u65E5\u4E3A\u4E00\u5468\u5F00\u59CB", "Start week on Sunday"), v.sunday ?? pref.weekStart === 0, (x) => save("sunday", x))
     );
   }
   if (v.layout === "chart") {

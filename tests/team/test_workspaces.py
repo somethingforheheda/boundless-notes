@@ -231,3 +231,37 @@ def test_purge_trashed_database_with_teammate_rows(server):
     )
     assert db_id not in res["doc"]["dbs"]
     assert row_id not in res["doc"]["pages"]
+
+
+def test_workspace_update_bumps_access_and_deleted_workspace_returns_html_404_and_clears_cookie(tmp_path):
+    """Updating workspace metadata bumps access; deleting clears child cookie and renders HTML 404 on visit."""
+    site = Site(tmp_path / "team", origin="http://testserver", lab=True)
+    app = app_for(site)
+    owner = TestClient(app, base_url="http://testserver")
+    _setup_owner(owner)
+
+    created = _api(owner, "workspace-create", {"name": "待删空间", "icon": "🧪"}).json()
+    wid = created["id"]
+    prefix = f"/w/{wid}"
+
+    before = _api(owner, "sync", prefix=prefix).json()
+    p_before = _api(owner, "sync").json()
+    upd = _api(owner, "workspace-update", {"name": "改名空间", "icon": "✨"}, prefix=prefix)
+    assert upd.status_code == 200
+    after = _api(owner, "sync", prefix=prefix).json()
+    p_after = _api(owner, "sync").json()
+    assert after["access"] > before["access"]
+    assert p_after["access"] > p_before["access"]
+    assert after["workspace"]["name"] == "改名空间"
+    assert after["workspace"]["icon"] == "✨"
+
+    del_resp = _api(owner, "workspace-delete", {"confirm": "改名空间"}, prefix=prefix)
+    assert del_resp.status_code == 200
+    set_cookie = del_resp.headers.get("set-cookie", "")
+    assert f"/w/{wid}" in set_cookie and ("Max-Age=0" in set_cookie or "max-age=0" in set_cookie.lower())
+
+    page_resp = owner.get(f"{prefix}/")
+    assert page_resp.status_code == 404
+    assert "text/html" in page_resp.headers.get("content-type", "")
+    assert "返回默认工作空间" in page_resp.text
+    assert 'href="/"' in page_resp.text

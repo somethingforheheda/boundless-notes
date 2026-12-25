@@ -427,6 +427,8 @@ async function newTeamPage(space: Space) {
   try {
     await clean()
     const p = newPage('')
+    if (pref.defaultFull) p.full = true
+    if (pref.defaultSmall) p.small = true
     change('新建团队页面', () => (S.doc.pages[p.id] = p), false, null)
     await clean()
     await write('move-space', { page: p.id, space: space.id })

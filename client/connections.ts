@@ -68,7 +68,7 @@ function scopeForm(items: Data[], previous?: Data) {
           count.textContent = '已选 ' + selected.size + ' 项'
         })
         el.append(
-          icon(db ? 'table' : 'file', 16),
+          icon(db ? 'table' : 'page', 16),
           span('truncate', x.title),
           span('mc-meta', db ? '数据库' : '页面'),
         )

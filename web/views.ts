@@ -457,7 +457,7 @@ function layoutOptions(ctx){
   if(['calendar','timeline'].includes(v.layout)){
     const props=db.columns.filter(c=>c.type==='date')
     options.push(field(L('日期属性','Show by'),select(props.map(c=>[c.id,c.name,{icon:'calendar'}]),v.date||props[0]?.id,id=>save('date',id))),
-      toggle(L('周日为一周开始','Start week on Sunday'),v.sunday,x=>save('sunday',x)))
+      toggle(L('周日为一周开始','Start week on Sunday'),v.sunday??(pref.weekStart===0),x=>save('sunday',x)))
   }
   if(v.layout==='chart'){
     options.push(field(L('图表类型','Chart type'),select([['bar',L('柱状图','Bar')],['donut',L('环形图','Donut')],['line',L('折线图','Line')]],v.chart||'bar',x=>save('chart',x))),

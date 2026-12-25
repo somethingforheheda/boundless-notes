@@ -1062,10 +1062,37 @@ const commands = [
   ['meeting', 'AI 会议速记'],
   ['build', '用 AI 创建数据库'],
 ]
+const mathCommands = [['equation', '行内公式', 'formula latex math 数学 公式']]
 const matching = (q: string) =>
   commands.filter((c) => !q || c.join(' ').toLowerCase().includes(q.trim().toLowerCase()))
-export const matchSlash = (q: string) => !!matching(q).length
+const matchingMath = (q: string) =>
+  mathCommands.filter((c) => !q || c.join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+export const matchSlash = (q: string) => !!(matching(q).length || matchingMath(q).length)
 export function slash(list: HTMLElement, p: Page, b: Block, q: string, typed: boolean) {
+  const mathItems = matchingMath(q)
+  if (mathItems.length) {
+    list.append(label('公式与数学'))
+    for (const [, name] of mathItems) {
+      list.append(
+        item('equation', name, () => {
+          if (typed) {
+            change('插入公式', () => (b.html = ''), true, p)
+          }
+          queueMicrotask(() => {
+            const el = document.querySelector<HTMLElement>(
+              '[data-doc="' + p.id + '"] .block[data-bid="' + b.id + '"] .rich',
+            )
+            if (!el || !el.isContentEditable) return
+            el.focus()
+            const range = document.createRange()
+            range.selectNodeContents(el)
+            range.collapse(false)
+            equation(el, range, '')
+          })
+        }),
+      )
+    }
+  }
   const items = matching(q)
   if (!items.length) return
   list.append(label('AI'))

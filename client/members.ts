@@ -1,15 +1,22 @@
 import { openPortraitEditor } from './portrait-editor'
 import { openSettings } from './settings'
-import { S, title, change } from '../public/state.js'
+import { S, title, change, undo } from '../public/state.js'
+import { clone } from '../public/model.js'
+import { plain } from '../public/rich.js'
 import {
   h,
   icon,
   div,
+  span,
+  btn,
   grow,
   line,
+  modal,
+  modalHead,
   closeModal,
   field,
   input,
+  note,
   toast,
   copyText,
   confirmAction,
@@ -948,68 +955,145 @@ function spaceEditor(sp: Space | undefined, people: Person[]) {
     560,
   )
 }
+function historyBlockText(b: any) {
+  if (b.type === 'database') return '▦ ' + (S.doc.dbs[b.db]?.title || '数据库')
+  if (b.type === 'page' || b.type === 'link') return '↗ ' + (S.doc.pages[b.page]?.title || '子页面')
+  if (b.type === 'divider') return '────────'
+  if (b.type === 'table') return (b.cells || []).map((r: string[]) => r.map(plain).join('  │  ')).join('\n')
+  if (b.media) return '⧉ ' + (b.media.name || '附件') + (b.caption ? ' · ' + b.caption : '')
+  if (b.type === 'bookmark') return b.name || b.url || '网页书签'
+  const prefix = b.type === 'todo' ? (b.checked ? '✓ ' : '□ ') : b.type === 'bullet' ? '• ' : b.type === 'quote' ? '▎' : ''
+  return prefix + plain(b.html || '')
+}
+function historyBlockLine(b: any, text: string) {
+  if (b.type === 'divider') return h('hr')
+  const name =
+    b.type === 'database'
+      ? 'table'
+      : ['page', 'link'].includes(b.type)
+        ? 'arrowUpRight'
+        : b.media
+          ? 'clip'
+          : b.type === 'todo'
+            ? b.checked
+              ? 'checkSquare'
+              : 'square'
+            : b.type === 'bullet'
+              ? 'bullet'
+              : b.type === 'quote'
+                ? 'quote'
+                : null
+  return name ? [icon(name, 16), ' ', text.slice(b.type === 'quote' ? 1 : 2)] : text
+}
+function restoreTeamPageSafe(live: Page, old: Data) {
+  const isContainer = (b: any) => b.type === 'database' || b.type === 'page'
+  const stillPresent = new Map((live.blocks || []).filter(isContainer).map((b: any) => [b.id, b]))
+  const nextBlocks: any[] = []
+  for (const b of old.blocks || []) {
+    if (isContainer(b)) {
+      const match = stillPresent.get(b.id)
+      if (match) {
+        nextBlocks.push(match)
+        stillPresent.delete(b.id)
+      }
+    } else {
+      nextBlocks.push(clone(b))
+    }
+  }
+  nextBlocks.push(...stillPresent.values())
+  change(
+    '恢复页面版本',
+    () => {
+      for (const k of ['title', 'icon', 'cover', 'position', 'small', 'full', 'font']) {
+        if (Object.hasOwn(old, k)) (live as any)[k] = clone(old[k])
+        else delete (live as any)[k]
+      }
+      if (!live.database) live.blocks = nextBlocks.length ? nextBlocks : [{ id: live.blocks?.[0]?.id || 'b1', type: 'text', html: '' }]
+      if (live.database && S.doc.dbs[live.blocks[0]?.db]) S.doc.dbs[live.blocks[0].db].title = live.title
+    },
+    true,
+    live,
+  )
+  toast('已恢复页面内容', '撤销', () => undo())
+}
 export async function historyPage(p: Page) {
   if (!p || S.team.role(p) !== 5) return toast('页面历史仅向完全访问者开放')
   await clean()
   const data = await send('history', { page: p.id })
-  const list = stack()
-  for (const r of data.history) {
-    const open = async () => {
-      const { history: page } = await send('history', { page: p.id, rev: r.rev })
-      const text = div('bl-version', h('h2', '', page.title || '无标题'))
-      for (const b of page.blocks) {
-        const { plain } = await import('../public/rich.js')
-        text.append(
-          div(
-            /^h[123]$/.test(b.type) ? 'bl-section' : '',
-            plain(b.html) || b.media?.name || b.caption || '[' + b.type + ']',
-          ),
-        )
-      }
-      box(
-        '版本 · ' + prettyTime(r.stamp, true),
-        [sub(r.name + ' · ' + r.label), text],
-        [
-          quiet('返回', () => historyPage(p), 'back'),
-          button(
-            '恢复此页',
-            () =>
-              confirmAction(
-                '恢复此版本？',
-                '只会恢复本页的内容，当前版本仍可在历史中查看。',
-                () => {
-                  const live = S.doc.pages[p.id]
-                  if (!live) return
-                  const { id, parent, db, trash } = live
-                  change(
-                    '恢复页面版本',
-                    () => {
-                      for (const k in live) delete live[k]
-                      Object.assign(live, page, { id, parent, db, trash })
-                    },
-                    true,
-                    live,
-                  )
-                },
-                '恢复',
-              ),
-            'btn primary',
-          ),
-        ],
-        610,
-      )
-    }
-    list.append(
-      button(
-        row(
-          flex(r.label || '修改页面', sub(r.name + ' · ' + prettyTime(r.stamp, true))),
-          badge('v' + r.rev),
-        ) as any,
-        open,
-        'item',
-        'history',
-      ),
+  const revisions: Data[] = data.history || []
+  if (!revisions.length) {
+    box(
+      '版本历史 · ' + title(p),
+      [div('empty-state', icon('history', 30), sub('此页面尚无已保存的历史版本'))],
+      null,
+      460,
     )
+    return
   }
-  box('页面历史', list, null, 520)
+  const list = div('history-index')
+  const preview = div('history-preview')
+  const footer = div('modal-foot')
+  const latestRev = revisions[0]?.rev
+  let seq = 0
+
+  async function pick(r: Data, el: HTMLElement) {
+    const token = ++seq
+    for (const other of Array.from(list.children) as Element[]) other.classList.toggle('selected', other === el)
+    preview.replaceChildren(note('正在读取版本内容…'))
+    footer.replaceChildren()
+    try {
+      const { history: old } = await send('history', { page: p.id, rev: r.rev })
+      if (token !== seq) return
+      const entries = (old.blocks || []).map((b: any) => ({ b, text: historyBlockText(b) }))
+      const meta = (r.name ? r.name + ' · ' : '') + prettyTime(r.stamp, true) + ' · v' + r.rev + (r.label ? ' · ' + r.label : '')
+      preview.replaceChildren(
+        span('muted', meta),
+        h('h2', 'version-title', old.icon || '', old.title || '无标题'),
+        ...entries.map((x: any) => div('version-block kind-' + x.b.type, historyBlockLine(x.b, x.text))),
+      )
+      preview.scrollTop = 0
+      const canRestore = !p.locked && !p.database && r.rev !== latestRev
+      footer.append(
+        btn('duplicate', '复制纯文本', () => copyText([old.title || '无标题', ...entries.map((x: any) => x.text)].join('\n')), 'btn subtle'),
+        grow(),
+        r.rev === latestRev ? badge('当前最新版本') : null,
+        canRestore
+          ? btn(
+              'undo',
+              '恢复此版本',
+              () =>
+                confirmAction(
+                  '恢复此版本？',
+                  '将恢复标题、封面、排版和正文内容，并保留当前已有的子页面、内联数据库、属性和评论。恢复前的内容仍可在版本历史中查看。',
+                  () => {
+                    const live = S.doc.pages[p.id]
+                    if (live) restoreTeamPageSafe(live, old)
+                  },
+                  '恢复',
+                  false,
+                  () => void historyPage(p),
+                ),
+              'btn primary',
+            )
+          : null,
+      )
+    } catch (err) {
+      if (token === seq) preview.replaceChildren(note((err as Error)?.message || '读取版本失败'))
+    }
+  }
+
+  for (const r of revisions) {
+    const el = btn(
+      null,
+      [
+        div('row', span('truncate', prettyTime(r.stamp, true)), grow(), badge('v' + r.rev)),
+        span('truncate meta', (r.name || '成员') + ' · ' + (r.label || '修改页面')),
+      ],
+      () => void pick(r, el),
+      'history-version',
+    )
+    list.append(el)
+  }
+  modal([modalHead('版本历史 · ' + title(p)), div('history-browser', list, preview), footer], { width: 860 })
+  await pick(revisions[0], list.firstChild as HTMLElement)
 }

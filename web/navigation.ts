@@ -22,15 +22,15 @@ function favorite(p){
   },'nav',null)
   pulse($(S.peekId===p.id?'#peek .favorite-action .ic':'#bar .favorite-action .ic'),true)
 }
-function newNote(parent=null,database=false,kind=''){
+function newNote(parent=null,database=false,kind='',initialTitle=''){
   if(S.team&&!S.team.canNew(parent))return
   let p
   change(L('新建页面','New page'),()=>{
-    p=newPage('',parent?.id||null)
+    p=newPage(initialTitle,parent?.id||null)
     S.doc.pages[p.id]=p
     if(parent){
       parent.blocks.push(block('page','',{page:p.id}))
-      if(!pref.open.includes(parent.id))pref.open.push(parent.id)
+      if(!pref.open.includes(parent.id)){pref.open.push(parent.id);preferences()}
     }
     if(database){
       p.database=true;p.full=true
@@ -76,7 +76,7 @@ function chooseParent(p){
   },dest=>!dest.locked&&!ancestors(S.doc,dest.id).some(a=>a.id===p.id),true)
 }
 function rename(p){
-  promptText(L('重命名','Rename'),p.title,v=>change(title(p),()=>{p.title=v.trim();if(p.database)S.doc.dbs[p.blocks[0]?.db].title=p.title},true,p))
+  promptText(L('重命名','Rename'),p.title,v=>change(title(p),()=>{p.title=v.trim();if(p.database&&S.doc.dbs[p.blocks[0]?.db])S.doc.dbs[p.blocks[0].db].title=p.title},true,p))
 }
 function editedTime(stamp){
   if(!stamp)return ''
@@ -203,21 +203,22 @@ function workspaceMenu(target){
   ],{width:281,above:true,sheet:true})
 }
 function sidebarMore(target){
+  const canCreate=!S.team||!!S.team.info?.canCreate
   pop(target,[
     item('library',L('页面库','Library'),()=>search('',{library:true})),
     item('book',L('模板中心','Templates'),()=>S.templates?.()),
-    item('table',L('新建数据库','New database'),()=>newNote(null,true)),
-    item('upload',L('导入','Import'),()=>S.importFiles(page())),
+    canCreate?item('table',L('新建数据库','New database'),()=>newNote(null,true)):null,
+    canCreate?item('upload',L('导入','Import'),()=>S.importFiles(page())):null,
     item('download',L('导出完整备份','Back up workspace'),()=>exportAll().catch(fail)),
     item('code',L('AI 工具与 Markdown','AI tools & Markdown'),()=>S.aiTools(editing())),
     item('history',L('历史版本','Version history'),showHistory),
-    item('trash',L('回收站','Trash'),trashView)
+    canCreate?item('trash',L('回收站','Trash'),trashView):null
   ],{above:true})
 }
 function shortcutHelp(){
   const commands=[
     ['⌘ / Ctrl  K',L('全局搜索','Search workspace')],['⌘ / Ctrl  N',L('新建页面（浏览器可能保留此快捷键）','New page (browser may reserve this shortcut)')],
-    ['⌘ / Ctrl  \\',L('显示或收起侧栏','Toggle sidebar')],['⌘ / Ctrl  Z',L('撤销','Undo')],['⌘ / Ctrl  ⇧ Z',L('重做','Redo')],
+    ['⌘ / Ctrl  \\',L('显示或收起侧栏','Toggle sidebar')],['⌘ / Ctrl  ,',L('打开设置','Open settings')],['⌘ / Ctrl  Z',L('撤销','Undo')],['⌘ / Ctrl  ⇧ Z',L('重做','Redo')],
     ['⌘ / Ctrl  ⇧ L',L('复制页面链接','Copy link')],['/',L('插入内容块','Insert a block')],['@',L('提及页面','Mention a page')],
     ['#  ##  ###',L('加空格变成三级标题','Space to create headings')],['-   1.   []   >',L('加空格创建列表、待办或折叠块','Space for lists, to-dos or toggles')],
     ['Tab / ⇧ Tab',L('缩进或取消缩进','Indent or outdent')],['⌘ / Ctrl  D',L('复制当前块','Duplicate block')],
@@ -341,18 +342,50 @@ function contents(p){
   if(p.db)fields.push(...(S.doc.dbs[p.db]?.columns||[]).map(c=>display(S.doc,p,c)))
   return fields.join(' ').replace(/\s+/g,' ')
 }
+function highlightText(source, q){
+  if(!q)return source
+  const text=String(source||'')
+  const lower=text.toLowerCase(), term=q.toLowerCase()
+  const idx=lower.indexOf(term)
+  if(idx<0)return text
+  const parts: any[]=[]
+  let pos=0, found=idx
+  while(found>=0&&parts.length<12){
+    if(found>pos)parts.push(text.slice(pos,found))
+    parts.push(h('mark','search-hit',text.slice(found,found+term.length)))
+    pos=found+term.length
+    found=lower.indexOf(term,pos)
+  }
+  if(pos<text.length)parts.push(text.slice(pos))
+  return parts
+}
 export function search(initial='',opts: any = {}){
   const headline=opts.title|| (opts.library?L('页面库','Library'):L('搜索','Search'))
   const all: any[]=pages(S.doc).filter(p=>opts.allow?opts.allow(p):true)
-  const box=input(initial,opts.title||L('搜索页面和内容…','Search pages and content…'),draw,{class:'search-box',autocomplete:'off'})
+  const box=input(initial,opts.title||L('搜索页面、内容或快捷操作…','Search pages, content or actions…'),draw,{class:'search-box',autocomplete:'off'})
   const results=div('search-results')
   const sort=select([['recent',L('最近访问','Recently visited'),{icon:'history',menuOnly:true}],['edited',L('最后编辑','Last edited'),{icon:'clock',menuOnly:true}],['title',L('按名称','Name'),{icon:'type',menuOnly:true}]],opts.library?'edited':'recent',draw,'search-filter',{label:L('结果排序','Sort results')})
   const kind=select([['all',L('全部','All')],['notes',L('页面','Pages')],['db',L('含数据库','Databases')],['row',L('数据库条目','Database pages')],['fav',L('收藏','Favorites')]].map(([id,name],i)=>[id,name,{icon:['grid','page','table','list','star'][i],menuOnly:true}]),opts.kind||'all',draw,'search-filter',{label:L('内容类型','Content type')})
   const order=recent().map(p=>p.id)
   const textById=new Map()
+  const canCreate=!S.team||!!S.team.info?.canCreate
+  const quickActions=!opts.pick&&!opts.library?[
+    canCreate?{ic:'edit',name:L('新建页面','New page'),hint:'⌘ N',keys:'新建 页面 new page create add',run:()=>newNote()}:null,
+    canCreate?{ic:'table',name:L('新建数据库','New database'),hint:'',keys:'新建 数据库 表格 new database table',run:()=>newNote(null,true)}:null,
+    {ic:'book',name:L('打开模板中心','Open templates'),hint:'',keys:'模板 中心 templates gallery',run:()=>S.templates?.()},
+    S.team&&!S.team.public?{ic:'settings',name:L('打开设置','Open settings'),hint:'⌘ ,',keys:'设置 偏好 账号 成员 settings preferences',run:()=>S.team.settings()}:null,
+    S.team&&!S.team.public?{ic:'inbox',name:L('打开收件箱','Open inbox'),hint:'',keys:'收件箱 通知 inbox notifications',run:()=>S.team.openInbox?.()}:null,
+    S.team&&!S.team.public&&canCreate?{ic:'plus',name:L('新建工作空间','New workspace'),hint:'',keys:'新建 工作空间 workspace create',run:()=>S.team.createWorkspace?.()}:null,
+    S.team&&!S.team.public?{ic:'panel',name:L('自定义侧边栏','Customize sidebar'),hint:'',keys:'自定义 侧边栏 sidebar customize',run:()=>S.team.customizeSidebar?.()}:null,
+    {ic:pref.theme==='dark'?'sun':'moon',name:pref.theme==='dark'?L('切换到浅色外观','Switch to light mode'):L('切换到深色外观','Switch to dark mode'),hint:'',keys:'主题 外观 深色 浅色 暗黑 dark light theme appearance',run:()=>{pref.theme=pref.theme==='dark'?'light':'dark';preferences()}},
+    canCreate?{ic:'upload',name:L('导入文件','Import files'),hint:'',keys:'导入 import markdown csv zip ink',run:()=>S.importFiles(page())}:null,
+    page()?{ic:'download',name:L('导出当前页面','Export current page'),hint:'',keys:'导出 export markdown html pdf',run:()=>S.export(page())}:null,
+    canCreate?{ic:'trash',name:L('打开回收站','Open trash'),hint:'',keys:'回收站 删除 trash deleted restore',run:()=>trashView()}:null,
+    {ic:'help',name:L('键盘快捷键','Keyboard shortcuts'),hint:'⌘ ⇧ /',keys:'快捷键 帮助 shortcuts help keyboard',run:()=>shortcutHelp()},
+  ].filter(Boolean):[]
   function draw(){
     results.replaceChildren()
-    const q=box.value.trim().toLowerCase()
+    const rawQ=box.value.trim(), q=rawQ.toLowerCase()
     if(opts.root&&!q)results.append(item('home',workspaceName(S.doc),()=>{closeModal();opts.pick(null)}))
     let matches=[]
     for(const p of all){
@@ -369,12 +402,15 @@ export function search(initial='',opts: any = {}){
       matches.push({p,score,detail,index:i<0?9999:i})
     }
     matches.sort((a,b)=>a.score-b.score||(sort.value==='title'?title(a.p).localeCompare(title(b.p),'zh'):sort.value==='recent'?a.index-b.index||b.p.updated-a.p.updated:b.p.updated-a.p.updated))
-    results.append(label(q?L('搜索结果','Results')+' · '+matches.length:sort.options[sort.selectedIndex].text))
+    const matchedActions=q&&quickActions.length?quickActions.filter(a=>(a.name+' '+a.keys).toLowerCase().includes(q)).slice(0,5):[]
+    if(matches.length||!matchedActions.length){
+      results.append(label(q?L('页面','Pages')+' · '+matches.length:sort.options[sort.selectedIndex].text))
+    }
     let count=0
     function more(){
       for(const {p,detail} of matches.slice(count,count+80)){
         const trail=ancestors(S.doc,p.id).slice(0,-1).map(title).join(' / ')
-        const row=item(pageIcon(p,20),div('grow',div('truncate result-name',title(p)),div('truncate result-sub',detail||trail||workspaceName(S.doc))),
+        const row=item(pageIcon(p,20),div('grow',div('truncate result-name',highlightText(title(p),q)),div('truncate result-sub',detail?highlightText(detail,q):(trail||workspaceName(S.doc)))),
           ()=>{closeModal();if(opts.pick)opts.pick(p);else S.navigate(p)},prettyTime(p.updated),'search-item')
         results.append(row)
       }
@@ -382,7 +418,16 @@ export function search(initial='',opts: any = {}){
       if(matches.length>count)results.append(btn(null,L('显示更多','Show more'),(e,b)=>{b.remove();more()},'btn subtle'))
     }
     more()
-    if(!matches.length&&!opts.root)results.append(div('empty-state',icon('search',26),L('没有找到匹配的页面','No matching pages')))
+    if(matchedActions.length){
+      results.append(label(L('快捷操作','Quick actions')))
+      for(const a of matchedActions){
+        results.append(item(a.ic,highlightText(a.name,q),()=>{closeModal();a.run()},a.hint||null,'search-action'))
+      }
+    }
+    if(!opts.pick&&q&&canCreate&&!matches.some(m=>title(m.p).toLowerCase()===q)){
+      results.append(item('plus',L('新建页面「'+rawQ+'」','Create page "'+rawQ+'"'),()=>{closeModal();newNote(null,false,'',rawQ)},L('新页面','New'),'search-create'))
+    }
+    if(!matches.length&&!matchedActions.length&&!opts.root&&!(q&&canCreate&&!opts.pick))results.append(div('empty-state',icon('search',26),L('没有找到匹配的页面','No matching pages')))
     $('.item',results)?.classList.add('current')
   }
   draw()
@@ -469,7 +514,7 @@ export function renderSidebar(){
     section('private',L('我的页面','Private'),tree.map(p=>sidePage(p,'tree')),[ib('plus',L('新建页面','New page'),()=>newNote(),'tiny')]),
     div('spacer'),btn('trash',L('回收站','Trash'),trashView,'nav-btn'))
   root.replaceChildren(...[
-    div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team?.workspaceButton?S.team.workspaceButton():S.team?.profileButton(),grow(),custom?.inbox,ib('history',L('版本记录','Version history'),showHistory,'',19),ib('edit',L('新建页面','New page'),()=>newNote(),'',19)),
+    div('side-top',ib('panel',tip(L('收起侧边栏','Close sidebar'),'⌘ \\'),()=>sidebarClosed(true),'',19),S.team?.workspaceButton?S.team.workspaceButton():S.team?.profileButton(),grow(),custom?.inbox,ib('history',L('版本记录','Version history'),showHistory,'',19),(!S.team||S.team.info?.canCreate)?ib('edit',L('新建页面','New page'),()=>newNote(),'',19):null),
     btn(null,[L('搜索','Search'),grow(),h('kbd','','⌘K')],()=>search(),'side-search'),
     custom?.tabs||div('side-mode',btn('home',L('主页','Home'),()=>S.navigate(S.doc.pages[S.doc.home]&&!trashed(S.doc,S.doc.pages[S.doc.home])?S.doc.pages[S.doc.home]:pages(S.doc,false)[0]),'btn','',19),
       ib('library',L('页面库','Library'),()=>search('',{library:true})),ib('star',L('收藏','Favorites'),()=>search('',{kind:'fav'}))),
@@ -499,7 +544,7 @@ export function renderBar(){
     if(i>0&&i<trail.length-2)return
     if(i)crumbs.append(span('sep','/'))
     if(i===trail.length-2&&i>1)crumbs.append(ib('more',L('上级页面','Ancestors'),(e,b)=>pop(b,trail.slice(1,-2).map(a=>item(pageIcon(a),title(a),()=>S.navigate(a)))))),crumbs.append(span('sep','/'))
-    crumbs.append(btn(pageIcon(x,16),title(x),()=>{if(i===trail.length-1&&!x.locked&&!S.expanded)rename(x);else S.navigate(x)},'btn crumb'))
+    crumbs.append(btn(pageIcon(x,16),title(x),()=>{if(i===trail.length-1&&!x.locked&&!S.expanded&&(!S.team||S.team.canEdit(x)))rename(x);else S.navigate(x)},'btn crumb'))
   })
   const db=S.doc.dbs[S.expanded?.db]
   if(db)crumbs.append(span('sep','/'),btn('table',db.title||L('数据库','Database'),()=>S.navigate(p),'btn crumb'))

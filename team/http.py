@@ -719,7 +719,21 @@ async def redirect_slash(r):
 
 
 async def home(r):
-    site = resolve_site(r)
+    try:
+        site = resolve_site(r)
+    except Problem as e:
+        if e.status != 404 or not workspace_id(r):
+            raise
+        return HTMLResponse(
+            """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>工作空间不存在 · 无界笔记</title>
+        <style>:root{color-scheme:light dark}body{margin:0;display:grid;place-items:center;height:90vh;font:16px/1.6 system-ui}
+        main{max-width:380px;padding:24px}p{opacity:.72}h1{font-size:24px;letter-spacing:-.02em}
+        a{display:inline-block;margin-top:12px;padding:8px 14px;border-radius:8px;background:#2383e2;color:#fff;text-decoration:none;font-size:14px}</style>
+        <main><small>无界笔记</small><h1>该工作空间不存在或已被删除</h1><p>你访问的独立工作空间已移除或链接无效。可以返回默认工作空间继续使用。</p><a href="/">返回默认工作空间</a></main></html>""",
+            status_code=404,
+        )
     ws = workspace_id(r)
     link = root(r)
     if link:
@@ -850,7 +864,10 @@ async def api(r):
             site.live.broadcast()
             if cmd in ("workspace-create", "workspace-update", "workspace-delete") and site.primary is not site:
                 site.primary.live.broadcast()
-    return JSONResponse(data)
+    res = JSONResponse(data)
+    if cmd == "workspace-delete" and ws:
+        res.delete_cookie(cookie(site, cookie_scope(ws, "")), path=cookie_path(ws, ""))
+    return res
 
 
 async def files(r):

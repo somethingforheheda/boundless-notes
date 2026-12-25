@@ -7,7 +7,7 @@ import secrets
 import shutil
 from threading import Lock
 
-from .core import Actor, Problem, Site, audit, dump, ident, load, need, now, text
+from .core import Actor, Problem, Site, access_changed, audit, dump, ident, load, need, now, text
 from .workspace import seed
 
 
@@ -359,6 +359,7 @@ class WorkspaceManager:
         next_icon = cur_icon if icon is None else text(icon, 16, blank=True).strip()
         db.execute("INSERT OR REPLACE INTO meta VALUES('name',?)", (next_name,))
         db.execute("INSERT OR REPLACE INTO meta VALUES('icon',?)", (next_icon,))
+        access_changed(db)
         audit(db, u, "workspace-update", site.workspace_id or "default")
         if site.workspace_id:
             with self.primary.db(True) as pdb:
@@ -366,6 +367,7 @@ class WorkspaceManager:
                     "UPDATE workspaces SET name=?, icon=? WHERE id=?",
                     (next_name, next_icon, site.workspace_id),
                 )
+                access_changed(pdb)
         return {
             "id": site.workspace_id,
             "name": next_name,

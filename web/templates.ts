@@ -1,6 +1,6 @@
 import {S,change,title} from './state.js'
 import {newPage,block,createDB,col,newView,row,setCell,dayKey,plusDays} from './model.js'
-import {div,span,h,btn,ib,icon,input,modal,modalHead,closeModal,toast,L,grow} from './ui.js'
+import {div,span,h,btn,ib,icon,input,modal,modalHead,closeModal,toast,L,grow,pref} from './ui.js'
 
 export const TEMPLATES=[
   {
@@ -255,7 +255,11 @@ export const TEMPLATES=[
 export function applyTemplate(doc,targetPage,tplId){
   const tpl=TEMPLATES.find(t=>t.id===tplId)||TEMPLATES[0]
   const page=targetPage||newPage('')
-  if(!targetPage)doc.pages[page.id]=page
+  if(!targetPage){
+    if(pref.defaultFull)page.full=true
+    if(pref.defaultSmall)page.small=true
+    doc.pages[page.id]=page
+  }
   tpl.build(doc,page)
   page.updated=Date.now()
   return page
@@ -264,7 +268,7 @@ export function applyTemplate(doc,targetPage,tplId){
 export function templateGallery(targetPage: any = null){
   const categories=['全部',...new Set(TEMPLATES.map(t=>t.category))]
   const catEn: Record<string, string> = Object.fromEntries(TEMPLATES.map(t=>[t.category,t.categoryEn]))
-  const canCreateNew = !S.team || S.team.canNew(null)
+  const canCreateNew = !S.team || !!S.team.info?.canCreate
   const canEditTarget = !targetPage || !S.team || S.team.canEdit(targetPage)
   let activeCat='全部'
   let activeId=TEMPLATES[0].id

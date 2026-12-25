@@ -1085,19 +1085,28 @@ test('sidebar folds sticky settings bar into unified Notion-style settings modal
 })
 
 
-test('all icon() calls across web/ and client/ reference valid icon names and Notion alignments exist', async () => {
+test('all icon() calls across web/ and client/ (including ternaries) reference valid icon names', async () => {
   const { readFileSync, readdirSync } = await import('node:fs')
   const valid = new Set<string>(iconNames)
   for (const dir of ['web', 'client']) {
-    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && x !== 'icons.ts')) {
       const lines = readFileSync(dir + '/' + f, 'utf8').split('\n')
       lines.forEach((ln, i) => {
-        for (const re of [
-          /\b(?:icon|ib|item|submenu)\(\s*['"]([a-zA-Z0-9_-]+)['"]/,
-          /(?:glyph|icon):\s*['"]([a-zA-Z0-9_-]+)['"]/,
-        ]) {
-          const m = ln.match(re)
-          if (m) assert.ok(valid.has(m[1]), `Unknown icon '${m[1]}' at ${dir}/${f}:${i + 1}`)
+        const loc = `${dir}/${f}:${i + 1}`
+        for (const m of ln.matchAll(/(?<![.\w])icon\s*\(([^)]+)\)/g)) {
+          const arg0 = m[1].split(',')[0].replace(/[!=]==?\s*['"][^'"]+['"]/g, '')
+          for (const lit of arg0.matchAll(/['"]([a-zA-Z0-9_-]+)['"]/g)) {
+            assert.ok(valid.has(lit[1]), `Unknown icon() '${lit[1]}' at ${loc}`)
+          }
+        }
+        for (const m of ln.matchAll(/(?<![.\w])(?:ib|item|submenu)\s*\(\s*['"]([a-zA-Z0-9_-]+)['"]/g)) {
+          assert.ok(valid.has(m[1]), `Unknown ui icon '${m[1]}' at ${loc}`)
+        }
+        for (const m of ln.matchAll(/\b(?:glyph|icon)\s*:\s*['"]([a-zA-Z0-9_-]+)['"]/g)) {
+          assert.ok(valid.has(m[1]), `Unknown option icon '${m[1]}' at ${loc}`)
+        }
+        for (const m of ln.matchAll(/\b(?:quiet|action)\s*\([^)]*,\s*['"]([a-zA-Z0-9_-]+)['"]\s*\)/g)) {
+          assert.ok(valid.has(m[1]), `Unknown button icon '${m[1]}' at ${loc}`)
         }
       })
     }
@@ -1108,4 +1117,33 @@ test('all icon() calls across web/ and client/ reference valid icon names and No
   for (const label of ['高对比度', '每周开始于周一', '使用 Enter 键开始新的一行', 'MCP 连接目前绑定在默认工作空间']) {
     assert.ok(settingsTs.includes(label), 'missing Notion alignment string: ' + label)
   }
+})
+
+test('settings workspace sync, container-safe team history restore, Cmd+K quick actions, and slash equations are wired', async () => {
+  const { readFileSync } = await import('node:fs')
+  const settingsTs = readFileSync('client/settings.ts', 'utf8')
+  assert.doesNotMatch(settingsTs, /\.sync\s*\(/, 'client/settings.ts must use refresh() instead of non-existent sync()')
+  assert.ok(settingsTs.includes('侧边栏左上角'), 'workspace icon hint should reference top-left sidebar')
+  const membersTs = readFileSync('client/members.ts', 'utf8')
+  assert.match(membersTs, /restoreTeamPageSafe/)
+  assert.match(membersTs, /history-browser/)
+  assert.match(membersTs, /stillPresent/)
+  const inlineTs = readFileSync('client/inline.ts', 'utf8')
+  assert.match(inlineTs, /mathCommands/)
+  assert.match(inlineTs, /行内公式/)
+  const teamTs = readFileSync('client/team.ts', 'utf8')
+  assert.match(teamTs, /S\.copyMarkdown\(p\)/)
+  assert.match(teamTs, /S\.export\(p\)/)
+  const navTs = readFileSync('web/navigation.ts', 'utf8')
+  assert.match(navTs, /highlightText/)
+  assert.match(navTs, /quickActions/)
+  assert.match(navTs, /search-create/)
+  assert.match(navTs, /S\.team\.canEdit\(x\)/)
+  const editorTs = readFileSync('web/editor.ts', 'utf8')
+  assert.match(editorTs, /e\?\.preventDefault\?\.\(\)/)
+  assert.match(editorTs, /pref\.defaultFull/)
+  const viewsTs = readFileSync('web/views.ts', 'utf8')
+  assert.match(viewsTs, /v\.sunday\?\?\(pref\.weekStart===0\)/)
+  const tplTs = readFileSync('web/templates.ts', 'utf8')
+  assert.match(tplTs, /S\.team\.info\?\.canCreate/)
 })
