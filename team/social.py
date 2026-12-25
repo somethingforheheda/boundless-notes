@@ -119,7 +119,18 @@ def inbox(s):
     out = []
     visible = {}
     for r in rows:
-        if not s.role(r["pid"]) or s.hidden(r["pid"]):
+        agent_chat = None
+        if r["kind"] == "agent":
+            ref = s.db.execute(
+                "SELECT c.id FROM job_notices n JOIN chats c ON n.chat=c.id WHERE n.notice=? AND c.user=?",
+                (r["id"], s.u.id),
+            ).fetchone()
+            if ref:
+                agent_chat = ref[0]
+        if r["pid"]:
+            if not s.role(r["pid"]) or s.hidden(r["pid"]):
+                continue
+        elif not agent_chat:
             continue
         body = r["msg"]
         if r["cid"]:
@@ -136,13 +147,8 @@ def inbox(s):
                     continue
             body = c[0][:160]
         entry = dict(r) | dict(name=who(s.db, r["sender"]) if r["sender"] else "自动任务", msg=body)
-        if r["kind"] == "agent":
-            ref = s.db.execute(
-                "SELECT c.id FROM job_notices n JOIN chats c ON n.chat=c.id WHERE n.notice=? AND c.user=?",
-                (r["id"], s.u.id),
-            ).fetchone()
-            if ref:
-                entry["chat"] = ref[0]
+        if agent_chat:
+            entry["chat"] = agent_chat
         out.append(entry)
     return out
 
@@ -242,7 +248,7 @@ def comments(s, cmd, m):
         return {}
     if cmd == "reminder":
         need(not u.public and type(m.get("due")) == int and now() <= m["due"] < 253402300799000)
-        notify(db, pid, u.id, [u.id], "reminder", msg=text(m["text"], 500), due=m["due"])
+        notify(db, pid, u.id, [u.id], "reminder", msg=text(m.get("text"), 500), due=m["due"])
         return {}
     need(s.role(pid) >= COMMENT)
     if cmd == "comment":
@@ -285,9 +291,20 @@ def comments(s, cmd, m):
             db.execute("INSERT INTO public_discussions VALUES(?,?)", (cid, link))
         mentions = set()
         if not u.public:
-            for r in discussion(s, pid)["people"]:
-                if "@" + r["name"] in body:
+            taken = []
+            people_sorted = sorted(discussion(s, pid)["people"], key=lambda r: len(r["name"]), reverse=True)
+            for r in people_sorted:
+                name = r["name"]
+                if not name:
+                    continue
+                pat = re.compile(r"(?<![A-Za-z0-9._%+-])@" + re.escape(name))
+                for match in pat.finditer(body):
+                    a, b_end = match.span()
+                    if any(a < end and start < b_end for start, end in taken):
+                        continue
+                    taken.append((a, b_end))
                     mentions.add(r["id"])
+                    break
         watchers = {
             r[0]
             for r in db.execute("SELECT user FROM watch WHERE pid=? AND mode IN ('all','comments')", (pid,))
@@ -326,12 +343,17 @@ def comments(s, cmd, m):
         db.execute("UPDATE discussion SET reactions=? WHERE id=?", (dump(items), cid))
     elif cmd == "edit-comment":
         need(c["author"] == u.id)
-        db.execute("UPDATE discussion SET body=?,updated=? WHERE id=?", (text(m["body"], 6000), now(), cid))
+        db.execute("UPDATE discussion SET body=?,updated=? WHERE id=?", (text(m.get("body"), 6000), now(), cid))
     elif cmd == "delete-comment":
         need(s.role(pid) == FULL or c["author"] == u.id)
         if s.role(pid) != FULL and db.execute("SELECT 1 FROM discussion WHERE parent=?", (cid,)).fetchone():
             db.execute("UPDATE discussion SET body='评论已删除',quote='',proposal=NULL WHERE id=?", (cid,))
+            db.execute("DELETE FROM anchors WHERE cid=?", (cid,))
         else:
+            db.execute(
+                "DELETE FROM inbox WHERE cid IN (SELECT id FROM discussion WHERE id=? OR parent=?)",
+                (cid, cid),
+            )
             db.execute(
                 "DELETE FROM public_discussions WHERE cid IN (SELECT id FROM discussion WHERE id=? OR parent=?)",
                 (cid, cid),

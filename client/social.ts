@@ -343,7 +343,8 @@ export async function comments(
       pop(message, options.length ? options : sub('暂无其他协作者'), { above: true, width: 222 })
     }
     message.oninput = () => {
-      if (!S.team.public && message.value.endsWith('@')) mention()
+      const before = message.value.slice(0, message.selectionEnd ?? message.value.length)
+      if (!S.team.public && /(?:^|[^A-Za-z0-9._%+-])[@＠]$/.test(before)) mention()
     }
     const reset = () => {
       parent = ''
@@ -396,7 +397,7 @@ export async function comments(
         actions.length
           ? ib('more', '评论操作', (_: unknown, t: HTMLElement) => pop(t, actions, { width: 180 }))
           : null,
-        !c.parent && (own || (!S.team.public && role >= 3)) && role >= 2
+        !c.parent && (own || (!S.team.public && S.team.canEdit(p))) && role >= 2
           ? ib(c.resolved ? 'undo' : 'check', c.resolved ? '重新打开' : '解决讨论', () =>
               apply('resolve', c, { done: !c.resolved }),
             )
@@ -448,7 +449,8 @@ export async function comments(
           ),
         ),
       )
-      if (!c.resolved)
+      const threadResolved = c.resolved || (c.parent && data.items?.some((x: Data) => x.id === c.parent && x.resolved))
+      if (!threadResolved)
         tools.append(
           quiet('回复', () => {
             parent = c.parent || c.id

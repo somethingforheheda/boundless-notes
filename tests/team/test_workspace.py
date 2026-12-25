@@ -351,3 +351,51 @@ def test_iter6_nested_span_merge_revise_and_safe_view_chart_value():
     assert "chartValue" not in view
     assert view["group"] == "c_pub"
     assert view["widths"] == {}
+
+
+def test_iter9_comment_mentions_boundaries_delete_cleanup_and_pageless_agent_inbox(server):
+    import re
+    from team.access import Scope, account
+    from team.social import inbox, notify
+
+    app, c, site = server
+    al = add(app, c, "al")
+    alice = add(app, c, "alice")
+    # Set display names to Al and Alice to test prefix collision
+    post(al, "profile", name="Al")
+    post(alice, "profile", name="Alice")
+
+    sync = post(c, "sync")
+    pid = sync["doc"]["home"]
+    post(c, "grant", page=pid, target="members", role=4)
+
+    # Mentioning @Alice and writing an email test@Al.com must NOT falsely notify Al
+    post(c, "comment", page=pid, body="请 @Alice 看看这个方案，顺便联系 test@Al.com")
+    al_feed = post(al, "feed")["inbox"]
+    alice_feed = post(alice, "feed")["inbox"]
+    assert not any(n["kind"] == "mention" for n in al_feed)
+    assert any(n["kind"] == "mention" for n in alice_feed)
+
+    # Soft-deleting an anchored root comment cleans anchors; hard-deleting cleans inbox rows too
+    bid = sync["doc"]["pages"][pid]["blocks"][0]["id"]
+    plain = re.sub("<[^>]+>", "", sync["doc"]["pages"][pid]["blocks"][0]["html"])
+    q = plain[:4]
+    cid = post(alice, "comment", page=pid, block=bid, quote=q, body="批注 @Al")["id"]
+    post(al, "comment", page=pid, parent=cid, body="收到")
+    post(alice, "delete-comment", page=pid, id=cid)
+    with site.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM anchors WHERE cid=?", (cid,)).fetchone()[0] == 0
+    post(c, "delete-comment", page=pid, id=cid)
+    with site.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM inbox WHERE cid=?", (cid,)).fetchone()[0] == 0
+
+    # Page-less agent chat notification must appear in inbox
+    uid_owner = sync["user"]["id"]
+    with site.db(True) as db:
+        db.execute("INSERT INTO chats VALUES('chat_iter9',?,'Agent Digest',0,?,?)", (uid_owner, site.seal([]), 1000))
+        notify(db, "", None, [uid_owner], "agent", msg="每日简报已生成", chat="chat_iter9")
+        items = inbox(Scope(db, account(db, uid_owner)))
+    assert any(i.get("chat") == "chat_iter9" for i in items)
+
+    # Missing text on reminder / body on edit-comment return clean 422 instead of 500
+    post(c, "reminder", 422, page=pid, due=2000000000000)

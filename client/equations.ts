@@ -34,7 +34,7 @@ export function paintMath(el: HTMLElement) {
       stop(e)
       const range = new Range()
       range.selectNode(span)
-      equation(el, range, source, span)
+      equation(el, range, span.textContent || source, span)
     })
   }
 }
@@ -79,8 +79,11 @@ export function equation(el: HTMLElement, range: Range, source: string, span?: H
       preview.replaceChildren(markup(math.renderFormula(value)))
       confirmed = value
       insert.disabled = false
-    } catch {
-      if (n === version) status.textContent = '请检查公式语法和长度。'
+    } catch (err: any) {
+      if (n === version) {
+        const msg = String(err?.message || '').replace(/^KaTeX parse error:\s*/i, '').slice(0, 120)
+        status.textContent = msg ? '公式语法有误：' + msg : '请检查公式语法和长度。'
+      }
     }
   }
   input.oninput = show
@@ -94,7 +97,7 @@ export function equation(el: HTMLElement, range: Range, source: string, span?: H
     ? quiet('还原为文本', () => {
         verify()
         closeModal()
-        span.replaceWith(document.createTextNode(source))
+        span.replaceWith(document.createTextNode(span.textContent || source))
         el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'format' }))
       })
     : null

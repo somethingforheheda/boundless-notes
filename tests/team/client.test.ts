@@ -1416,3 +1416,14 @@ test('Hotfix: VirtualTableController.buildSummaryCell accepts mode parameter and
   const webCfg = JSON.parse(readFileSync('tsconfig.web.json', 'utf8'))
   assert.equal(webCfg.compilerOptions.moduleDetection, 'force')
 })
+
+test('Iter 9 (Wave 16): social checks canEdit for resolve, hides reply on resolved threads, supports @/＠ mid-string mentions & fresh equation source', async () => {
+  const { readFileSync } = await import('node:fs')
+  const socialTs = readFileSync('client/social.ts', 'utf8')
+  assert.match(socialTs, /!S\.team\.public && S\.team\.canEdit\(p\)/)
+  assert.match(socialTs, /const threadResolved = c\.resolved \|\|/)
+  assert.match(socialTs, /\[@＠\]\$/)
+  const eqTs = readFileSync('client/equations.ts', 'utf8')
+  assert.match(eqTs, /span\.textContent \|\| source/)
+  assert.match(eqTs, /公式语法有误：/)
+})
