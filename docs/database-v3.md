@@ -13,9 +13,9 @@ npm run build:team
 npm test
 node --test tests/team/*.test.mjs
 python3 -m pytest -q tests/team
-node tests/browser-e2e-v3.mjs
-node tests/browser-team-v3.mjs
-node bench/run-bench.mjs --scenarios medium,extreme
+node tests/browser-e2e-v3.ts
+node tests/browser-team-v3.ts
+node bench/run-bench.ts --scenarios medium,extreme
 ```
 
 - 单人版浏览器测试使用合成数据，覆盖公式保存、输入法、视图切换、移动视口和十万行末行定位。截图保存在忽略提交的 `bench/screenshots/`。

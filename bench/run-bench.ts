@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { SCENARIOS, generateWorkspace } from './dataset.mjs'
+import { SCENARIOS, generateWorkspace } from './dataset.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PUBLIC = path.join(ROOT, 'public')
@@ -34,8 +34,8 @@ const syncBundle = await build({
     b.onResolve({filter:/^\.\.\/public\//}, ({path}) => ({path:path.slice('../public'.length),external:true}))
   }}],
 })
-function startStaticServer(datasets) {
-  return new Promise((resolve) => {
+function startStaticServer(datasets: any): Promise<any> {
+  return new Promise<any>((resolve) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1')
       if (url.pathname === '/bench-sync.js') {
@@ -102,7 +102,7 @@ function startStaticServer(datasets) {
     })
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address()
-      resolve({ server, port: addr.port })
+      resolve({ server, port: (addr as any).port })
     })
   })
 }
@@ -119,7 +119,7 @@ async function runScenario(browser, baseUrl, key, scenarioMeta, { screenshotDir,
   const page = await context.newPage()
   page.setDefaultTimeout(60000)
 
-  const result = {
+  const result: Record<string, any> = {
     scenario: key,
     name: SCENARIOS[key].name,
     rows: SCENARIOS[key].rows,

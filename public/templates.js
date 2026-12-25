@@ -1,370 +1,382 @@
-import {S,change,title} from './state.js'
-import {newPage,block,createDB,col,newView,row,setCell,dayKey,plusDays} from './model.js'
-import {div,span,h,btn,ib,icon,input,modal,modalHead,closeModal,toast,L,grow} from './ui.js'
-
-export const TEMPLATES=[
+// Auto-generated from web/templates.ts by ops/web-build.ts. Do not edit directly.
+import {S, change, title} from './state.js'
+import {newPage, block, createDB, col, newView, row, setCell, dayKey, plusDays} from './model.js'
+import {div, span, h, btn, icon, input, modal, modalHead, closeModal, toast, L, grow} from './ui.js'
+const TEMPLATES = [
   {
-    id:'daily',
-    category:'个人',
-    categoryEn:'Personal',
-    icon:'📔',
-    name:'每日复盘与计划',
-    nameEn:'Daily Plan & Review',
-    desc:'用三段式结构开启高效一天：今日聚焦、待办清单与晚间复盘。',
-    descEn:'Focus, tasks and evening reflections in one clean daily sheet.',
-    hasDb:false,
-    preview:['💡 今日最重要的一件事（MIT）','☐ 完成核心任务 1 / 2 / 3','• 工作进展与灵感随记','• 今日收获与明日改进'],
-    build(doc,p){
-      p.title=p.title||dayKey()+' '+L('每日计划','Daily Plan')
-      p.icon=p.icon||'📔'
-      p.blocks=[
-        block('callout',L('今天最重要的一件事：聚焦核心目标，减少上下文切换。','Most important task today: stay focused on what matters most.'),{emoji:'🎯'}),
-        block('h2',L('今日待办','Today\'s Tasks')),
-        block('todo',L('完成优先级最高的核心任务','Complete the top priority task')),
-        block('todo',L('跟进团队消息与关键评论','Follow up on key messages')),
-        block('todo',L('整理并同步当日进展','Document today\'s progress')),
-        block('h2',L('工作日志与笔记','Notes & Highlights')),
-        block('bullet',L('关键进展与数据记录','Key progress and takeaways')),
-        block('h2',L('晚间复盘','Evening Reflection')),
-        block('bullet',L('今天做得最好的事：','What went well:')),
-        block('bullet',L('明天可以改进的地方：','What to improve tomorrow:')),
-      ]
-    },
+    id: "daily",
+    category: "\u4E2A\u4EBA",
+    categoryEn: "Personal",
+    icon: "\u{1F4D4}",
+    name: "\u6BCF\u65E5\u590D\u76D8\u4E0E\u8BA1\u5212",
+    nameEn: "Daily Plan & Review",
+    desc: "\u7528\u4E09\u6BB5\u5F0F\u7ED3\u6784\u5F00\u542F\u9AD8\u6548\u4E00\u5929\uFF1A\u4ECA\u65E5\u805A\u7126\u3001\u5F85\u529E\u6E05\u5355\u4E0E\u665A\u95F4\u590D\u76D8\u3002",
+    descEn: "Focus, tasks and evening reflections in one clean daily sheet.",
+    hasDb: false,
+    preview: ["\u{1F4A1} \u4ECA\u65E5\u6700\u91CD\u8981\u7684\u4E00\u4EF6\u4E8B\uFF08MIT\uFF09", "\u2610 \u5B8C\u6210\u6838\u5FC3\u4EFB\u52A1 1 / 2 / 3", "\u2022 \u5DE5\u4F5C\u8FDB\u5C55\u4E0E\u7075\u611F\u968F\u8BB0", "\u2022 \u4ECA\u65E5\u6536\u83B7\u4E0E\u660E\u65E5\u6539\u8FDB"],
+    build(doc, p) {
+      p.title = p.title || dayKey() + " " + L("\u6BCF\u65E5\u8BA1\u5212", "Daily Plan");
+      p.icon = p.icon || "\u{1F4D4}";
+      p.blocks = [
+        block("callout", L("\u4ECA\u5929\u6700\u91CD\u8981\u7684\u4E00\u4EF6\u4E8B\uFF1A\u805A\u7126\u6838\u5FC3\u76EE\u6807\uFF0C\u51CF\u5C11\u4E0A\u4E0B\u6587\u5207\u6362\u3002", "Most important task today: stay focused on what matters most."), { emoji: "\u{1F3AF}" }),
+        block("h2", L("\u4ECA\u65E5\u5F85\u529E", "Today's Tasks")),
+        block("todo", L("\u5B8C\u6210\u4F18\u5148\u7EA7\u6700\u9AD8\u7684\u6838\u5FC3\u4EFB\u52A1", "Complete the top priority task")),
+        block("todo", L("\u8DDF\u8FDB\u56E2\u961F\u6D88\u606F\u4E0E\u5173\u952E\u8BC4\u8BBA", "Follow up on key messages")),
+        block("todo", L("\u6574\u7406\u5E76\u540C\u6B65\u5F53\u65E5\u8FDB\u5C55", "Document today's progress")),
+        block("h2", L("\u5DE5\u4F5C\u65E5\u5FD7\u4E0E\u7B14\u8BB0", "Notes & Highlights")),
+        block("bullet", L("\u5173\u952E\u8FDB\u5C55\u4E0E\u6570\u636E\u8BB0\u5F55", "Key progress and takeaways")),
+        block("h2", L("\u665A\u95F4\u590D\u76D8", "Evening Reflection")),
+        block("bullet", L("\u4ECA\u5929\u505A\u5F97\u6700\u597D\u7684\u4E8B\uFF1A", "What went well:")),
+        block("bullet", L("\u660E\u5929\u53EF\u4EE5\u6539\u8FDB\u7684\u5730\u65B9\uFF1A", "What to improve tomorrow:"))
+      ];
+    }
   },
   {
-    id:'meeting',
-    category:'团队协作',
-    categoryEn:'Team',
-    icon:'📝',
-    name:'会议纪要',
-    nameEn:'Meeting Notes',
-    desc:'标准化的会议背景、议题讨论、决策记录与带责任人的行动项清单。',
-    descEn:'Structured agenda, decisions and owner-assigned action items.',
-    hasDb:false,
-    preview:['📋 时间 / 参会人 / 会议目标','• 议题清单与背景材料','> 关键共识与最终决策','☐ 行动项 · 负责人 · 截止时间'],
-    build(doc,p){
-      p.title=p.title||L('会议纪要','Meeting Notes')+' · '+dayKey()
-      p.icon=p.icon||'📝'
-      p.blocks=[
-        block('callout',L('日期：'+dayKey()+' ｜ 参会人：@团队成员 ｜ 会议目标：对齐下阶段计划','Date: '+dayKey()+' | Attendees: @team | Goal: Align next steps'),{emoji:'📅'}),
-        block('h2',L('议题清单','Agenda')),
-        block('bullet',L('同步当前项目状态与阻塞项','Review current status and blockers')),
-        block('bullet',L('讨论重点方案与资源分配','Discuss key options and ownership')),
-        block('h2',L('讨论要点与决策','Notes & Decisions')),
-        block('quote',L('结论摘要：在此记录最终拍板的方案与原因。','Decision summary: record final choices and context.')),
-        block('h2',L('行动项','Action Items')),
-        block('todo',L('输出详细方案并分享给相关成员','Draft detailed plan and share with team')),
-        block('todo',L('确认上线排期与验收清单','Confirm timeline and acceptance checklist')),
-      ]
-    },
+    id: "meeting",
+    category: "\u56E2\u961F\u534F\u4F5C",
+    categoryEn: "Team",
+    icon: "\u{1F4DD}",
+    name: "\u4F1A\u8BAE\u7EAA\u8981",
+    nameEn: "Meeting Notes",
+    desc: "\u6807\u51C6\u5316\u7684\u4F1A\u8BAE\u80CC\u666F\u3001\u8BAE\u9898\u8BA8\u8BBA\u3001\u51B3\u7B56\u8BB0\u5F55\u4E0E\u5E26\u8D23\u4EFB\u4EBA\u7684\u884C\u52A8\u9879\u6E05\u5355\u3002",
+    descEn: "Structured agenda, decisions and owner-assigned action items.",
+    hasDb: false,
+    preview: ["\u{1F4CB} \u65F6\u95F4 / \u53C2\u4F1A\u4EBA / \u4F1A\u8BAE\u76EE\u6807", "\u2022 \u8BAE\u9898\u6E05\u5355\u4E0E\u80CC\u666F\u6750\u6599", "> \u5173\u952E\u5171\u8BC6\u4E0E\u6700\u7EC8\u51B3\u7B56", "\u2610 \u884C\u52A8\u9879 \xB7 \u8D1F\u8D23\u4EBA \xB7 \u622A\u6B62\u65F6\u95F4"],
+    build(doc, p) {
+      p.title = p.title || L("\u4F1A\u8BAE\u7EAA\u8981", "Meeting Notes") + " \xB7 " + dayKey();
+      p.icon = p.icon || "\u{1F4DD}";
+      p.blocks = [
+        block("callout", L("\u65E5\u671F\uFF1A" + dayKey() + " \uFF5C \u53C2\u4F1A\u4EBA\uFF1A@\u56E2\u961F\u6210\u5458 \uFF5C \u4F1A\u8BAE\u76EE\u6807\uFF1A\u5BF9\u9F50\u4E0B\u9636\u6BB5\u8BA1\u5212", "Date: " + dayKey() + " | Attendees: @team | Goal: Align next steps"), { emoji: "\u{1F4C5}" }),
+        block("h2", L("\u8BAE\u9898\u6E05\u5355", "Agenda")),
+        block("bullet", L("\u540C\u6B65\u5F53\u524D\u9879\u76EE\u72B6\u6001\u4E0E\u963B\u585E\u9879", "Review current status and blockers")),
+        block("bullet", L("\u8BA8\u8BBA\u91CD\u70B9\u65B9\u6848\u4E0E\u8D44\u6E90\u5206\u914D", "Discuss key options and ownership")),
+        block("h2", L("\u8BA8\u8BBA\u8981\u70B9\u4E0E\u51B3\u7B56", "Notes & Decisions")),
+        block("quote", L("\u7ED3\u8BBA\u6458\u8981\uFF1A\u5728\u6B64\u8BB0\u5F55\u6700\u7EC8\u62CD\u677F\u7684\u65B9\u6848\u4E0E\u539F\u56E0\u3002", "Decision summary: record final choices and context.")),
+        block("h2", L("\u884C\u52A8\u9879", "Action Items")),
+        block("todo", L("\u8F93\u51FA\u8BE6\u7EC6\u65B9\u6848\u5E76\u5206\u4EAB\u7ED9\u76F8\u5173\u6210\u5458", "Draft detailed plan and share with team")),
+        block("todo", L("\u786E\u8BA4\u4E0A\u7EBF\u6392\u671F\u4E0E\u9A8C\u6536\u6E05\u5355", "Confirm timeline and acceptance checklist"))
+      ];
+    }
   },
   {
-    id:'roadmap',
-    category:'项目管理',
-    categoryEn:'Projects',
-    icon:'🗺️',
-    name:'项目路线图',
-    nameEn:'Project Roadmap',
-    desc:'内置「表格 + 看板」双视图里程碑数据库，适合产品规划与版本排期。',
-    descEn:'Includes an inline milestone database with Table and Kanban Board views.',
-    hasDb:true,
-    preview:['🎯 季度目标与关键里程碑概览','🗂️ 内联数据库：里程碑与任务（表格 / 状态看板）','• 状态、优先级、阶段、截止日期字段开箱即用'],
-    build(doc,p){
-      p.title=p.title||L('项目路线图','Project Roadmap')
-      p.icon=p.icon||'🗺️'
-      p.full=true
-      const cTitle=col('title',L('里程碑 / 事项','Milestone'))
-      const cStatus=col('status',L('状态','Status'))
-      const cPrio=col('select',L('优先级','Priority'),120,{options:[{name:'P0',color:'red'},{name:'P1',color:'orange'},{name:'P2',color:'blue'}]})
-      const cPhase=col('select',L('阶段','Phase'),130,{options:[{name:L('规划','Planning'),color:'purple'},{name:L('开发','Build'),color:'blue'},{name:L('发布','Launch'),color:'green'}]})
-      const cDue=col('date',L('截止日期','Target Date'))
-      const dbBlock=createDB(doc,p,L('里程碑与任务','Milestones'),[cTitle,cStatus,cPrio,cPhase,cDue],[
-        newView('table',L('全部里程碑','All Milestones')),
-        newView('board',L('按状态看板','Status Board'),{group:cStatus.id}),
-      ])
-      const db=doc.dbs[dbBlock.db]
-      const samples=[
-        [L('需求评审与方案冻结','Spec review & sign-off'),L('已完成','Done'),'P0',L('规划','Planning'),dayKey()],
-        [L('核心功能开发与联调','Core feature implementation'),L('进行中','In progress'),'P0',L('开发','Build'),plusDays(dayKey(),7)],
-        [L('灰度验证与全量发布','Beta rollout & launch'),L('未开始','Not started'),'P1',L('发布','Launch'),plusDays(dayKey(),14)],
-      ]
-      for(const [name,st,pr,ph,due] of samples){
-        const r=row(doc,db,name)
-        setCell(doc,r,cStatus,st)
-        setCell(doc,r,cPrio,pr)
-        setCell(doc,r,cPhase,ph)
-        setCell(doc,r,cDue,due)
+    id: "roadmap",
+    category: "\u9879\u76EE\u7BA1\u7406",
+    categoryEn: "Projects",
+    icon: "\u{1F5FA}\uFE0F",
+    name: "\u9879\u76EE\u8DEF\u7EBF\u56FE",
+    nameEn: "Project Roadmap",
+    desc: "\u5185\u7F6E\u300C\u8868\u683C + \u770B\u677F\u300D\u53CC\u89C6\u56FE\u91CC\u7A0B\u7891\u6570\u636E\u5E93\uFF0C\u9002\u5408\u4EA7\u54C1\u89C4\u5212\u4E0E\u7248\u672C\u6392\u671F\u3002",
+    descEn: "Includes an inline milestone database with Table and Kanban Board views.",
+    hasDb: true,
+    preview: ["\u{1F3AF} \u5B63\u5EA6\u76EE\u6807\u4E0E\u5173\u952E\u91CC\u7A0B\u7891\u6982\u89C8", "\u{1F5C2}\uFE0F \u5185\u8054\u6570\u636E\u5E93\uFF1A\u91CC\u7A0B\u7891\u4E0E\u4EFB\u52A1\uFF08\u8868\u683C / \u72B6\u6001\u770B\u677F\uFF09", "\u2022 \u72B6\u6001\u3001\u4F18\u5148\u7EA7\u3001\u9636\u6BB5\u3001\u622A\u6B62\u65E5\u671F\u5B57\u6BB5\u5F00\u7BB1\u5373\u7528"],
+    build(doc, p) {
+      p.title = p.title || L("\u9879\u76EE\u8DEF\u7EBF\u56FE", "Project Roadmap");
+      p.icon = p.icon || "\u{1F5FA}\uFE0F";
+      p.full = true;
+      const cTitle = col("title", L("\u91CC\u7A0B\u7891 / \u4E8B\u9879", "Milestone"));
+      const cStatus = col("status", L("\u72B6\u6001", "Status"));
+      const cPrio = col("select", L("\u4F18\u5148\u7EA7", "Priority"), 120, { options: [{ name: "P0", color: "red" }, { name: "P1", color: "orange" }, { name: "P2", color: "blue" }] });
+      const cPhase = col("select", L("\u9636\u6BB5", "Phase"), 130, { options: [{ name: L("\u89C4\u5212", "Planning"), color: "purple" }, { name: L("\u5F00\u53D1", "Build"), color: "blue" }, { name: L("\u53D1\u5E03", "Launch"), color: "green" }] });
+      const cDue = col("date", L("\u622A\u6B62\u65E5\u671F", "Target Date"));
+      const dbBlock = createDB(doc, p, L("\u91CC\u7A0B\u7891\u4E0E\u4EFB\u52A1", "Milestones"), [cTitle, cStatus, cPrio, cPhase, cDue], [
+        newView("table", L("\u5168\u90E8\u91CC\u7A0B\u7891", "All Milestones")),
+        newView("board", L("\u6309\u72B6\u6001\u770B\u677F", "Status Board"), { group: cStatus.id })
+      ]);
+      const db = doc.dbs[dbBlock.db];
+      const samples = [
+        [L("\u9700\u6C42\u8BC4\u5BA1\u4E0E\u65B9\u6848\u51BB\u7ED3", "Spec review & sign-off"), L("\u5DF2\u5B8C\u6210", "Done"), "P0", L("\u89C4\u5212", "Planning"), dayKey()],
+        [L("\u6838\u5FC3\u529F\u80FD\u5F00\u53D1\u4E0E\u8054\u8C03", "Core feature implementation"), L("\u8FDB\u884C\u4E2D", "In progress"), "P0", L("\u5F00\u53D1", "Build"), plusDays(7)],
+        [L("\u7070\u5EA6\u9A8C\u8BC1\u4E0E\u5168\u91CF\u53D1\u5E03", "Beta rollout & launch"), L("\u672A\u5F00\u59CB", "Not started"), "P1", L("\u53D1\u5E03", "Launch"), plusDays(14)]
+      ];
+      for (const [name, st, pr, ph, due] of samples) {
+        const r = row(doc, db, name);
+        setCell(doc, r, cStatus, st);
+        setCell(doc, r, cPrio, pr);
+        setCell(doc, r, cPhase, ph);
+        setCell(doc, r, cDue, due);
       }
-      p.blocks=[
-        block('callout',L('本页面集中管理产品季度路线图，可在下方数据库切换「表格」或「看板」视图跟进进度。','Track milestones below and switch between Table and Board views.'),{emoji:'🚀'}),
+      p.blocks = [
+        block("callout", L("\u672C\u9875\u9762\u96C6\u4E2D\u7BA1\u7406\u4EA7\u54C1\u5B63\u5EA6\u8DEF\u7EBF\u56FE\uFF0C\u53EF\u5728\u4E0B\u65B9\u6570\u636E\u5E93\u5207\u6362\u300C\u8868\u683C\u300D\u6216\u300C\u770B\u677F\u300D\u89C6\u56FE\u8DDF\u8FDB\u8FDB\u5EA6\u3002", "Track milestones below and switch between Table and Board views."), { emoji: "\u{1F680}" }),
         dbBlock,
-        block('h2',L('关键风险与依赖','Risks & Dependencies')),
-        block('bullet',L('列出跨团队依赖或需提前决策的事项','List external dependencies or open decisions')),
-      ]
-    },
+        block("h2", L("\u5173\u952E\u98CE\u9669\u4E0E\u4F9D\u8D56", "Risks & Dependencies")),
+        block("bullet", L("\u5217\u51FA\u8DE8\u56E2\u961F\u4F9D\u8D56\u6216\u9700\u63D0\u524D\u51B3\u7B56\u7684\u4E8B\u9879", "List external dependencies or open decisions"))
+      ];
+    }
   },
   {
-    id:'bugs',
-    category:'工程研发',
-    categoryEn:'Engineering',
-    icon:'🐛',
-    name:'Bug 追踪库',
-    nameEn:'Bug Tracker',
-    desc:'包含状态、优先级、模块与看板视图的缺陷管理模板，直接开始提单修复。',
-    descEn:'Ready-to-use issue tracker with status, priority, module tags and board view.',
-    hasDb:true,
-    preview:['📌 Bug 提交规范与流转说明','🗂️ 内联数据库：Bug 清单（表格 / 状态看板）','• 预置「待处理 / 处理中 / 已关闭」状态流'],
-    build(doc,p){
-      p.title=p.title||L('Bug 追踪库','Bug Tracker')
-      p.icon=p.icon||'🐛'
-      p.full=true
-      const cTitle=col('title',L('Bug 标题','Bug Title'))
-      const cStatus=col('status',L('状态','Status'),130,{options:[
-        {name:L('待处理','Open'),color:'red'},
-        {name:L('处理中','In Progress'),color:'blue'},
-        {name:L('已关闭','Closed'),color:'green'},
-      ]})
-      const cPrio=col('select',L('优先级','Priority'),110,{options:[{name:'P0',color:'red'},{name:'P1',color:'orange'},{name:'P2',color:'yellow'},{name:'P3',color:'gray'}]})
-      const cMod=col('select',L('模块','Module'),130,{options:[{name:L('前端界面','Frontend'),color:'purple'},{name:L('后端接口','Backend'),color:'blue'},{name:L('数据同步','Sync'),color:'green'}]})
-      const cNote=col('text',L('复现步骤 / 备注','Repro / Notes'),260)
-      const dbBlock=createDB(doc,p,L('Bug 清单','Issues'),[cTitle,cStatus,cPrio,cMod,cNote],[
-        newView('table',L('全部问题','All Issues')),
-        newView('board',L('状态看板','Board'),{group:cStatus.id}),
-      ])
-      const db=doc.dbs[dbBlock.db]
-      const samples=[
-        [L('示例：移动端弹窗滚动穿透','Example: modal scroll bleed on mobile'),L('待处理','Open'),'P2',L('前端界面','Frontend'),L('在窄屏打开弹窗并拖动背景','Open modal on mobile and drag background')],
-        [L('示例：导出 CSV 中文乱码校验','Example: verify CSV UTF-8 BOM'),L('已关闭','Closed'),'P3',L('数据同步','Sync'),L('已添加 UTF-8 BOM 并验证通过','UTF-8 BOM verified')],
-      ]
-      for(const [name,st,pr,mod,nt] of samples){
-        const r=row(doc,db,name)
-        setCell(doc,r,cStatus,st)
-        setCell(doc,r,cPrio,pr)
-        setCell(doc,r,cMod,mod)
-        setCell(doc,r,cNote,nt)
+    id: "bugs",
+    category: "\u5DE5\u7A0B\u7814\u53D1",
+    categoryEn: "Engineering",
+    icon: "\u{1F41B}",
+    name: "Bug \u8FFD\u8E2A\u5E93",
+    nameEn: "Bug Tracker",
+    desc: "\u5305\u542B\u72B6\u6001\u3001\u4F18\u5148\u7EA7\u3001\u6A21\u5757\u4E0E\u770B\u677F\u89C6\u56FE\u7684\u7F3A\u9677\u7BA1\u7406\u6A21\u677F\uFF0C\u76F4\u63A5\u5F00\u59CB\u63D0\u5355\u4FEE\u590D\u3002",
+    descEn: "Ready-to-use issue tracker with status, priority, module tags and board view.",
+    hasDb: true,
+    preview: ["\u{1F4CC} Bug \u63D0\u4EA4\u89C4\u8303\u4E0E\u6D41\u8F6C\u8BF4\u660E", "\u{1F5C2}\uFE0F \u5185\u8054\u6570\u636E\u5E93\uFF1ABug \u6E05\u5355\uFF08\u8868\u683C / \u72B6\u6001\u770B\u677F\uFF09", "\u2022 \u9884\u7F6E\u300C\u5F85\u5904\u7406 / \u5904\u7406\u4E2D / \u5DF2\u5173\u95ED\u300D\u72B6\u6001\u6D41"],
+    build(doc, p) {
+      p.title = p.title || L("Bug \u8FFD\u8E2A\u5E93", "Bug Tracker");
+      p.icon = p.icon || "\u{1F41B}";
+      p.full = true;
+      const cTitle = col("title", L("Bug \u6807\u9898", "Bug Title"));
+      const cStatus = col("status", L("\u72B6\u6001", "Status"), 130, { options: [
+        { name: L("\u5F85\u5904\u7406", "Open"), color: "red" },
+        { name: L("\u5904\u7406\u4E2D", "In Progress"), color: "blue" },
+        { name: L("\u5DF2\u5173\u95ED", "Closed"), color: "green" }
+      ] });
+      const cPrio = col("select", L("\u4F18\u5148\u7EA7", "Priority"), 110, { options: [{ name: "P0", color: "red" }, { name: "P1", color: "orange" }, { name: "P2", color: "yellow" }, { name: "P3", color: "gray" }] });
+      const cMod = col("select", L("\u6A21\u5757", "Module"), 130, { options: [{ name: L("\u524D\u7AEF\u754C\u9762", "Frontend"), color: "purple" }, { name: L("\u540E\u7AEF\u63A5\u53E3", "Backend"), color: "blue" }, { name: L("\u6570\u636E\u540C\u6B65", "Sync"), color: "green" }] });
+      const cNote = col("text", L("\u590D\u73B0\u6B65\u9AA4 / \u5907\u6CE8", "Repro / Notes"), 260);
+      const dbBlock = createDB(doc, p, L("Bug \u6E05\u5355", "Issues"), [cTitle, cStatus, cPrio, cMod, cNote], [
+        newView("table", L("\u5168\u90E8\u95EE\u9898", "All Issues")),
+        newView("board", L("\u72B6\u6001\u770B\u677F", "Board"), { group: cStatus.id })
+      ]);
+      const db = doc.dbs[dbBlock.db];
+      const samples = [
+        [L("\u793A\u4F8B\uFF1A\u79FB\u52A8\u7AEF\u5F39\u7A97\u6EDA\u52A8\u7A7F\u900F", "Example: modal scroll bleed on mobile"), L("\u5F85\u5904\u7406", "Open"), "P2", L("\u524D\u7AEF\u754C\u9762", "Frontend"), L("\u5728\u7A84\u5C4F\u6253\u5F00\u5F39\u7A97\u5E76\u62D6\u52A8\u80CC\u666F", "Open modal on mobile and drag background")],
+        [L("\u793A\u4F8B\uFF1A\u5BFC\u51FA CSV \u4E2D\u6587\u4E71\u7801\u6821\u9A8C", "Example: verify CSV UTF-8 BOM"), L("\u5DF2\u5173\u95ED", "Closed"), "P3", L("\u6570\u636E\u540C\u6B65", "Sync"), L("\u5DF2\u6DFB\u52A0 UTF-8 BOM \u5E76\u9A8C\u8BC1\u901A\u8FC7", "UTF-8 BOM verified")]
+      ];
+      for (const [name, st, pr, mod, nt] of samples) {
+        const r = row(doc, db, name);
+        setCell(doc, r, cStatus, st);
+        setCell(doc, r, cPrio, pr);
+        setCell(doc, r, cMod, mod);
+        setCell(doc, r, cNote, nt);
       }
-      p.blocks=[
-        block('callout',L('请按「复现步骤 + 预期结果 + 实际表现」提交问题，修复验证后将状态改为「已关闭」。','Include repro steps, expected and actual behavior. Close once verified.'),{emoji:'🛠️'}),
-        dbBlock,
-      ]
-    },
+      p.blocks = [
+        block("callout", L("\u8BF7\u6309\u300C\u590D\u73B0\u6B65\u9AA4 + \u9884\u671F\u7ED3\u679C + \u5B9E\u9645\u8868\u73B0\u300D\u63D0\u4EA4\u95EE\u9898\uFF0C\u4FEE\u590D\u9A8C\u8BC1\u540E\u5C06\u72B6\u6001\u6539\u4E3A\u300C\u5DF2\u5173\u95ED\u300D\u3002", "Include repro steps, expected and actual behavior. Close once verified."), { emoji: "\u{1F6E0}\uFE0F" }),
+        dbBlock
+      ];
+    }
   },
   {
-    id:'weekly',
-    category:'团队协作',
-    categoryEn:'Team',
-    icon:'📊',
-    name:'周报与复盘',
-    nameEn:'Weekly Update',
-    desc:'沉淀本周成果、指标变化、阻塞风险与下周优先级，方便团队异步同步。',
-    descEn:'Summarize wins, metrics, risks and next week\'s priorities.',
-    hasDb:false,
-    preview:['🏆 本周关键成果（附结果与数据）','🔄 进行中的重点工作','⚠️ 风险与需要协助的事项','☐ 下周 Top 3 目标'],
-    build(doc,p){
-      p.title=p.title||L('周报','Weekly Update')+' · '+dayKey()
-      p.icon=p.icon||'📊'
-      p.blocks=[
-        block('h2',L('本周核心成果','Key Wins This Week')),
-        block('bullet',L('成果 1：交付内容与影响指标','Win 1: deliverable and measurable impact')),
-        block('bullet',L('成果 2：解决的关键问题','Win 2: major issue resolved')),
-        block('h2',L('进行中事项','In Progress')),
-        block('bullet',L('当前进度与预计完成时间','Current progress and ETA')),
-        block('callout',L('风险与协助需求：目前无重大阻塞 / 需要某同学配合确认。','Risks & asks: list blockers or help needed.'),{emoji:'⚠️'}),
-        block('h2',L('下周计划','Next Week\'s Plan')),
-        block('todo',L('推进核心目标 A','Advance priority A')),
-        block('todo',L('完成阶段性评审与上线','Complete review and launch')),
-      ]
-    },
+    id: "weekly",
+    category: "\u56E2\u961F\u534F\u4F5C",
+    categoryEn: "Team",
+    icon: "\u{1F4CA}",
+    name: "\u5468\u62A5\u4E0E\u590D\u76D8",
+    nameEn: "Weekly Update",
+    desc: "\u6C89\u6DC0\u672C\u5468\u6210\u679C\u3001\u6307\u6807\u53D8\u5316\u3001\u963B\u585E\u98CE\u9669\u4E0E\u4E0B\u5468\u4F18\u5148\u7EA7\uFF0C\u65B9\u4FBF\u56E2\u961F\u5F02\u6B65\u540C\u6B65\u3002",
+    descEn: "Summarize wins, metrics, risks and next week's priorities.",
+    hasDb: false,
+    preview: ["\u{1F3C6} \u672C\u5468\u5173\u952E\u6210\u679C\uFF08\u9644\u7ED3\u679C\u4E0E\u6570\u636E\uFF09", "\u{1F504} \u8FDB\u884C\u4E2D\u7684\u91CD\u70B9\u5DE5\u4F5C", "\u26A0\uFE0F \u98CE\u9669\u4E0E\u9700\u8981\u534F\u52A9\u7684\u4E8B\u9879", "\u2610 \u4E0B\u5468 Top 3 \u76EE\u6807"],
+    build(doc, p) {
+      p.title = p.title || L("\u5468\u62A5", "Weekly Update") + " \xB7 " + dayKey();
+      p.icon = p.icon || "\u{1F4CA}";
+      p.blocks = [
+        block("h2", L("\u672C\u5468\u6838\u5FC3\u6210\u679C", "Key Wins This Week")),
+        block("bullet", L("\u6210\u679C 1\uFF1A\u4EA4\u4ED8\u5185\u5BB9\u4E0E\u5F71\u54CD\u6307\u6807", "Win 1: deliverable and measurable impact")),
+        block("bullet", L("\u6210\u679C 2\uFF1A\u89E3\u51B3\u7684\u5173\u952E\u95EE\u9898", "Win 2: major issue resolved")),
+        block("h2", L("\u8FDB\u884C\u4E2D\u4E8B\u9879", "In Progress")),
+        block("bullet", L("\u5F53\u524D\u8FDB\u5EA6\u4E0E\u9884\u8BA1\u5B8C\u6210\u65F6\u95F4", "Current progress and ETA")),
+        block("callout", L("\u98CE\u9669\u4E0E\u534F\u52A9\u9700\u6C42\uFF1A\u76EE\u524D\u65E0\u91CD\u5927\u963B\u585E / \u9700\u8981\u67D0\u540C\u5B66\u914D\u5408\u786E\u8BA4\u3002", "Risks & asks: list blockers or help needed."), { emoji: "\u26A0\uFE0F" }),
+        block("h2", L("\u4E0B\u5468\u8BA1\u5212", "Next Week's Plan")),
+        block("todo", L("\u63A8\u8FDB\u6838\u5FC3\u76EE\u6807 A", "Advance priority A")),
+        block("todo", L("\u5B8C\u6210\u9636\u6BB5\u6027\u8BC4\u5BA1\u4E0E\u4E0A\u7EBF", "Complete review and launch"))
+      ];
+    }
   },
   {
-    id:'reading',
-    category:'知识管理',
-    categoryEn:'Knowledge',
-    icon:'📖',
-    name:'深度阅读笔记',
-    nameEn:'Reading Notes',
-    desc:'记录书籍或长文的元信息、核心摘录、结构化提炼以及可落地的行动启发。',
-    descEn:'Capture metadata, quotes, distilled insights and practical takeaways.',
-    hasDb:false,
-    preview:['📊 作者 / 来源 / 评分简表','> 最打动人的一段原文摘录','• 核心观点与逻辑框架','☐ 读完后的实践行动'],
-    build(doc,p){
-      p.title=p.title||L('深度阅读笔记','Reading Notes')
-      p.icon=p.icon||'📖'
-      p.blocks=[
-        block('table','',{header:true,cells:[[L('书名 / 文章','Title'),L('作者 / 来源','Author / Source'),L('阅读日期','Date')],[L('填写名称','Enter title'),L('填写作者','Enter author'),dayKey()]]}),
-        block('h2',L('核心金句','Key Quote')),
-        block('quote',L('摘录最启发你的一句话或核心论点。','Capture the most resonant quote or thesis.')),
-        block('h2',L('结构化摘要','Structured Summary')),
-        block('bullet',L('核心问题：作者试图解决什么？','Core question: what problem is addressed?')),
-        block('bullet',L('关键论据与方法论：','Key arguments and framework:')),
-        block('h2',L('个人思考与行动','Reflections & Actions')),
-        block('todo',L('将其中一个方法应用到本周工作或生活中','Apply one concrete insight this week')),
-      ]
-    },
+    id: "reading",
+    category: "\u77E5\u8BC6\u7BA1\u7406",
+    categoryEn: "Knowledge",
+    icon: "\u{1F4D6}",
+    name: "\u6DF1\u5EA6\u9605\u8BFB\u7B14\u8BB0",
+    nameEn: "Reading Notes",
+    desc: "\u8BB0\u5F55\u4E66\u7C4D\u6216\u957F\u6587\u7684\u5143\u4FE1\u606F\u3001\u6838\u5FC3\u6458\u5F55\u3001\u7ED3\u6784\u5316\u63D0\u70BC\u4EE5\u53CA\u53EF\u843D\u5730\u7684\u884C\u52A8\u542F\u53D1\u3002",
+    descEn: "Capture metadata, quotes, distilled insights and practical takeaways.",
+    hasDb: false,
+    preview: ["\u{1F4CA} \u4F5C\u8005 / \u6765\u6E90 / \u8BC4\u5206\u7B80\u8868", "> \u6700\u6253\u52A8\u4EBA\u7684\u4E00\u6BB5\u539F\u6587\u6458\u5F55", "\u2022 \u6838\u5FC3\u89C2\u70B9\u4E0E\u903B\u8F91\u6846\u67B6", "\u2610 \u8BFB\u5B8C\u540E\u7684\u5B9E\u8DF5\u884C\u52A8"],
+    build(doc, p) {
+      p.title = p.title || L("\u6DF1\u5EA6\u9605\u8BFB\u7B14\u8BB0", "Reading Notes");
+      p.icon = p.icon || "\u{1F4D6}";
+      p.blocks = [
+        block("table", "", { header: true, cells: [[L("\u4E66\u540D / \u6587\u7AE0", "Title"), L("\u4F5C\u8005 / \u6765\u6E90", "Author / Source"), L("\u9605\u8BFB\u65E5\u671F", "Date")], [L("\u586B\u5199\u540D\u79F0", "Enter title"), L("\u586B\u5199\u4F5C\u8005", "Enter author"), dayKey()]] }),
+        block("h2", L("\u6838\u5FC3\u91D1\u53E5", "Key Quote")),
+        block("quote", L("\u6458\u5F55\u6700\u542F\u53D1\u4F60\u7684\u4E00\u53E5\u8BDD\u6216\u6838\u5FC3\u8BBA\u70B9\u3002", "Capture the most resonant quote or thesis.")),
+        block("h2", L("\u7ED3\u6784\u5316\u6458\u8981", "Structured Summary")),
+        block("bullet", L("\u6838\u5FC3\u95EE\u9898\uFF1A\u4F5C\u8005\u8BD5\u56FE\u89E3\u51B3\u4EC0\u4E48\uFF1F", "Core question: what problem is addressed?")),
+        block("bullet", L("\u5173\u952E\u8BBA\u636E\u4E0E\u65B9\u6CD5\u8BBA\uFF1A", "Key arguments and framework:")),
+        block("h2", L("\u4E2A\u4EBA\u601D\u8003\u4E0E\u884C\u52A8", "Reflections & Actions")),
+        block("todo", L("\u5C06\u5176\u4E2D\u4E00\u4E2A\u65B9\u6CD5\u5E94\u7528\u5230\u672C\u5468\u5DE5\u4F5C\u6216\u751F\u6D3B\u4E2D", "Apply one concrete insight this week"))
+      ];
+    }
   },
   {
-    id:'content',
-    category:'内容运营',
-    categoryEn:'Content',
-    icon:'🗓️',
-    name:'内容创作日历',
-    nameEn:'Content Calendar',
-    desc:'管理文章、视频、社媒选题与多渠道发布排期，内置表格与流程看板。',
-    descEn:'Plan articles, videos and posts across channels with Table + Board views.',
-    hasDb:true,
-    preview:['✨ 选题方向与内容定位','🗂️ 内联数据库：内容排期（表格 / 制作看板）','• 状态、渠道、计划发布日期'],
-    build(doc,p){
-      p.title=p.title||L('内容创作日历','Content Calendar')
-      p.icon=p.icon||'🗓️'
-      p.full=true
-      const cTitle=col('title',L('内容标题','Content Title'))
-      const cStatus=col('status',L('进度','Stage'),130,{options:[
-        {name:L('选题','Idea'),color:'gray'},
-        {name:L('撰写中','Drafting'),color:'blue'},
-        {name:L('已发布','Published'),color:'green'},
-      ]})
-      const cChannel=col('select',L('发布渠道','Channel'),130,{options:[
-        {name:L('公众号','WeChat'),color:'green'},
-        {name:L('小红书','Xiaohongshu'),color:'red'},
-        {name:L('个人博客','Blog'),color:'purple'},
-      ]})
-      const cDate=col('date',L('计划发布','Publish Date'))
-      const dbBlock=createDB(doc,p,L('内容排期','Content Schedule'),[cTitle,cStatus,cChannel,cDate],[
-        newView('table',L('排期总表','Schedule Table')),
-        newView('board',L('制作看板','Workflow Board'),{group:cStatus.id}),
-      ])
-      const db=doc.dbs[dbBlock.db]
-      const samples=[
-        [L('效率工具深度评测与工作流分享','Productivity workflow deep dive'),L('撰写中','Drafting'),L('小红书','Xiaohongshu'),plusDays(dayKey(),3)],
-        [L('季度复盘：个人知识库搭建指南','Building a personal knowledge base'),L('选题','Idea'),L('公众号','WeChat'),plusDays(dayKey(),10)],
-      ]
-      for(const [name,st,ch,dt] of samples){
-        const r=row(doc,db,name)
-        setCell(doc,r,cStatus,st)
-        setCell(doc,r,cChannel,ch)
-        setCell(doc,r,cDate,dt)
+    id: "content",
+    category: "\u5185\u5BB9\u8FD0\u8425",
+    categoryEn: "Content",
+    icon: "\u{1F5D3}\uFE0F",
+    name: "\u5185\u5BB9\u521B\u4F5C\u65E5\u5386",
+    nameEn: "Content Calendar",
+    desc: "\u7BA1\u7406\u6587\u7AE0\u3001\u89C6\u9891\u3001\u793E\u5A92\u9009\u9898\u4E0E\u591A\u6E20\u9053\u53D1\u5E03\u6392\u671F\uFF0C\u5185\u7F6E\u8868\u683C\u4E0E\u6D41\u7A0B\u770B\u677F\u3002",
+    descEn: "Plan articles, videos and posts across channels with Table + Board views.",
+    hasDb: true,
+    preview: ["\u2728 \u9009\u9898\u65B9\u5411\u4E0E\u5185\u5BB9\u5B9A\u4F4D", "\u{1F5C2}\uFE0F \u5185\u8054\u6570\u636E\u5E93\uFF1A\u5185\u5BB9\u6392\u671F\uFF08\u8868\u683C / \u5236\u4F5C\u770B\u677F\uFF09", "\u2022 \u72B6\u6001\u3001\u6E20\u9053\u3001\u8BA1\u5212\u53D1\u5E03\u65E5\u671F"],
+    build(doc, p) {
+      p.title = p.title || L("\u5185\u5BB9\u521B\u4F5C\u65E5\u5386", "Content Calendar");
+      p.icon = p.icon || "\u{1F5D3}\uFE0F";
+      p.full = true;
+      const cTitle = col("title", L("\u5185\u5BB9\u6807\u9898", "Content Title"));
+      const cStatus = col("status", L("\u8FDB\u5EA6", "Stage"), 130, { options: [
+        { name: L("\u9009\u9898", "Idea"), color: "gray" },
+        { name: L("\u64B0\u5199\u4E2D", "Drafting"), color: "blue" },
+        { name: L("\u5DF2\u53D1\u5E03", "Published"), color: "green" }
+      ] });
+      const cChannel = col("select", L("\u53D1\u5E03\u6E20\u9053", "Channel"), 130, { options: [
+        { name: L("\u516C\u4F17\u53F7", "WeChat"), color: "green" },
+        { name: L("\u5C0F\u7EA2\u4E66", "Xiaohongshu"), color: "red" },
+        { name: L("\u4E2A\u4EBA\u535A\u5BA2", "Blog"), color: "purple" }
+      ] });
+      const cDate = col("date", L("\u8BA1\u5212\u53D1\u5E03", "Publish Date"));
+      const dbBlock = createDB(doc, p, L("\u5185\u5BB9\u6392\u671F", "Content Schedule"), [cTitle, cStatus, cChannel, cDate], [
+        newView("table", L("\u6392\u671F\u603B\u8868", "Schedule Table")),
+        newView("board", L("\u5236\u4F5C\u770B\u677F", "Workflow Board"), { group: cStatus.id })
+      ]);
+      const db = doc.dbs[dbBlock.db];
+      const samples = [
+        [L("\u6548\u7387\u5DE5\u5177\u6DF1\u5EA6\u8BC4\u6D4B\u4E0E\u5DE5\u4F5C\u6D41\u5206\u4EAB", "Productivity workflow deep dive"), L("\u64B0\u5199\u4E2D", "Drafting"), L("\u5C0F\u7EA2\u4E66", "Xiaohongshu"), plusDays(3)],
+        [L("\u5B63\u5EA6\u590D\u76D8\uFF1A\u4E2A\u4EBA\u77E5\u8BC6\u5E93\u642D\u5EFA\u6307\u5357", "Building a personal knowledge base"), L("\u9009\u9898", "Idea"), L("\u516C\u4F17\u53F7", "WeChat"), plusDays(10)]
+      ];
+      for (const [name, st, ch, dt] of samples) {
+        const r = row(doc, db, name);
+        setCell(doc, r, cStatus, st);
+        setCell(doc, r, cChannel, ch);
+        setCell(doc, r, cDate, dt);
       }
-      p.blocks=[
-        block('callout',L('先在「选题」列收集灵感，确定排期后推进到「撰写中」，发布后归档数据复盘。','Collect ideas, draft on schedule, and track published pieces below.'),{emoji:'✍️'}),
-        dbBlock,
-      ]
-    },
-  },
-]
-
-export function applyTemplate(doc,targetPage,tplId){
-  const tpl=TEMPLATES.find(t=>t.id===tplId)||TEMPLATES[0]
-  const page=targetPage||newPage('')
-  if(!targetPage)doc.pages[page.id]=page
-  tpl.build(doc,page)
-  page.updated=Date.now()
-  return page
+      p.blocks = [
+        block("callout", L("\u5148\u5728\u300C\u9009\u9898\u300D\u5217\u6536\u96C6\u7075\u611F\uFF0C\u786E\u5B9A\u6392\u671F\u540E\u63A8\u8FDB\u5230\u300C\u64B0\u5199\u4E2D\u300D\uFF0C\u53D1\u5E03\u540E\u5F52\u6863\u6570\u636E\u590D\u76D8\u3002", "Collect ideas, draft on schedule, and track published pieces below."), { emoji: "\u270D\uFE0F" }),
+        dbBlock
+      ];
+    }
+  }
+];
+function applyTemplate(doc, targetPage, tplId) {
+  const tpl = TEMPLATES.find((t) => t.id === tplId) || TEMPLATES[0];
+  const page = targetPage || newPage("");
+  if (!targetPage) doc.pages[page.id] = page;
+  tpl.build(doc, page);
+  page.updated = Date.now();
+  return page;
 }
-
-export function templateGallery(targetPage=null){
-  const categories=['全部',...new Set(TEMPLATES.map(t=>t.category))]
-  let activeCat='全部'
-  let activeId=TEMPLATES[0].id
-  let queryTerm=''
-  const catBar=div('tpl-cats')
-  const listEl=div('tpl-list')
-  const previewEl=div('tpl-preview')
-  const searchBox=input('',L('搜索模板…','Search templates…'),v=>{queryTerm=v.trim().toLowerCase();draw()})
-
-  function useTemplate(inPlace){
-    const tpl=TEMPLATES.find(t=>t.id===activeId)
-    if(!tpl)return
-    closeModal()
-    if(inPlace&&targetPage){
-      change(L('应用模板 · ','Apply template · ')+L(tpl.name,tpl.nameEn),()=>{
-        applyTemplate(S.doc,targetPage,tpl.id)
-      },true,targetPage)
-      toast(L('已应用模板「'+tpl.name+'」','Applied template "'+tpl.nameEn+'"'))
-    }else{
-      let created
-      change(L('从模板新建 · ','New from template · ')+L(tpl.name,tpl.nameEn),()=>{
-        created=applyTemplate(S.doc,null,tpl.id)
-      },true,null)
-      if(created){
-        S.navigate(created)
-        toast(L('已从模板创建「'+title(created)+'」','Created "'+title(created)+'" from template'))
+function templateGallery(targetPage = null) {
+  const categories = ["\u5168\u90E8", ...new Set(TEMPLATES.map((t) => t.category))];
+  let activeCat = "\u5168\u90E8";
+  let activeId = TEMPLATES[0].id;
+  let queryTerm = "";
+  const catBar = div("tpl-cats");
+  const listEl = div("tpl-list");
+  const previewEl = div("tpl-preview");
+  const searchBox = input("", L("\u641C\u7D22\u6A21\u677F\u2026", "Search templates\u2026"), (v) => {
+    queryTerm = v.trim().toLowerCase();
+    draw();
+  });
+  function useTemplate(inPlace) {
+    const tpl = TEMPLATES.find((t) => t.id === activeId);
+    if (!tpl) return;
+    closeModal();
+    if (inPlace && targetPage) {
+      change(L("\u5E94\u7528\u6A21\u677F \xB7 ", "Apply template \xB7 ") + L(tpl.name, tpl.nameEn), () => {
+        applyTemplate(S.doc, targetPage, tpl.id);
+      }, true, targetPage);
+      toast(L("\u5DF2\u5E94\u7528\u6A21\u677F\u300C" + tpl.name + "\u300D", 'Applied template "' + tpl.nameEn + '"'));
+    } else {
+      let created;
+      change(L("\u4ECE\u6A21\u677F\u65B0\u5EFA \xB7 ", "New from template \xB7 ") + L(tpl.name, tpl.nameEn), () => {
+        created = applyTemplate(S.doc, null, tpl.id);
+      }, true, null);
+      if (created) {
+        S.navigate(created);
+        toast(L("\u5DF2\u4ECE\u6A21\u677F\u521B\u5EFA\u300C" + title(created) + "\u300D", 'Created "' + title(created) + '" from template'));
       }
     }
   }
-
-  function drawPreview(tpl){
-    if(!tpl){
-      previewEl.replaceChildren(div('empty-state',icon('book',32),L('请选择一个模板查看预览','Select a template to preview')))
-      return
+  function drawPreview(tpl) {
+    if (!tpl) {
+      previewEl.replaceChildren(div("empty-state", icon("book", 32), L("\u8BF7\u9009\u62E9\u4E00\u4E2A\u6A21\u677F\u67E5\u770B\u9884\u89C8", "Select a template to preview")));
+      return;
     }
-    const items=tpl.preview.map(line=>div('tpl-preview-line',line))
-    const actions=[]
-    if(targetPage){
-      actions.push(btn('plus',L('创建为新页面','Create as new page'),()=>useTemplate(false),'btn border'))
-      actions.push(btn('sparkles',L('应用到当前页面','Apply to current page'),()=>useTemplate(true),'btn primary'))
-    }else{
-      actions.push(btn('sparkles',L('使用此模板','Use template'),()=>useTemplate(false),'btn primary'))
+    const items = tpl.preview.map((line) => div("tpl-preview-line", line));
+    const actions = [];
+    if (targetPage) {
+      actions.push(btn("plus", L("\u521B\u5EFA\u4E3A\u65B0\u9875\u9762", "Create as new page"), () => useTemplate(false), "btn border"));
+      actions.push(btn("sparkles", L("\u5E94\u7528\u5230\u5F53\u524D\u9875\u9762", "Apply to current page"), () => useTemplate(true), "btn primary"));
+    } else {
+      actions.push(btn("sparkles", L("\u4F7F\u7528\u6B64\u6A21\u677F", "Use template"), () => useTemplate(false), "btn primary"));
     }
     previewEl.replaceChildren(
-      div('tpl-preview-head',
-        span('tpl-preview-icon',tpl.icon),
-        div('stack',
-          h('h3','',L(tpl.name,tpl.nameEn)),
-          div('row',
-            span('tag',L(tpl.category,tpl.categoryEn)),
-            tpl.hasDb?span('tag',L('含内联数据库','Includes database')):null,
-          ),
-        ),
+      div(
+        "tpl-preview-head",
+        span("tpl-preview-icon", tpl.icon),
+        div(
+          "stack",
+          h("h3", "", L(tpl.name, tpl.nameEn)),
+          div(
+            "row",
+            span("tag", L(tpl.category, tpl.categoryEn)),
+            tpl.hasDb ? span("tag", L("\u542B\u5185\u8054\u6570\u636E\u5E93", "Includes database")) : null
+          )
+        )
       ),
-      div('tpl-preview-desc',L(tpl.desc,tpl.descEn)),
-      div('tpl-preview-card',
-        div('tpl-preview-card-head',icon('page',15),span('',L('模板结构预览','Template structure preview'))),
-        div('tpl-preview-body',items),
+      div("tpl-preview-desc", L(tpl.desc, tpl.descEn)),
+      div(
+        "tpl-preview-card",
+        div("tpl-preview-card-head", icon("page", 15), span("", L("\u6A21\u677F\u7ED3\u6784\u9884\u89C8", "Template structure preview"))),
+        div("tpl-preview-body", items)
       ),
       grow(),
-      div('tpl-preview-foot',actions),
-    )
+      div("tpl-preview-foot", actions)
+    );
   }
-
-  function draw(){
-    catBar.replaceChildren(...categories.map(cat=>{
-      const labelTxt=cat==='全部'?L('全部','All'):cat
-      return btn(null,labelTxt,()=>{activeCat=cat;draw()},'btn small tpl-cat'+(activeCat===cat?' active':''))
-    }))
-    const filtered=TEMPLATES.filter(t=>{
-      if(activeCat!=='全部'&&t.category!==activeCat)return false
-      if(!queryTerm)return true
-      return [t.name,t.nameEn,t.category,t.categoryEn,t.desc,t.descEn].join(' ').toLowerCase().includes(queryTerm)
-    })
-    if(filtered.length&&!filtered.some(t=>t.id===activeId))activeId=filtered[0].id
-    if(!filtered.length){
-      listEl.replaceChildren(div('empty-state',icon('search',26),L('没有匹配的模板','No matching templates')))
-      drawPreview(null)
-      return
+  function draw() {
+    catBar.replaceChildren(...categories.map((cat) => {
+      const labelTxt = cat === "\u5168\u90E8" ? L("\u5168\u90E8", "All") : cat;
+      return btn(null, labelTxt, () => {
+        activeCat = cat;
+        draw();
+      }, "btn small tpl-cat" + (activeCat === cat ? " active" : ""));
+    }));
+    const filtered = TEMPLATES.filter((t) => {
+      if (activeCat !== "\u5168\u90E8" && t.category !== activeCat) return false;
+      if (!queryTerm) return true;
+      return [t.name, t.nameEn, t.category, t.categoryEn, t.desc, t.descEn].join(" ").toLowerCase().includes(queryTerm);
+    });
+    if (filtered.length && !filtered.some((t) => t.id === activeId)) activeId = filtered[0].id;
+    if (!filtered.length) {
+      listEl.replaceChildren(div("empty-state", icon("search", 26), L("\u6CA1\u6709\u5339\u914D\u7684\u6A21\u677F", "No matching templates")));
+      drawPreview(null);
+      return;
     }
-    listEl.replaceChildren(...filtered.map(t=>{
-      const card=h('button',{
-        type:'button',
-        class:'tpl-item'+(t.id===activeId?' active':''),
-        onclick:()=>{activeId=t.id;draw()},
-      },
-        span('tpl-item-icon',t.icon),
-        div('grow',
-          div('tpl-item-title',span('truncate',L(t.name,t.nameEn)),t.hasDb?span('tpl-db-pill','DB'):null),
-          div('meta truncate',L(t.category,t.categoryEn)),
-        ),
-      )
-      return card
-    }))
-    drawPreview(filtered.find(t=>t.id===activeId)||filtered[0])
+    listEl.replaceChildren(...filtered.map((t) => {
+      const card = h(
+        "button",
+        {
+          type: "button",
+          class: "tpl-item" + (t.id === activeId ? " active" : ""),
+          onclick: () => {
+            activeId = t.id;
+            draw();
+          }
+        },
+        span("tpl-item-icon", t.icon),
+        div(
+          "grow",
+          div("tpl-item-title", span("truncate", L(t.name, t.nameEn)), t.hasDb ? span("tpl-db-pill", "DB") : null),
+          div("meta truncate", L(t.category, t.categoryEn))
+        )
+      );
+      return card;
+    }));
+    drawPreview(filtered.find((t) => t.id === activeId) || filtered[0]);
   }
-
-  draw()
+  draw();
   modal([
-    modalHead(L('模板中心','Templates')),
-    div('tpl-shell',
-      div('tpl-nav',searchBox,catBar,listEl),
-      previewEl,
-    ),
-  ],{width:820,cls:'tpl-modal'})
+    modalHead(L("\u6A21\u677F\u4E2D\u5FC3", "Templates")),
+    div(
+      "tpl-shell",
+      div("tpl-nav", searchBox, catBar, listEl),
+      previewEl
+    )
+  ], { width: 820, cls: "tpl-modal" });
 }
+export {TEMPLATES, applyTemplate, templateGallery}

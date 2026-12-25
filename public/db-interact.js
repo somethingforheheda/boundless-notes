@@ -1,4 +1,4 @@
-// Auto-generated from engine/table-interaction.ts by ops/engine-build.mjs. Do not edit directly.
+// Auto-generated from engine/table-interaction.ts by ops/engine-build.ts. Do not edit directly.
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 

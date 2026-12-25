@@ -348,8 +348,8 @@ async function main() {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(HTML)
   })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  const port = server.address().port
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const port = (server.address() as any).port
   const browser = await chromium.launch({
     executablePath: CHROME_PATH,
     headless: true,

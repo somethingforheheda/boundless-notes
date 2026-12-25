@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core'
 
 const probe = net.createServer().listen(0, '127.0.0.1')
 await once(probe, 'listening')
-const port = probe.address().port
+const port = (probe.address() as any).port
 await new Promise((resolve) => probe.close(resolve))
 const origin = 'http://127.0.0.1:' + port
 const service = spawn('python3', ['lab/qa_team.py', '--guided', '--port', String(port)], {
@@ -202,7 +202,7 @@ try {
         const entries = desk.locator('#scroll .record-list')
         assert.equal(await entries.first().locator('.row-tools').isVisible(), false)
         const cdp = await desk.context().newCDPSession(desk)
-        const hold = (type, point) => cdp.send('Input.dispatchTouchEvent', {
+        const hold = (type: any, point?: any) => cdp.send('Input.dispatchTouchEvent', {
           type, touchPoints: point ? [point] : [],
         })
         const start = await entries.first().locator('.card-name').boundingBox()
@@ -214,7 +214,7 @@ try {
         await hold('touchMove', { x, y: end.y + end.height - 7 })
         await desk.locator('.record-list.drop-after').waitFor()
         await hold('touchEnd')
-        await desk.waitForFunction((id) => document.querySelectorAll('.record-list')[1]?.dataset.row === id, id)
+        await desk.waitForFunction((id) => (document.querySelectorAll('.record-list')[1] as any)?.dataset.row === id, id)
         assert.equal(await desk.locator('#peek>*').count(), 0)
         console.log('PASS touch hold to reorder list with no visible handle')
       }

@@ -1,4 +1,3 @@
-// Compatibility facade delegating to the TypeScript-compiled Formula 2.0 engine (db-formula.js).
+// Auto-generated from web/formula.ts by ops/web-build.ts. Do not edit directly.
 import {pageReference, functionNames, compileFormula, parseFormulaAst, tokenizeFormula, analyzeFormula, functionCatalog, getFunctionMeta, registerFormulaFunction, getFormulaGraph, getCachedComputed, setCachedComputed, invalidateFormulaRecord, invalidateFormulaDatabase, invalidateCrossDatabaseDependents, inspectFormulaCaret} from './db-formula.js'
-
-export {pageReference, functionNames, compileFormula, parseFormulaAst, tokenizeFormula, analyzeFormula, functionCatalog, getFunctionMeta, registerFormulaFunction, getFormulaGraph, getCachedComputed, setCachedComputed, invalidateFormulaRecord, invalidateFormulaDatabase, invalidateCrossDatabaseDependents, inspectFormulaCaret}
+export {analyzeFormula, compileFormula, functionCatalog, functionNames, getCachedComputed, getFormulaGraph, getFunctionMeta, inspectFormulaCaret, invalidateCrossDatabaseDependents, invalidateFormulaDatabase, invalidateFormulaRecord, pageReference, parseFormulaAst, registerFormulaFunction, setCachedComputed, tokenizeFormula}

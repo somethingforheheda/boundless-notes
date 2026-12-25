@@ -8,7 +8,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
-import { SCENARIOS, generateWorkspace } from '../bench/dataset.mjs'
+import { SCENARIOS, generateWorkspace } from '../bench/dataset.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PUBLIC = path.join(ROOT, 'public')
@@ -24,8 +24,8 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
 }
 
-function startServer(datasets) {
-  return new Promise((resolve) => {
+function startServer(datasets: any): Promise<any> {
+  return new Promise<any>((resolve) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1')
       if (url.pathname === '/mode.json') {
@@ -66,7 +66,7 @@ function startServer(datasets) {
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' })
       fs.createReadStream(file).pipe(res)
     })
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }))
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: (server.address() as any).port }))
   })
 }
 
@@ -160,12 +160,12 @@ async function runTests() {
 
       // Edge 1: Scroll rapidly while editing -> editing row r_0 stays pinned & editor stays alive
       const scrollState = await page.evaluate(async () => {
-        const scroller = document.querySelector('.db-vscroll')
+        const scroller = (document.querySelector('.db-vscroll') as any)
         scroller.scrollTop = 18000
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         return {
-          rowPinned: !!document.querySelector('.db-row[data-row="r_0"]'),
-          editorOpen: !!document.querySelector('.text-cell-pop .cell-input'),
+          rowPinned: !!(document.querySelector('.db-row[data-row="r_0"]') as any),
+          editorOpen: !!(document.querySelector('.text-cell-pop .cell-input') as any),
         }
       })
       assert.equal(scrollState.rowPinned, true, 'Editing row must remain mounted when scrolled')
@@ -180,7 +180,7 @@ async function runTests() {
         setCell(S.doc, S.doc.pages.r_5, column(db, 'c_qty'), 777)
         S.render('db:' + db.id)
         await new Promise((r) => requestAnimationFrame(r))
-        const inp = document.querySelector('.text-cell-pop .cell-input')
+        const inp = (document.querySelector('.text-cell-pop .cell-input') as any)
         return {
           stillOpen: !!inp,
           valueKept: inp?.value,
@@ -206,19 +206,19 @@ async function runTests() {
       await page.waitForSelector('.text-cell-pop .cell-input')
       // Simulate IME compositionstart -> update -> Enter during composition (must NOT close) -> compositionend -> Enter (commits)
       const imeResult = await page.evaluate(() => {
-        const inp = document.querySelector('.text-cell-pop .cell-input')
+        const inp = (document.querySelector('.text-cell-pop .cell-input') as any)
         inp.value = ''
         inp.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
         inp.value = '无界笔记引擎'
         inp.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: '无界笔记引擎' }))
         // Keydown Enter while composing must NOT dismiss
         inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true }))
-        const openDuringCompose = !!document.querySelector('#pop .text-cell-pop .cell-input')
+        const openDuringCompose = !!(document.querySelector('#pop .text-cell-pop .cell-input') as any)
         inp.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '无界笔记引擎' }))
         inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: false }))
         return {
           openDuringCompose,
-          closedAfterCommit: !document.querySelector('#pop .text-cell-pop .cell-input'),
+          closedAfterCommit: !(document.querySelector('#pop .text-cell-pop .cell-input') as any),
           saved: window.__E2E__.stateMod.S.doc.pages.r_1.props.c_note,
         }
       })
@@ -235,34 +235,34 @@ async function runTests() {
         const { column } = window.__E2E__.modelMod
         const ctxObj = S.context('bench_main_block')
         const fCol = column(ctxObj.db, 'c_total')
-        propertySettings(ctxObj, fCol, document.querySelector('.head-cell[data-col="c_total"]'))
+        propertySettings(ctxObj, fCol, (document.querySelector('.head-cell[data-col="c_total"]') as any))
         await new Promise((r) => requestAnimationFrame(r))
-        const editBtn = [...document.querySelectorAll('#pop button')].find((b) => b.textContent.includes('编辑公式'))
+        const editBtn = [...(document.querySelectorAll('#pop button') as any)].find((b) => b.textContent.includes('编辑公式'))
         editBtn?.click()
         await new Promise((r) => requestAnimationFrame(r))
-        const ta = document.querySelector('.formula-textarea')
-        const hl = document.querySelector('.formula-highlight')
+        const ta = (document.querySelector('.formula-textarea') as any)
+        const hl = (document.querySelector('.formula-highlight') as any)
         const hasTokens = hl.querySelectorAll('.ft-prop,.ft-fn,.ft-op').length > 0
         // Type invalid formula to verify Chinese error highlighting
         ta.value = 'round(prop("工时"), )'
         ta.selectionStart = ta.selectionEnd = ta.value.length
         ta.dispatchEvent(new Event('input', { bubbles: true }))
         await new Promise((r) => requestAnimationFrame(r))
-        const errText = document.querySelector('.formula-result')?.textContent || ''
+        const errText = (document.querySelector('.formula-result') as any)?.textContent || ''
         const hasWavy = !!hl.querySelector('.ft-err')
         // Type function call prefix to verify signature bar
         ta.value = 'round(prop("工时") * 1.5, 2)'
         ta.selectionStart = ta.selectionEnd = 10
         ta.dispatchEvent(new Event('input', { bubbles: true }))
         await new Promise((r) => requestAnimationFrame(r))
-        const sigVisible = !document.querySelector('.formula-sig-bar')?.hidden
-        const previewText = document.querySelector('.formula-result')?.textContent || ''
+        const sigVisible = !(document.querySelector('.formula-sig-bar') as any)?.hidden
+        const previewText = (document.querySelector('.formula-result') as any)?.textContent || ''
         // Save a new formula after the original cells have already been rendered.
         ta.value = '1234567'
         ta.dispatchEvent(new Event('input', { bubbles: true }))
-        document.querySelector('#dialog .modal-foot .primary').click()
+        (document.querySelector('#dialog .modal-foot .primary') as any).click()
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-        const saved = document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_total"]')?.textContent
+        const saved = (document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_total"]') as any)?.textContent
         return { hasTokens, errText, hasWavy, sigVisible, previewText, saved }
       })
       assert.equal(fCheck.saved?.replaceAll(',', ''), '1234567')
@@ -276,36 +276,36 @@ async function runTests() {
     await record('4. All 8 database views switch & Form validation + Timeline zoom + Filter disappearing selected row (Edge 6)', async () => {
       const viewReport = await page.evaluate(async () => {
         const { S } = window.__E2E__.stateMod
-        const tabs = [...document.querySelectorAll('.view-tab')]
+        const tabs = [...(document.querySelectorAll('.view-tab') as any)]
         const visited = []
         for (const tab of tabs) {
           tab.click()
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-          const cls = document.querySelector('.database')?.className || ''
+          const cls = (document.querySelector('.database') as any)?.className || ''
           visited.push(cls.match(/layout-(\w+)/)?.[1] || 'unknown')
           if (cls.includes('layout-timeline')) {
-            const quarterBtn = [...document.querySelectorAll('.timeline-scales button')].find((b) => b.textContent === '季')
+            const quarterBtn = [...(document.querySelectorAll('.timeline-scales button') as any)].find((b) => b.textContent === '季')
             quarterBtn?.click()
             await new Promise((r) => requestAnimationFrame(r))
           }
           if (cls.includes('layout-form')) {
             // Submit empty form -> expect validation error banner
-            document.querySelector('.data-form button[type="submit"]')?.click()
+            (document.querySelector('.data-form button[type="submit"]') as any)?.click()
             await new Promise((r) => requestAnimationFrame(r))
-            const errShown = !document.querySelector('.form-feedback.error')?.hidden
+            const errShown = !(document.querySelector('.form-feedback.error') as any)?.hidden
             if (!errShown) throw Error('Form did not show validation error for empty title')
           }
         }
         // Switch back to table and verify Edge 6 (filter removes focused row safely)
-        document.querySelector('.view-tab')?.click()
+        (document.querySelector('.view-tab') as any)?.click()
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-        const firstCell = document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_qty"]')
+        const firstCell = (document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_qty"]') as any)
         firstCell?.click()
         const ctxObj = S.context('bench_main_block')
         ctxObj.v.filters = [{ col: 'title', op: 'eq', value: '__NON_EXISTENT_VALUE__' }]
         S.redrawRows(ctxObj)
         await new Promise((r) => requestAnimationFrame(r))
-        const emptyShown = !document.querySelector('.db-empty-hint')?.hidden
+        const emptyShown = !(document.querySelector('.db-empty-hint') as any)?.hidden
         const cellCleared = S.cell === null
         ctxObj.v.filters = []
         S.redrawRows(ctxObj)
@@ -321,8 +321,8 @@ async function runTests() {
     await record('5. Multiple inline databases maintain independent virtual scroll & state (Edge 10)', async () => {
       await loadScenario(page, baseUrl, 'multi')
       const multiState = await page.evaluate(async () => {
-        const dbs = [...document.querySelectorAll('.database')].map((d) => ({ block: d.dataset.block, cls: d.className }))
-        const scrollers = [...document.querySelectorAll('.db-vscroll')]
+        const dbs = [...(document.querySelectorAll('.database') as any)].map((d) => ({ block: d.dataset.block, cls: d.className }))
+        const scrollers = [...(document.querySelectorAll('.db-vscroll') as any)]
         if (scrollers.length !== 2) throw Error(`Expected 2 virtual scrollers, got ${scrollers.length}; dbs=${JSON.stringify(dbs)}`)
         scrollers[0].scrollTop = 2200
         scrollers[1].scrollTop = 400
@@ -342,11 +342,11 @@ async function runTests() {
     await record('6. 100,000-row extreme dataset: scroll to exact last row #100,000 (Edge 11)', async () => {
       await loadScenario(page, baseUrl, 'extreme')
       const lastState = await page.evaluate(async () => {
-        const scroller = document.querySelector('.db-vscroll')
+        const scroller = (document.querySelector('.db-vscroll') as any)
         scroller.scrollTop = scroller.scrollHeight
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))
-        const mountedIds = [...document.querySelectorAll('.db-row')].map((el) => el.dataset.row)
-        const totalDom = document.querySelectorAll('*').length
+        const mountedIds = [...(document.querySelectorAll('.db-row') as any)].map((el) => el.dataset.row)
+        const totalDom = (document.querySelectorAll('*') as any).length
         return { mountedIds, hasLastRow: mountedIds.includes('r_99999'), totalDom, scrollTop: scroller.scrollTop }
       })
       assert.equal(lastState.hasLastRow, true, `r_99999 not found in mounted rows: ${lastState.mountedIds.slice(-5).join(',')}`)
@@ -376,7 +376,7 @@ async function runTests() {
       // Second tab in same browser context verifies independent session without crashing
       const page2 = await ctx.newPage()
       await loadScenario(page2, baseUrl, 'daily')
-      const tab2Rows = await page2.evaluate(() => document.querySelectorAll('.db-row').length)
+      const tab2Rows = await page2.evaluate(() => (document.querySelectorAll('.db-row') as any).length)
       assert.ok(tab2Rows > 0 && tab2Rows < 60)
       await page2.close()
       return `dark=${darkBg}, light=${lightBg}, tab2Rows=${tab2Rows}`
@@ -396,20 +396,20 @@ async function runTests() {
         ctxObj.v.freeze = 'c_priority'
         S.redrawRows(ctxObj)
         await new Promise((r) => requestAnimationFrame(r))
-        const frozenHeaders = document.querySelectorAll('.db-vhead .head-cell.frozen').length
-        const vscroll = document.querySelector('.db-vscroll')
+        const frozenHeaders = (document.querySelectorAll('.db-vhead .head-cell.frozen') as any).length
+        const vscroll = (document.querySelector('.db-vscroll') as any)
         const canScrollX = vscroll.scrollWidth > vscroll.clientWidth
         const pageOverflowX = document.documentElement.scrollWidth > window.innerWidth + 2
         // Select a row -> verify bottom-docked fixed bulk-bar
         ctxObj.select(S.doc.pages.r_0)
         await new Promise((r) => requestAnimationFrame(r))
-        const bulkBar = document.querySelector('.bulk-bar')
+        const bulkBar = (document.querySelector('.bulk-bar') as any)
         const bulkPos = bulkBar ? getComputedStyle(bulkBar).position : ''
         // Open status cell -> verify motion-sheet bottom sheet
-        document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_status"]')?.click()
+        ;(document.querySelector('.db-row[data-row="r_0"] .db-cell[data-col="c_status"]') as any)?.click()
         await new Promise((r) => setTimeout(r, 340))
-        const hasSheet = !!document.querySelector('#pop .motion-sheet')
-        const rowCheckVisible = !!document.querySelector('.db-row[data-row="r_0"] .row-selector input')
+        const hasSheet = !!(document.querySelector('#pop .motion-sheet') as any)
+        const rowCheckVisible = !!(document.querySelector('.db-row[data-row="r_0"] .row-selector input') as any)
         return { frozenHeaders, canScrollX, pageOverflowX, bulkPos, hasSheet, rowCheckVisible }
       })
       await mPage.screenshot({ path: path.join(SHOT_DIR, 'after-mobile.png') })

@@ -216,7 +216,7 @@ async def bench(url):
     await client.close()
     start = Mock.requests.count("cancel")
     proc = subprocess.run(
-        ["node", str(BASE / "vercel.mjs"), url], capture_output=True, text=True, timeout=25
+        ["node", str(BASE / "vercel.ts"), url], capture_output=True, text=True, timeout=25
     )
     assert proc.returncode == 0, proc.stderr[-600:]
     rows = [json.loads(line) for line in proc.stdout.splitlines()]

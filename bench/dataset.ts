@@ -97,8 +97,8 @@ export function generateWorkspace({ rows = 1000, cols = 20, seed = 20261223 } = 
   const mainBlockId = 'bench_main_block'
   const mainViewId = 'bench_main_view'
 
-  const pages = {}
-  const dbs = {}
+  const pages: Record<string, any> = {}
+  const dbs: Record<string, any> = {}
 
   // Target database for relations & rollups (24 records)
   const relOrder = []
@@ -158,7 +158,7 @@ export function generateWorkspace({ rows = 1000, cols = 20, seed = 20261223 } = 
   }
 
   // Main database columns (at least 10 core typed columns + dynamically scaled extra columns)
-  const columns = [
+  const columns: any[] = [
     { id: 'title', type: 'title', name: '任务名称', width: 280, options: [] },
     { id: 'c_status', type: 'status', name: '状态', width: 130, options: STATUSES },
     { id: 'c_priority', type: 'select', name: '优先级', width: 120, options: PRIORITIES },
@@ -214,7 +214,7 @@ export function generateWorkspace({ rows = 1000, cols = 20, seed = 20261223 } = 
     const emoji = EMOJIS[i % EMOJIS.length]
     const phrase = PHRASES[i % PHRASES.length]
     const isNullish = i % 17 === 0
-    const props = {}
+    const props: Record<string, any> = {}
 
     if (!isNullish) {
       props.c_status = STATUSES[Math.floor(rand() * STATUSES.length)].name

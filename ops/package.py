@@ -24,10 +24,13 @@ DOCS = """
 agents.md remote-mcp.md database-v3.md deploy.md guide.md migrate.md openapi.json
 """.split()
 TESTS = """
-browser-e2e-v3.mjs browser-team-v3.mjs browser-storage.js browser-uploads.js browser_check.py cells.test.js client.test.js
-formula-engine.test.js formulas.test.js interaction.test.js large_upload.py migration.test.js model.test.js query-engine.test.js recents.test.js stress-consistency.test.js test_api.py
-test_backup.py test_media_store.py test_release.py test_server.py test_tunnel.py
-test_web_access.py uploads.test.js motion.test.js picker.test.js panels.test.js view-filters.test.js virtual-engine.test.js browser-motion.js
+ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py
+cells.test.ts cells.test.js client.test.ts client.test.js formula-engine.test.ts formula-engine.test.js formulas.test.ts formulas.test.js
+interaction.test.ts interaction.test.js large_upload.py migration.test.ts migration.test.js model.test.ts model.test.js
+motion.test.ts motion.test.js panels.test.ts panels.test.js picker.test.ts picker.test.js query-engine.test.ts query-engine.test.js
+recents.test.ts recents.test.js stress-consistency.test.ts stress-consistency.test.js uploads.test.ts uploads.test.js
+view-filters.test.ts view-filters.test.js virtual-engine.test.ts virtual-engine.test.js
+test_api.py test_backup.py test_media_store.py test_release.py test_server.py test_tunnel.py test_web_access.py
 """.split()
 RUNTIME={'server.py','web_access.py','access.html','access.js','media_store.py','notebook_api.py','boundless.py','ops/__init__.py','ops/linux.py','ops/tunnel.py','ops/backup.py','ops/standalone.py','LICENSE'}
 SOURCE={'README.md','README.en.md','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md','.gitignore',
@@ -48,15 +51,18 @@ codex-prompt.ts connections.css connections.ts ai-config.ts agent-ui.ts answer.t
 draft.ts draft-model.ts trace.ts mentions.ts agent.css append-preview.ts members.ts net.ts panels.ts page-context.ts portraits.ts portrait-variants.ts portrait-editor.ts portrait.css settings.ts settings.css sidebar.ts sidebar.css social.ts sync.ts tasks.ts team.css team.ts widgets.ts
 """.split()
 TEAM_TESTS = """
-client.test.mjs sync.test.mjs conftest.py test_oauth.py test_remote_mcp.py test_shared_agents.py test_tool_policy.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py test_workspaces.py
+client.test.ts client.test.mjs sync.test.ts sync.test.mjs conftest.py test_oauth.py test_remote_mcp.py test_shared_agents.py test_tool_policy.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py test_workspaces.py
 """.split()
 TEAM_LAB = """
-fake_provider.py qa_team.py team_load.py team_mcp.py paint.js agent-bench/README.md agent-bench/benchmark.py
-agent-bench/package-lock.json agent-bench/package.json agent-bench/requirements.in agent-bench/vercel.mjs
+fake_provider.py qa_team.py team_load.py team_mcp.py paint.ts paint.js agent-bench/README.md agent-bench/benchmark.py
+agent-bench/package-lock.json agent-bench/package.json agent-bench/requirements.in agent-bench/vercel.ts
 """.split()
-SOURCE.update({'package-lock.json','ops/team-build.mjs','ops/engine-build.mjs','tsconfig.json','tsconfig.engine.json','engine/formula-engine.ts','engine/query.ts','engine/table-interaction.ts','engine/virtual.ts','bench/dataset.mjs','bench/run-bench.mjs','bench/prototypes-compare.mjs','pytest.ini','requirements-team.in',
+WEB_TS = """
+access.ts app.ts archive.ts blocks.ts cells.ts database.ts db-formula.d.ts db-interact.d.ts db-query.d.ts db-virtual.d.ts editor.ts formula.ts history.ts icons.ts layouts.ts media.ts migration.ts model.ts motion.ts navigation.ts panels.ts picker.ts properties.ts recents.ts rich.ts seed.ts simple.ts state.ts storage.ts templates.ts transfer.ts types.ts ui.ts uploads.ts view-filters.ts views.ts
+""".split()
+SOURCE.update({'package-lock.json','ops/team-build.mjs','ops/team-build.ts','ops/engine-build.mjs','ops/engine-build.ts','ops/web-build.ts','tsconfig.json','tsconfig.engine.json','tsconfig.web.json','tsconfig.scripts.json','engine/formula-engine.ts','engine/query.ts','engine/table-interaction.ts','engine/virtual.ts','bench/dataset.ts','bench/run-bench.ts','bench/prototypes-compare.ts','pytest.ini','requirements-team.in',
                'requirements-team.txt','requirements-team-dev.txt','docs/team.md','docs/team-validation.md'})
-for prefix,names in [('team/',TEAM),('client/',TEAM_UI),('tests/team/',TEAM_TESTS),('lab/',TEAM_LAB)]:
+for prefix,names in [('team/',TEAM),('client/',TEAM_UI),('web/',WEB_TS),('tests/team/',TEAM_TESTS),('lab/',TEAM_LAB)]:
     SOURCE.update(prefix+name for name in names)
 
 
