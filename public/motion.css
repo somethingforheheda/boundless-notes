@@ -52,6 +52,16 @@
   .code-block:not(:hover):not(:focus-within) .code-head>.btn:not(:first-child){translate:4px 0}
   .code-head>.btn.active{color:var(--fg);background:var(--hover)}
   .tick:not(:disabled):hover{border-color:var(--blue)}
+  .item>.ic:first-child,.submenu-trigger>.i-right,.bl-text-type>svg:last-child{transition:transform 165ms var(--settle),color 120ms ease}
+  .item:not(:disabled):hover>.ic:first-child{color:var(--fg)}
+  .submenu-trigger:hover>.i-right,.submenu-trigger[aria-expanded=true]>.i-right{transform:translateX(2.5px);color:var(--fg)}
+  .bl-text-type:hover>svg:last-child{transform:translateX(2.5px);color:var(--fg)}
+  .block-type-icon{transition:transform 185ms var(--release),box-shadow 150ms ease,background-color 130ms ease,color 120ms ease}
+  .slash-item:hover .block-type-icon,.slash-item.current .block-type-icon{transform:scale(1.06);box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 22%,var(--border2));color:var(--fg)}
+  .palette-sample{transition:transform 180ms var(--release),border-color 140ms ease}
+  .palette-row:hover .palette-sample,.palette-row[aria-pressed=true] .palette-sample{transform:scale(1.09)}
+  .font-btn{transition:background-color 120ms ease,color 120ms ease,scale 220ms var(--release)}
+  .font-btn:hover{background:var(--hover)}
   :is(.icon-btn,.btn,.pill)[aria-expanded=true]:not(.picker,.filter-chip){color:var(--fg)}
   .btn.primary:not(:disabled):hover{box-shadow:0 2px 9px color-mix(in srgb,var(--blue) 34%,transparent),inset 0 1px 0 #ffffff24}
   .btn.primary:not(:disabled):active{box-shadow:0 0 0 transparent}

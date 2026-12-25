@@ -853,6 +853,24 @@
   color: var(--text);
   font-size: 17px;
 }
+.bl-format-row .icon-btn.blue {
+  background: var(--focus);
+}
+.bl-format .bl-skill-option > .icon-btn {
+  transition: opacity 145ms ease, translate 165ms var(--settle), background-color 115ms ease, color 120ms ease, scale 220ms var(--release);
+}
+.bl-format .bl-skill-option:not(:hover):not(:focus-within) > .icon-btn {
+  translate: 3px 0;
+}
+.bl-format .bl-ai-edit .bl-mini-ai {
+  transition: transform 210ms var(--release);
+}
+.bl-format .bl-ai-edit:hover {
+  background: color-mix(in srgb, var(--line-blue) 12%, var(--hover));
+}
+.bl-format .bl-ai-edit:hover .bl-mini-ai {
+  transform: rotate(16deg) scale(1.12);
+}
 .bl-format .bl-row .btn {
   font-size: 15px;
   padding-left: 6px;
