@@ -22,6 +22,9 @@ templates.js transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
 agents.md remote-mcp.md database-v3.md deploy.md guide.md migrate.md openapi.json
+assets/boundless-demo.mp4 assets/demo-preview.gif assets/demo-poster.png
+assets/shot-workspace.png assets/shot-charts.png assets/shot-slash-chart.png
+assets/shot-settings.png assets/shot-ai.png assets/shot-mcp.png
 """.split()
 TESTS = """
 ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py

@@ -1,15 +1,113 @@
-# Boundless
+<div align="center">
+  <img src="public/boundless.svg" alt="Boundless Notes" width="76" height="76" />
+  <h1>Boundless · 无界笔记</h1>
+  <p><strong>An open-source, self-hosted modern Notion alternative</strong></p>
+  <p>Block Editor · 3-Column &amp; KaTeX Equations · 8-View Databases &amp; Native Charts · Multi-Workspace Real-Time Collaboration · Resumable Large Uploads · Built-in AI &amp; Remote MCP</p>
+  <p>
+    <a href="#45-second-product-demo">▶ 45-Second Demo</a> ·
+    <a href="README.md">简体中文</a> ·
+    <a href="#deploy-to-your-server-with-an-ai-agent">Deploy with AI</a> ·
+    <a href="docs/guide.md">Guide (ZH)</a> ·
+    <a href="docs/team.md">Team &amp; AI (ZH)</a> ·
+    <a href="docs/remote-mcp.md">Remote MCP (ZH)</a> ·
+    <a href="docs/deploy.md">Deployment</a> ·
+    <a href="CHANGELOG.md">Changelog</a> ·
+    <a href="LICENSE">MIT License</a>
+  </p>
+</div>
 
-[▶ Watch the 48-second demo](#48-second-demo) · [简体中文](README.md) · [Connect Codex](#connect-codex-to-the-team-edition) · [MIT](LICENSE) · [Security](SECURITY.md) · [Team edition and model setup (Chinese)](docs/team.md)
+---
 
-Boundless is an open-source, self-hosted alternative to Notion with large file uploads and MCP support. Each database record opens as an editable page. Tables, boards, lists, galleries, calendars, timelines, charts and forms share the same data. Write in blocks, paste a spreadsheet range, attach media or use a local AI client to edit individual blocks.
+**Boundless** is a self-hosted knowledge workspace and multi-view database designed for individuals and teams. The entire frontend editor, v3 database engine, and collaboration client are written in **TypeScript**, paired with a lightweight **Python + SQLite WAL + dedicated media storage** backend. No vendor lock-in, no paywalled attachment size limits — your notes, charts, media files, and AI workflows stay on your own server.
 
-## Copy this prompt to deploy with an AI agent
+## 45-Second Product Demo
 
-Choose the team edition for remote MCP with browser sign-in, invitations, real-time collaboration and built-in AI. For local notes and stdio MCP, use the [single-user prompt](#single-user-deployment-prompt).
+> Click the animated preview below to open the full 45-second HD video with audio ([`docs/assets/boundless-demo.mp4`](docs/assets/boundless-demo.mp4), 1280×720).
 
-<details>
-<summary><strong>Team deployment prompt</strong></summary>
+[![Boundless Notes Product Demo — Click to watch full video with audio](docs/assets/demo-preview.gif)](docs/assets/boundless-demo.mp4)
+
+| Chapter | What’s Shown |
+| --- | --- |
+| `00:00 – 00:05` | Modern workspace overview: 3-column KPI cards, KaTeX math equations, Favorites/Shared/Private sidebar & inline databases |
+| `00:05 – 00:14` | Instant `/column` (`/柱状图`) slash creation: auto-wires Category & Value columns + paired Table view + 1-click sample seeding |
+| `00:14 – 00:23` | 4 native chart types (Vertical Bar, Horizontal Bar, Line, Donut) with 1-click header controls + Table & Kanban Board views |
+| `00:23 – 00:30` | Multi-workspace switcher, unified Notion-style Settings modal, Template Gallery & live Dark/Light theme wipe |
+| `00:30 – 00:37` | Built-in AI assistant (scoped page/selection context & diff previews), multi-provider model config & 1-click Codex Remote MCP |
+| `00:37 – 00:45` | Self-hosted TypeScript + Python/SQLite architecture & open-source overview |
+
+---
+
+## Visual Feature Tour
+
+### 1. Block Editor, Multi-Column Layouts & KaTeX Equations
+
+Every page is built from draggable, nestable blocks supporting 2- and 3-column layouts, inline and display KaTeX math formulas, callouts, toggles, syntax blocks, table of contents, web bookmarks, merged-cell simple tables, multi-block turn-into/move actions, and scroll-preserving sidebar navigation.
+
+![Boundless modern workspace with 3-column cards, KaTeX equation, and native column chart](docs/assets/shot-workspace.png)
+
+### 2. 8-View Databases & Native Interactive Charts (Manual + AI)
+
+Every database record is a full page. Share one data source seamlessly across **Table, Board, List, Gallery, Calendar, Timeline, Chart, and Form** views. Chart views natively render **Vertical Bar (`column`), Horizontal Bar (`bar`), Line (`line`), and Donut (`donut`)** visualizations:
+
+- **Instant slash creation**: Type `/column`, `/bar`, `/line`, `/donut`, or `/pie` (or Chinese equivalents) to create a chart database pre-equipped with Category & Value properties and a paired **Table** tab — plus empty-state buttons to jump straight to the table or seed starter rows.
+- **1-click inline controls**: Switch chart type, grouping property, or numeric measure directly from the chart header (including 1-click **New number property** creation).
+- **High-performance v3 engine**: TypeScript virtual scrolling handles 100k-row tables smoothly with frozen columns, multi-cell paste, bulk editing, 3-level filter groups, sub-items, Person properties, formulas, relations, and rollups.
+
+<table>
+  <tr>
+    <td><img src="docs/assets/shot-charts.png" alt="Native chart with 1-click inline quick controls" /></td>
+    <td><img src="docs/assets/shot-slash-chart.png" alt="Slash chart creation and 1-click sample data seeding" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Native column chart with 1-click inline type, group &amp; measure controls</sub></td>
+    <td align="center"><sub>Slash chart creation with auto-paired Table view &amp; 1-click sample data</sub></td>
+  </tr>
+</table>
+
+### 3. Multi-Workspace, Unified Settings & Real-Time Collaboration
+
+- **Unified Notion-style Settings**: Manage account profile, theme/typography preferences, notifications, devices, members, team spaces, sidebar customization, import/export, AI providers, MCP connections, and activity logs in one searchable modal.
+- **Isolated Multi-Workspaces**: Create and switch between multiple independent workspaces with isolated preferences and access boundaries.
+- **Template Gallery, Trash & Version History**: Browse ready-made templates across personal, team, engineering, and content workflows, restore earlier page versions, and recover items cleanly from Trash.
+- **Real-Time Collaboration**: Powered by Yjs on the client and pycrdt on the server with live collaborator cursors, `@mentions`, block comments, granular page/database ACLs, and read-only public share links.
+
+![Unified Notion-style Settings modal](docs/assets/shot-settings.png)
+
+### 4. Built-in AI Assistant & Remote MCP for Codex / Claude
+
+- **Built-in AI**: Configure per-account OpenAI-compatible endpoints (automatic `/responses` and `/chat/completions` fallback; defaults to [api.qijixing.fun](https://api.qijixing.fun) when left blank). Supports selection rewrites, on-demand page/database reading, `@` page references, **native page chart creation**, streaming edit previews, and one-click undo.
+- **Shared Custom Agents & Automations**: Define reusable agents scoped to specific pages/databases with per-member read or propose-edit permissions, plus scheduled and event-driven background tasks.
+- **1-Click Remote MCP**: Connect Codex Desktop or Codex CLI over HTTPS using browser OAuth with granular per-page and per-database scopes, edit approvals, and one-click rollback.
+
+<table>
+  <tr>
+    <td><img src="docs/assets/shot-ai.png" alt="Built-in AI assistant dock with scoped reading and previews" /></td>
+    <td><img src="docs/assets/shot-mcp.png" alt="Remote MCP settings with 1-click Codex setup prompt" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Built-in AI assistant with step tracing &amp; diff previews before apply</sub></td>
+    <td align="center"><sub>Remote MCP with 1-click Codex Desktop/CLI setup &amp; operation audit</sub></td>
+  </tr>
+</table>
+
+---
+
+## Editions at a Glance
+
+| Edition | Best For | Storage | Highlights |
+| --- | --- | --- | --- |
+| **Team Edition** | Teams, multi-workspace, built-in AI & Remote MCP (Recommended) | Dedicated server dir (SQLite WAL + media store) | Invitations, granular ACLs, Yjs live collaboration, multi-workspace, built-in AI, OAuth Remote MCP, resumable 4 MiB chunk uploads |
+| **Single-User Private** | Personal self-hosted notebook & local stdio MCP | Server `data/` dir (SQLite + typed media folders) | Zero frontend build, Python 3.9+ only, SSH tunnel or optional HTTPS password login, 24 local MCP & CLI tools |
+| **Standalone HTML** | Instant offline trials or static hosting | Browser IndexedDB (portable `.ink` backups) | Single self-contained `dist/boundless.html` with no backend required |
+
+---
+
+## Deploy to Your Server with an AI Agent
+
+Copy either prompt below to an AI coding agent with SSH access to your Linux server. **Keep passwords, private keys, and model API keys out of chat.**
+
+<details open>
+<summary><strong>Team Edition Deployment Prompt (Recommended: Live Collab · Multi-Workspace · AI · Remote MCP)</strong></summary>
 
 ```text
 Deploy the Boundless team edition over my existing SSH connection.
@@ -20,7 +118,7 @@ Ask before installing software, creating credentials or changing shared services
 Keep passwords, private keys and model credentials out of chat.
 
 1. Check out main and record the commit. Install requirements-team.txt in a Python 3.12 virtual environment.
-   With Node.js 22 or 24, run npm ci and npm run build:team. Compose and ops/deploy.py target the single-user edition.
+   With Node.js 22 or 24, run npm ci, npm run build:engine and npm run build:team. Compose and ops/deploy.py target the single-user edition.
 2. Use a separate persistent directory. Start python -m team --data <team-data-dir> --port 29664 on loopback.
    Let me set up the owner through an SSH tunnel. If migration is needed, follow the guide using a copy.
 3. After setup, configure one persistent process using the same data directory. For a dedicated domain, add
@@ -34,13 +132,10 @@ Keep passwords, private keys and model credentials out of chat.
    Report the URL, commit, storage paths, key backup procedure and rollback steps.
 ```
 
-[Team setup, models and migration (Chinese)](docs/team.md)
-
 </details>
 
-### Single-user deployment prompt
-
-Give the entire prompt to an agent that can run terminal commands and connect to your server over SSH. It will ask for any missing details. **Keep passwords and private keys out of chat.**
+<details>
+<summary><strong>Single-User Deployment Prompt (Lightweight Personal Server · Local stdio MCP)</strong></summary>
 
 ```text
 Deploy Boundless on my Linux server. Run the commands and verify the result.
@@ -67,95 +162,68 @@ or changing DNS, firewall rules or shared services.
    Report the URL, deployed revision, data path, backup and upgrade commands, and anything still unverified.
 ```
 
-With a domain, sign in over HTTPS after the initial setup. Without a domain, keep the SSH connection open while using the notebook. See the [deployment guide](docs/deploy.md).
+</details>
 
-## 48-second demo
+---
 
-Follow a sample coastal photo diary from a to-do list to a board and gallery. See MCP add two recording tasks to the same workspace.
+## Run Locally
 
-https://github.com/user-attachments/assets/4c6359f5-b74e-4349-b694-646b334515a5
-
-## Run the private notebook
-
-Use Python 3.9 or newer with SQLite support. No package installation or frontend build is required.
+### Single-User Private Notebook (Python 3.9+, zero npm build)
 
 ```sh
 python3 -B server.py private
 ```
 
-Open [the private workspace](http://127.0.0.1:18644/). To switch the interface to English, open the workspace menu in the bottom left and select **界面语言**. The editable example pages are in Chinese.
-
-For a remote host, run the server there and open a tunnel on your computer.
+Open [http://127.0.0.1:18644/](http://127.0.0.1:18644/). Switch interface language to English under **Settings → Preferences → Language**. For remote hosts, tunnel port `18644` over SSH:
 
 ```sh
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18644:127.0.0.1:18644 user@your-server
 ```
 
-Keep the private endpoint on loopback. The single-user private service uses the existing SSH connection and has no built-in account system. Any process that can access the private endpoint can read and modify the workspace. Use trusted hosts.
-
-## Serve the browser edition
+### Team Edition Locally (Python 3.12 + Node.js 22/24)
 
 ```sh
-python3 -B server.py browser
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-team.txt
+npm ci && npm run build:engine && npm run build:team
+.venv/bin/python -m team --data ./team-data --port 29664
 ```
 
-Visit [the browser workspace](http://127.0.0.1:18643/). Pages and files remain in IndexedDB in the current browser profile and origin. A different browser, host or port has a separate workspace. Export an `.ink` backup before clearing site data.
+### Standalone Single-File HTML
 
-For a static deployment, run `python3 -B ops/standalone.py`. Serve `dist/boundless.html` from an HTTPS-enabled static host. It contains the application code. Use a backup to move actual notes.
+```sh
+python3 -B ops/standalone.py
+```
 
-## Work with an AI client
+Host `dist/boundless.html` on any static HTTPS server. Data stays in the browser’s IndexedDB and exports cleanly as `.ink` backups.
 
-### Built-in AI for teams
+---
 
-In **AI & Models**, add a provider and check the Base URL before entering your API key. New and blank addresses default to [api.qijixing.fun](https://api.qijixing.fun). You can use another OpenAI-compatible HTTPS endpoint. Include `/v1` yourself if the provider requires it. Fetching models sends your key to the selected provider. Choose a model that supports tools and save.
+## AI, CLI & MCP Tools
 
-| Goal | How it works |
-| --- | --- |
-| Rewrite a paragraph | Select blocks in the editor. The selection does not automatically include databases on the page. |
-| Summarize a project | Attach the whole page in the sidebar. The agent receives its content and layout and can read permitted subpages and embedded records on demand. |
-| Compare notes | Type `@` to reference a page. Open the reference without losing the conversation. |
-| Keep editing | Remember approval for one page within the same account and chat. Simple text edits on that page can then proceed without repeated prompts. |
+### Team Edition: Built-in AI & Remote MCP
 
-AI and MCP can edit separate blocks while other people work on the same page. A conflicting write stops for review. Model settings, keys and conversations are private to each account. Anonymous visitors cannot use built-in AI.
+1. Open **Settings → AI & Models** to add an OpenAI-compatible provider (new/blank Base URL defaults to [api.qijixing.fun](https://api.qijixing.fun)). Keys are encrypted per account on the server.
+2. In **Settings → MCP & Connections**, select **Desktop** or **Command line**, click **Copy setup prompt**, and paste it into Codex to authorize scoped page/database permissions in your browser.
+3. Create shared custom agents under **AI & Models → Agents & Tasks** with member-level read or propose-edit rights and scheduled automation runs.
 
-### Share a custom agent
-
-In **AI & Models → Agents & Tasks**, choose sources and let individual members read or propose edits. Sharing an agent grants no extra access to notes. Manual runs use each member’s model and quota. Scheduled and event-driven runs use the creator’s model and produce private drafts. [Agent settings and run history (Chinese)](docs/team.md#自定义代理与共享).
-
-### Connect Codex to the team edition
-
-With remote MCP over HTTPS, each member signs in with their own account. No personal token is required.
-
-1. Open **Settings & Members → MCP**. Choose **Desktop** for the app or **Command line** for Codex CLI.
-2. Select **Copy setup prompt** and send it in the corresponding Codex chat. The prompt asks Codex to reuse a working connection.
-3. In your browser, choose the pages, databases and actions to allow. Enable page and record creation if you want Codex to add notes.
-4. Try “Use boundless to list the pages I authorized. Show only titles.” Return to MCP settings to review pending changes, undo edits, narrow access or disconnect.
-
-The app and CLI may store credentials separately. If you use both, you may need to authorize each once. See the [remote MCP guide (Chinese)](docs/remote-mcp.md) for other clients, local scripts and SSH connections.
-
-### Single-user tools
-
-The single-user private endpoint supports a JSON API, a command-line client and a stdio MCP bridge without an extra listener or API key.
+### Single-User CLI & Local stdio MCP
 
 ```sh
 python3 -B boundless.py info
-python3 -B boundless.py search "research"
-python3 -B boundless.py create "Reading log" --text "- [ ] Review the paper"
-python3 -B boundless.py openapi
+python3 -B boundless.py search "roadmap"
+python3 -B boundless.py create "Reading log" --text "- [ ] Review architecture doc"
+python3 -B boundless.py --read-only mcp
 ```
 
-Configure an MCP client to start `python3 /absolute/path/to/boundless.py --read-only mcp`. Remove `--read-only` only for a client that should edit notes. Read the latest revision before edits. Deletion moves a page to Trash. Batch writes are atomic. See the [agent guide](docs/agents.md) and the [machine-readable schema](docs/openapi.json).
+Remove `--read-only` only when granting write access. All mutations check optimistic revisions, move deletions to Trash, and support atomic `batch` writes. See the [24-tool Agent Guide](docs/agents.md) and [OpenAPI 3.1 Schema](docs/openapi.json).
 
-## Backup and recovery
+---
 
-To import a Notion Markdown & CSV export, select **Import files or backup** in the workspace menu, then choose a ZIP file or an extracted directory. Review the counts and confirm to add a separate page tree. See the [migration guide](docs/migrate.md). **Export Markdown & media** creates a ZIP of active pages, CSV tables and linked uploads. This interchange format omits view settings, comments and older versions.
+## Backup, Migration & Architecture
 
-The workspace menu exports an `.ink` file containing pages, databases and linked uploads. On the server, `python3 -B server.py backup` writes a verified snapshot directory under `data/backups/`. Keep the entire snapshot. It includes SQLite history and independent copies of all indexed files under `images/`, `videos/` and `files/`. Incomplete uploads remain in `data/uploads/`. Restore a snapshot with `python3 -B ops/backup.py restore data/backups/TIMESTAMP recovered`, substituting the actual directory name. You can also pass an `.ink` file or a legacy 1.0 SQLite backup.
+- **Migration**: Import Notion Markdown + CSV export ZIPs or folders cleanly ([migration guide](docs/migrate.md)); export portable Markdown + CSV + media ZIPs or full `.ink` workspace archives anytime.
+- **Server Snapshots**: `python3 -B server.py backup` creates verified snapshots under `data/backups/` with SQLite history and SHA-256 checked media files; restore with `python3 -B ops/backup.py restore <snapshot> <target>`.
+- **Architecture**: Full-repository TypeScript frontend (`web/`, `engine/`, `client/`) with 100k-row virtualized database tables, Python ASGI + SQLite WAL backend (`team/`), and Yjs + pycrdt real-time collaborative editing.
+- **Security & Scope**: Read [SECURITY.md](SECURITY.md) before public deployment and [CONTRIBUTING.md](CONTRIBUTING.md) for testing and release packaging. Third-party external calendar sync is not included; formulas support a documented subset; media playback depends on browser codecs.
 
-To upgrade from 1.0, stop writes, keep an independent backup and run `python3 -B ops/backup.py restore ./data ./recovered` with the new code as the service user. Passing the source directory preserves partial uploads too. Check the copy with `python3 -B server.py private --port 18648 --data recovered` before switching the service to that directory. Retain the original data and code for rollback.
-
-## Scope
-
-The [team edition](docs/team.md) adds invitation-only accounts, permissions, public links, real-time collaboration and built-in AI with per-account model settings. Use a separate data directory and follow the migration section of the team guide for an existing notebook. Calendar account sync is unavailable. Formulas support a documented subset. Video and audio formats depend on the browser. Uploads are limited by available storage and optional operator settings. For deployment details, including optional Linux Docker Compose, see [the deployment guide](docs/deploy.md).
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and release packaging.
+Licensed under the [MIT License](LICENSE).
