@@ -3,7 +3,7 @@
 from .core import dump, ident, load, need, now, text
 
 
-SHORTCUTS = {"add", "database", "chat", "history", "meeting", "agent", "library", "home", "remind", "favorites"}
+SHORTCUTS = {"add", "database", "chat", "history", "meeting", "agent", "library", "home", "remind", "favorites", "templates"}
 SECTIONS = {"recent", "favorite", "shared", "private", "spaces", "chats", "agents", "upcoming", "meetings"}
 
 

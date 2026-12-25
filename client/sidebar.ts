@@ -167,6 +167,7 @@ function shortcuts(): Record<string, Choice> {
     remind: { name: '添加提醒', glyph: 'clock', run: setReminder },
     home: { name: '打开主页', glyph: 'home', run: home },
     favorites: { name: '查看收藏', glyph: 'star', run: () => search('', { kind: 'fav' }) },
+    templates: { name: '模板中心', glyph: 'book', run: () => S.templates?.() },
   }
 }
 function shortcut(key: string, choices: Record<string, Choice>): Choice | undefined {

@@ -295,6 +295,19 @@ export function purgePage(doc,p,seen=new Set()){
   if(db)invalidateDB(db,doc)
   delete doc.pages[p.id]
 }
+export function purgeDatabase(doc,db){
+  if(!db||!doc.dbs[db.id])return
+  invalidateDB(db,doc)
+  const ids=new Set([...(db.order||[]),...(db.templates||[]),...(db.removed?.rows||[])])
+  for(const id of ids){
+    const record=doc.pages[id]
+    if(record)purgePage(doc,record)
+  }
+  for(const other of Object.values(doc.pages)){
+    other.blocks=other.blocks.filter(b=>!(b.type==='database'&&b.db===db.id))
+  }
+  delete doc.dbs[db.id]
+}
 export function copyPage(doc,source,extra={},withChildren=true){
   const mapping=new Map(),dbmap=new Map(),made=[]
   function copy(original,override){

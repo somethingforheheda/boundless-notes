@@ -61,6 +61,7 @@ export type State = {
   people: Person[]
   spaces: Space[]
   inbox: Data[]
+  notifyPrefs?: Record<string, boolean>
   upload: boolean
   public: boolean
   canCreate: boolean

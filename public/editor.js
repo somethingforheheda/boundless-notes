@@ -9,6 +9,7 @@ import {importedCaption} from './model.js'
 import {mediaBlock,mediaPicker,pickBlockMedia,previewNode,insertMedia,mediaKind,linkMedia,embedURL} from './media.js'
 
 import {touchMove,moving,markEdge} from './motion.js'
+import {templateGallery} from './templates.js'
 const blockTypes={
   text:['paragraph','文本','Text','普通段落','plain paragraph'],
   h1:['h1','一级标题','Heading 1','大标题','h1 #'],
@@ -910,16 +911,7 @@ function emptyPageOptions(p){
     ['image',L('图片','Image'),()=>insertKind(p,p.blocks[0],'image')],
     ['video',L('视频','Video'),()=>insertKind(p,p.blocks[0],'video')],
     ['upload',L('导入','Import'),()=>S.importFiles(p)],
-    ['page',L('模板','Templates'),(e,t)=>pop(t,[label(L('应用模板','Apply a template')),
-      item('calendar',L('日记','Journal'),()=>change(title(p),()=>{
-        p.title=p.title||dayKey();p.icon=p.icon||'📔';p.blocks=[block('h2',L('今天的计划','Plan')),block('todo'),block('h2',L('反思与收获','Reflection')),block()]
-      },true,p)),
-      item('text',L('会议记录','Meeting notes'),()=>change(title(p),()=>{
-        p.title=p.title||L('会议记录','Meeting notes');p.icon=p.icon||'📝';p.blocks=[block('h2',L('议题','Topics')),block('bullet'),block('h2',L('会议内容','Notes')),block(),block('h2',L('行动项','Action items')),block('todo')]
-      },true,p)),
-      item('book',L('阅读笔记','Reading notes'),()=>change(title(p),()=>{
-        p.icon=p.icon||'📖';p.blocks=[block('quote'),block('h2',L('摘要','Summary')),block(),block('h2',L('思考','Reflection')),block()]
-      },true,p))])]
+    ['book',L('模板中心','Templates'),()=>templateGallery(p)]
   ]
   return div('starter',label(L('开始使用','Get started with')),div('cluster',choices.map(([ic,text,fn])=>btn(ic,text,fn,'btn starter-btn'))))
 }
@@ -960,7 +952,7 @@ export function documentView(p,peek=false){
 export function setupEditor(){
   setupRich()
   setupSelection()
-  Object.assign(S,{convert,blockMenu,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions})
+  Object.assign(S,{convert,blockMenu,insertKind,removeBlock,duplicateBlock,cloneBlocks,emoji,emojiPicker,comments,focusBlock,coverView,jumpTo,configureView,mobilePageActions,templates:templateGallery})
   document.addEventListener('paste',e=>{
     if(e.defaultPrevented||e.target.closest('input,textarea,[contenteditable],#dialog,#pop,.db-cell')||!e.clipboardData?.files?.length)return
     const p=editing()

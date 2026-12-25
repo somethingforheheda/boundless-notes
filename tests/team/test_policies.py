@@ -652,3 +652,53 @@ def test_team_space_subpage_stays_in_space_when_shared_or_published(server):
     assert child["id"] not in post(teammate, "sync")["doc"]["pages"]
     post(owner, "make-private", page=child["id"], access=post(owner, "sync")["access"])
     assert post(owner, "sync")["areas"][child["id"]] == "mine"
+
+
+def test_notification_preferences_and_archive_read(server):
+    app, owner, _ = server
+    teammate = add(app, owner, "notify-teammate")
+    teammate_sync = post(teammate, "sync")
+    teammate_id = teammate_sync["user"]["id"]
+    assert teammate_sync["notifyPrefs"]["mentions"] is True
+    assert teammate_sync["notifyPrefs"]["comments"] is True
+
+    state = post(owner, "sync")
+    root_id = state["doc"]["home"]
+    post(owner, "grant", page=root_id, target=teammate_id, role=4)
+
+    # Disable mention notifications for teammate
+    res = post(teammate, "notify-prefs", prefs={"mentions": False})
+    assert res["notifyPrefs"]["mentions"] is False
+    assert post(teammate, "me")["notifyPrefs"]["mentions"] is False
+
+    # Owner mentions teammate in a comment -> suppressed (only initial "shared" notice exists)
+    post(owner, "comment", page=root_id, body="@notify-teammate 请看这里")
+    mentions_after_off = [n for n in post(teammate, "feed")["inbox"] if n["kind"] == "mention"]
+    assert len(mentions_after_off) == 0
+
+    # Re-enable mentions -> subsequent mention arrives
+    post(teammate, "notify-prefs", prefs={"mentions": True})
+    post(owner, "comment", page=root_id, body="@notify-teammate 再次提醒")
+    mentions = [n for n in post(teammate, "feed")["inbox"] if n["kind"] == "mention"]
+    assert len(mentions) == 1
+    assert mentions[0]["seen"] == 0
+    assert mentions[0]["archived"] == 0
+
+    # Mark all read, then add a new unread mention
+    post(teammate, "inbox", id="all")
+    post(owner, "comment", page=root_id, body="@notify-teammate 第三条未读")
+    before = post(teammate, "feed")["inbox"]
+    assert len(before) == 3
+
+    # Archive only read notifications (2 read archived, 1 unread remains active)
+    after = post(teammate, "inbox", archiveRead=True)["inbox"]
+    archived = [n for n in after if n["archived"]]
+    active = [n for n in after if not n["archived"]]
+    assert len(archived) == 2 and all(n["seen"] == 1 for n in archived)
+    assert len(active) == 1 and active[0]["seen"] == 0
+
+    # Sidebar layout accepts the new templates shortcut
+    saved = post(teammate, "sidebar-save", version=0, tabs=[
+        dict(id="home", name="主页", shortcuts=["add", "templates"], sections=["recent"], options={})
+    ])
+    assert "templates" in saved["tabs"][0]["shortcuts"]

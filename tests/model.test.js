@@ -4,7 +4,7 @@ import {exampleWorkspace} from '../public/seed.js'
 import {compileFormula} from '../public/formula.js'
 import {mergeChanges,collectMedia} from '../public/storage.js'
 import {cell,query,col,column,renameOption,removeColumn,groupBy,calculate,parseCell,delimited,parseDelimited,
-  newView,visibleCols,validateDoc,clone,value,movePage,trashPage,purgePage,restorePage,trashed,copyPage,dayKey,
+  newView,visibleCols,validateDoc,clone,value,movePage,trashPage,trashDatabase,purgePage,purgeDatabase,restorePage,trashed,copyPage,dayKey,
   safeURL,newPage,createDB,workspace,workspaceName,row,setCell} from '../public/model.js'
 function fixture(){
   const d=validateDoc(exampleWorkspace()),p=d.pages.library,b=p.blocks[1],db=d.dbs[b.db],v=b.views[0]
@@ -250,4 +250,27 @@ test('delete trees include every hidden descendant once and stop at the next sib
   assert.deepEqual(plan().sources,[])
   doc.pages.other.blocks=[]
   assert.deepEqual(plan().sources,[blocks[5]])
+})
+
+test('purgeDatabase removes trashed database, its rows and linked blocks',()=>{
+  const doc=workspace('t')
+  const host=newPage('宿主页')
+  doc.pages[host.id]=host
+  const dbBlock=createDB(doc,host,'任务表',[col('title','名称'),col('status','状态')],[newView('table','表格')])
+  host.blocks=[dbBlock]
+  const db=doc.dbs[dbBlock.db]
+  const r1=row(doc,db,'任务 1')
+  const r2=row(doc,db,'任务 2')
+  const other=newPage('引用页')
+  other.blocks=[{id:'lnk1',type:'database',db:db.id,linked:true,views:[newView('table','视图')]}]
+  doc.pages[other.id]=other
+  trashDatabase(doc,host,dbBlock)
+  host.blocks=[]
+  assert.ok(db.trash&&db.removed)
+  assert.ok(doc.pages[r1.id]?.trash&&doc.pages[r2.id]?.trash)
+  purgeDatabase(doc,db)
+  assert.equal(doc.dbs[db.id],undefined)
+  assert.equal(doc.pages[r1.id],undefined)
+  assert.equal(doc.pages[r2.id],undefined)
+  assert.equal(doc.pages[other.id].blocks.length,0)
 })

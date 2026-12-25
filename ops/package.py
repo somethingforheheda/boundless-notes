@@ -18,7 +18,7 @@ PUBLIC = """
 app.js archive.js base.css blocks.js cells.js database.css database.js db-formula.js db-interact.js db-query.js db-virtual.js editor.css editor.js
 formula.js history.js icons.js index.html boundless.svg apple-touch-icon.png favicon.ico layouts.js media.js motion.js motion.css migration.js model.js
 navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simple.js state.js storage.js
-transfer.js ui.js uploads.js view-filters.js views.js
+templates.js transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
 agents.md remote-mcp.md database-v3.md deploy.md guide.md migrate.md openapi.json

@@ -78,6 +78,12 @@ export async function inbox() {
       await send('inbox', { id: 'all' })
       await refresh()
     }),
+    quiet('归档已读', async () => {
+      await send('inbox', { archiveRead: true })
+      await refresh()
+      toast('已归档所有已读通知')
+    }),
+    ib('settings', '通知设置', () => S.team.settings('通知')),
   ])
   const filter = chooser(
     [

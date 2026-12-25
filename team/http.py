@@ -51,7 +51,7 @@ from .core import Problem, audit, digest, ident, need, now, text
 from .files import download, upload
 from .permissions import move_preview, preview, public_preview
 from .portraits import read_photo, save_portrait
-from .social import comments, inbox
+from .social import comments, get_notify_prefs, inbox, set_notify_prefs
 from .sidebar import save_layout, upcoming
 from .tools import call_tool
 from .workspace import block_last_edit, history, save, seed, snapshot
@@ -426,6 +426,8 @@ def details(s, site=None):
         canCreate=u.member,
         share=dict(records=bool(s.link["records"]), children=bool(s.link["children"])) if s.link else None,
     )
+    if not u.public:
+        out["notifyPrefs"] = get_notify_prefs(db, u.id)
     if site is not None and site.manager is not None:
         out["workspace"] = site.manager.current_info(site, db)
         if not u.public:
@@ -468,6 +470,9 @@ def dispatch(site, r, m):
             return dict(save_portrait(db, u, m), _profile=u.id)
         if cmd == "portrait-photo":
             return read_photo(s, m)
+        if cmd == "notify-prefs":
+            need(not u.public)
+            return {"notifyPrefs": set_notify_prefs(db, u.id, m.get("prefs"))}
 
         if cmd == "feed":
             return dict(inbox=inbox(s), upcoming=upcoming(s))

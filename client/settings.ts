@@ -52,11 +52,13 @@ import {
 import { invite, memberPanel, share } from './members'
 import { aiSettingsPanel, loadAiState } from './ai-config'
 import { customizeSidebar, sidebarOverview } from './sidebar'
+import { inbox, refresh as refreshSocial } from './social'
 import './settings.css'
 
 export type SettingsTab =
   | '账号'
   | '偏好'
+  | '通知'
   | '设备'
   | '通用'
   | '成员'
@@ -124,6 +126,7 @@ function normalizeTab(raw?: string): { tab: SettingsTab; aiTab?: string } {
   const map: Record<string, SettingsTab> = {
     账号: '账号',
     偏好: '偏好',
+    通知: '通知',
     设备: '设备',
     通用: '通用',
     成员: '成员',
@@ -188,6 +191,78 @@ function preferencesPanel(refresh: TabRefresh): TabPanel {
             closeModal()
             S.shortcuts()
           }, 'btn border'),
+        ),
+      ),
+    ],
+  }
+}
+
+const NOTIFY_DEFAULTS: Record<string, boolean> = {
+  mentions: true,
+  replies: true,
+  comments: true,
+  edits: true,
+  reminders: true,
+  requests: true,
+  agents: true,
+}
+
+function notificationsPanel(refresh: TabRefresh): TabPanel {
+  const current: Record<string, boolean> = { ...NOTIFY_DEFAULTS, ...(S.team.info.notifyPrefs || {}) }
+  const switchRow = (key: string, heading: string, desc: string) => {
+    const control = toggle('', current[key] !== false, async (next: boolean) => {
+      const prev = current[key] !== false
+      current[key] = next
+      try {
+        const res = await send<{ notifyPrefs: Record<string, boolean> }>('notify-prefs', { prefs: { [key]: next } })
+        S.team.info.notifyPrefs = res.notifyPrefs
+        toast(heading + (next ? '已开启' : '已关闭'))
+      } catch (e) {
+        current[key] = prev
+        control.setAttribute('aria-checked', String(prev))
+        control.querySelector('.switch')?.classList.toggle('on', prev)
+        fail(e)
+      }
+    })
+    control.setAttribute('aria-label', heading)
+    return setRow(heading, desc, control)
+  }
+
+  return {
+    content: [
+      setSection(
+        '协作与讨论',
+        switchRow('mentions', '提及与任务分配', '有人在页面或评论中 @ 提及你，或将任务分配给你时收到收件箱通知'),
+        switchRow('replies', '评论回复', '有人回复你参与的讨论串或评论时收到通知'),
+        switchRow('comments', '页面评论与建议', '你关注的页面收到新评论或修改建议时收到通知'),
+      ),
+      setSection(
+        '页面与日程',
+        switchRow('edits', '关注的页面更新', '设为「全部动态」关注的页面发生内容变更时收到通知'),
+        switchRow('reminders', '日程与页面提醒', '到期提醒自动推送到你的收件箱中'),
+      ),
+      setSection(
+        '权限与自动化',
+        switchRow('requests', '权限与空间申请', '有人申请访问你的页面或申请加入团队空间时收到通知'),
+        switchRow('agents', 'AI 代理与自动化', '定时代理运行完成或需要你处理时收到通知'),
+      ),
+      setSection(
+        '收件箱管理',
+        setRow(
+          '批量清理已读通知',
+          '将当前所有已读动态移入已归档，保持收件箱整洁',
+          row(
+            quiet('打开收件箱', () => {
+              closeModal()
+              void inbox()
+            }),
+            action('归档所有已读', async () => {
+              await send('inbox', { archiveRead: true })
+              await refreshSocial()
+              toast('已归档所有已读通知')
+              void refresh(false)
+            }),
+          ),
         ),
       ),
     ],
@@ -657,6 +732,14 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
       keywords: '偏好 外观 主题 深色 浅色 暗黑 系统 语言 英文 中文 动效 动画 快捷键 theme dark light language motion',
     },
     {
+      id: '通知',
+      group: '账号',
+      title: '通知',
+      subtitle: '自定义收件箱提醒类型、提及通知与代理动态',
+      glyph: 'inbox',
+      keywords: '通知 收件箱 提及 评论 回复 提醒 代理 归档 notifications inbox mention reminder',
+    },
+    {
       id: '设备',
       group: '账号',
       title: '设备',
@@ -815,6 +898,7 @@ export function openSettings(initialTab?: string, options: SettingsOptions = {})
 
   async function renderTab(tab: SettingsTab, refresh: TabRefresh, fresh: boolean): Promise<TabPanel> {
     if (tab === '偏好') return preferencesPanel(refresh)
+    if (tab === '通知') return notificationsPanel(refresh)
     if (tab === '通用') return generalPanel(refresh)
     if (tab === '侧边栏') return sidebarPanel()
     if (tab === '导入') return importPanel()

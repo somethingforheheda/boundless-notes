@@ -18,7 +18,67 @@ def who(db, key):
     return row[0] if row else "已移除用户"
 
 
+NOTIFY_KEYS = {
+    "mention": "mentions",
+    "assigned": "mentions",
+    "reply": "replies",
+    "comment": "comments",
+    "suggestion": "comments",
+    "accepted": "comments",
+    "rejected": "comments",
+    "edited": "edits",
+    "reminder": "reminders",
+    "request": "requests",
+    "shared": "requests",
+    "agent": "agents",
+}
+DEFAULT_NOTIFY_PREFS = {
+    "mentions": True,
+    "replies": True,
+    "comments": True,
+    "edits": True,
+    "reminders": True,
+    "requests": True,
+    "agents": True,
+}
+
+
+def should_notify(db, user_id, kind):
+    pref_key = NOTIFY_KEYS.get(kind)
+    if not pref_key:
+        return True
+    return get_notify_prefs(db, user_id).get(pref_key, True)
+
+
+def get_notify_prefs(db, user_id):
+    row = db.execute("SELECT prefs FROM users WHERE id=?", (user_id,)).fetchone()
+    raw_prefs = load(row[0]) if row and row[0] else {}
+    saved = raw_prefs.get("notify") if isinstance(raw_prefs, dict) else {}
+    out = dict(DEFAULT_NOTIFY_PREFS)
+    if isinstance(saved, dict):
+        for k in DEFAULT_NOTIFY_PREFS:
+            if isinstance(saved.get(k), bool):
+                out[k] = saved[k]
+    return out
+
+
+def set_notify_prefs(db, user_id, updates):
+    need(isinstance(updates, dict), "通知设置格式无效", 422)
+    row = db.execute("SELECT prefs FROM users WHERE id=?", (user_id,)).fetchone()
+    need(row, "账号不存在", 404)
+    prefs = load(row[0]) if row[0] else {}
+    current = get_notify_prefs(db, user_id)
+    for k in DEFAULT_NOTIFY_PREFS:
+        if k in updates:
+            need(isinstance(updates[k], bool), "通知开关格式无效", 422)
+            current[k] = updates[k]
+    prefs["notify"] = current
+    db.execute("UPDATE users SET prefs=? WHERE id=?", (dump(prefs), user_id))
+    return current
+
+
 def notify(db, pid, sender, recipients, kind, cid=None, msg="", due=0, chat=None):
+    pref_key = NOTIFY_KEYS.get(kind)
     for other in set(recipients):
         if kind == "edited":
             prior = db.execute(
@@ -30,10 +90,16 @@ def notify(db, pid, sender, recipients, kind, cid=None, msg="", due=0, chat=None
                 continue
         if not other or other == sender and kind != "reminder":
             continue
-        if not db.execute(
-            "SELECT 1 FROM users WHERE id=? AND disabled=0 AND kind!='anonymous'", (other,)
-        ).fetchone():
+        row = db.execute(
+            "SELECT prefs FROM users WHERE id=? AND disabled=0 AND kind!='anonymous'", (other,)
+        ).fetchone()
+        if not row:
             continue
+        if pref_key:
+            uprefs = load(row[0]) if row[0] else {}
+            nprefs = uprefs.get("notify") if isinstance(uprefs, dict) else None
+            if isinstance(nprefs, dict) and nprefs.get(pref_key) is False:
+                continue
         notice = uid()
         db.execute(
             "INSERT INTO inbox(id,user,pid,cid,sender,kind,created,due,msg) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -156,7 +222,9 @@ def comments(s, cmd, m):
     db, u = s.db, s.u
     if cmd == "inbox":
         need(not u.public)
-        if m.get("id"):
+        if m.get("archiveRead"):
+            db.execute("UPDATE inbox SET archived=1 WHERE user=? AND seen=1 AND archived=0", (u.id,))
+        elif m.get("id"):
             field = "archived" if m.get("archive") is not None else "seen"
             val = bool(m.get("archive")) if field == "archived" else m.get("seen") is not False
             if m["id"] == "all" and field == "seen":

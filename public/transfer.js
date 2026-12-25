@@ -1,7 +1,7 @@
 import {S,title,change,replaceWorkspace,exportAll,flush,pageURL} from './state.js'
 import {workspaceName,clone,workspace,uid,col,createDB,block,newPage,row,types,readOnly,display,dayKey,visibleCols,parseDelimited,delimited,inferType,parseCell,setCell,query,trashed,safeURL,pages} from './model.js'
 import {plain,cleanHTML,parseMarkdown} from './rich.js'
-import {$,h,div,span,append,btn,ib,item,field,label,line,note,input,select,modal,modalHead,closeModal,confirmAction,promptText,pickFiles,toast,L,download,fail,grow,copyText,sizeText} from './ui.js'
+import {$,h,div,span,append,btn,ib,item,field,label,line,note,input,select,toggle,modal,modalHead,closeModal,confirmAction,promptText,pickFiles,toast,L,download,fail,grow,copyText,sizeText} from './ui.js'
 import {uniqueName,typeName} from './properties.js'
 import {readZip,writeZip,directoryFiles} from './archive.js'
 import {prepareMigration,saveMigration,exportEntries} from './migration.js'
@@ -86,21 +86,140 @@ export function toMarkdown(p,options={}){
   }
   return out.join('\n')
 }
+function collectSubpages(root,seen=new Set()){
+  const out=[]
+  seen.add(root.id)
+  const visit=parent=>{
+    const direct=Object.values(S.doc.pages)
+      .filter(x=>x&&!x.db&&!x.template&&!trashed(S.doc,x)&&x.parent===parent.id&&!seen.has(x.id))
+    for(const child of direct){
+      seen.add(child.id)
+      out.push(child)
+      visit(child)
+    }
+  }
+  visit(root)
+  return out
+}
+function escHTML(s){
+  return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
+}
+function htmlTable(rows){
+  if(!rows.length)return ''
+  const head='<thead><tr>'+rows[0].map(v=>'<th>'+escHTML(v)+'</th>').join('')+'</tr></thead>'
+  const body='<tbody>'+rows.slice(1).map(r=>'<tr>'+r.map(v=>'<td>'+escHTML(v)+'</td>').join('')+'</tr>').join('')+'</tbody>'
+  return '<table>'+head+body+'</table>'
+}
+function pageHTMLSection(p,headingTag='h1'){
+  const parts=['<'+headingTag+'>'+(p.icon?escHTML(p.icon)+' ':'')+escHTML(title(p))+'</'+headingTag+'>']
+  if(p.db&&S.doc.dbs[p.db]){
+    const props=(S.doc.dbs[p.db].columns||[]).slice(1)
+      .map(c=>'<li><strong>'+escHTML(c.name)+'</strong>: '+escHTML(display(S.doc,p,c))+'</li>').join('')
+    if(props)parts.push('<ul class="props">'+props+'</ul>')
+  }
+  for(const b of p.blocks||[]){
+    const html=cleanHTML(b.html||'')
+    const indent=b.depth?' style="margin-left:'+(b.depth*20)+'px"':''
+    switch(b.type){
+      case 'h1':case 'h2':case 'h3':parts.push('<'+b.type+indent+'>'+html+'</'+b.type+'>');break
+      case 'todo':parts.push('<div class="todo"'+indent+'><input type="checkbox" disabled'+(b.checked?' checked':'')+'> <span>'+html+'</span></div>');break
+      case 'bullet':parts.push('<div class="bullet"'+indent+'>• '+html+'</div>');break
+      case 'number':parts.push('<div class="bullet"'+indent+'>◦ '+html+'</div>');break
+      case 'quote':parts.push('<blockquote'+indent+'>'+html+'</blockquote>');break
+      case 'callout':parts.push('<div class="callout"'+indent+'>'+(b.emoji?'<span>'+escHTML(b.emoji)+'</span> ':'')+html+'</div>');break
+      case 'divider':parts.push('<hr>');break
+      case 'code':parts.push('<pre><code>'+escHTML(plain(b.html||''))+'</code></pre>');break
+      case 'table':parts.push(htmlTable((b.cells||[]).map(r=>r.map(v=>plain(v||'')))));break
+      case 'database':{
+        const db=S.doc.dbs[b.db]
+        if(!db||db.trash||trashed(S.doc,S.doc.pages[db.page]))break
+        const ctx=S.context(b.id)||contextFor(b)
+        parts.push('<h3>'+escHTML(ctx.db.title||L('数据库','Database'))+'</h3>'+htmlTable(matrix(ctx)))
+        break
+      }
+      case 'bookmark':parts.push('<p><a href="'+escHTML(safeURL(b.url)||'#')+'">'+escHTML(b.name||b.url)+'</a></p>');break
+      case 'image':if(b.media?.url)parts.push('<figure><img src="'+escHTML(b.media.url)+'" alt="'+escHTML(b.caption||b.media.name||'')+'"></figure>');break
+      default:if(html)parts.push('<p'+indent+'>'+html+'</p>');break
+    }
+  }
+  return parts.join('\n')
+}
+export function toHTML(p,includeSubpages=false){
+  const subs=includeSubpages?collectSubpages(p):[]
+  const sections=['<article>'+pageHTMLSection(p,'h1')+'</article>',
+    ...subs.map(sub=>'<section class="subpage">'+pageHTMLSection(sub,'h2')+'</section>')]
+  const css=':root{color-scheme:light dark}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.7;color:#1f2328;background:#fff}@media(prefers-color-scheme:dark){body{color:#e6edf3;background:#191919}blockquote,.callout,pre{background:#242424}th,td{border-color:#333}}h1,h2,h3{line-height:1.3}blockquote{border-left:3px solid #888;margin:12px 0;padding:6px 14px;background:#f6f8fa}.callout{padding:12px 14px;border-radius:8px;background:#f6f8fa;margin:12px 0}pre{padding:12px 14px;border-radius:8px;overflow:auto;background:#f6f8fa}table{border-collapse:collapse;width:100%;margin:14px 0}th,td{border:1px solid #d0d7de;padding:7px 10px;text-align:left}img{max-width:100%;border-radius:8px}.subpage{margin-top:40px;padding-top:24px;border-top:1px solid #d0d7de}.todo{display:flex;gap:8px;align-items:center;margin:4px 0}'
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+escHTML(title(p))+'</title><style>'+css+'</style></head><body>'+sections.join('\n')+'</body></html>'
+}
+function toMarkdownBundle(p,includeSubpages=false){
+  if(!includeSubpages)return toMarkdown(p)
+  const subs=collectSubpages(p)
+  if(!subs.length)return toMarkdown(p)
+  return [toMarkdown(p),...subs.map(sub=>'---\n\n'+toMarkdown(sub))].join('\n\n')
+}
 function exportCSV(ctx){
   saveText((ctx.db.title||'Database')+' - '+ctx.v.name+'.csv','\ufeff'+delimited(matrix(ctx),',',true),'text/csv')
 }
 function exportMenu(p){
   const dbs=p.blocks.filter(b=>b.type==='database'&&S.doc.dbs[b.db])
-  const done=fn=>()=>{closeModal();fn()}
-  modal([modalHead(L('导出','Export')),div('modal-body',
-    item('page','Markdown · '+title(p),done(()=>saveText(title(p)+'.md',toMarkdown(p),'text/markdown'))),
-    note(L('包含页面正文和可见表格。附件在 Markdown 里显示为链接。','Includes text and visible tables. Media is linked.')),
-    dbs.map(b=>item('table','CSV · '+(S.doc.dbs[b.db].title||title(p)),done(()=>exportCSV(S.context(b.id)||contextFor(b))))),
-    line(),item('archive',L('工作区 Markdown、CSV 和附件 (.zip)','Workspace Markdown, CSV & media (.zip)'),done(exportReadable)),
-    note(L('可在其他笔记软件里打开。仅导出当前页面和数据库，不含回收站与历史。','For use in other apps. Includes active pages and databases. Excludes trash and history.')),
-    item('download',L('完整工作区备份 (.ink)','Workspace backup (.ink)'),done(()=>exportAll().catch(fail))),
-    note(L('包含全部页面、数据源、视图和上传的附件。','Includes all pages, databases, views and uploaded files.'))
-  )],{width:450})
+  const subs=collectSubpages(p)
+  let fmt='md'
+  let includeSubs=false
+  const options=[
+    ['md',L('Markdown (.md)','Markdown (.md)'),{icon:'page'}],
+    ['html',L('HTML 网页 (.html)','HTML (.html)'),{icon:'globe'}],
+    ...dbs.map(b=>['csv:'+b.id,'CSV · '+(S.doc.dbs[b.db].title||title(p))+' (.csv)',{icon:'table'}]),
+    ['zip',L('工作区 Markdown、CSV 和附件 (.zip)','Workspace Markdown, CSV & media (.zip)'),{icon:'archive'}],
+    ['ink',L('完整工作区备份 (.ink)','Workspace backup (.ink)'),{icon:'download'}],
+  ]
+  const descEl=note('')
+  const subWrap=div('export-opt-row')
+  const refreshUI=()=>{
+    const tips={
+      md:L('包含页面正文、待办和内联表格，适合在其他 Markdown 工具或 AI 中打开。','Includes page text, to-dos and inline tables. Great for Markdown tools or AI.'),
+      html:L('生成带排版的独立 HTML 网页文件，可在浏览器直接阅读或打印为 PDF。','Generates a styled standalone HTML page ready for viewing or printing to PDF.'),
+      zip:L('导出整个工作区的页面、数据库和上传附件，不含回收站与历史记录。','Exports active workspace pages, databases and media without trash or history.'),
+      ink:L('包含全部页面、数据源、视图配置和上传附件，可用于完整恢复工作区。','Full workspace archive including all pages, databases, views and attachments.'),
+    }
+    descEl.textContent=fmt.startsWith('csv:')
+      ?L('按当前视图导出数据库表格为 UTF-8 CSV，可直接用 Excel 或 Numbers 打开。','Exports the database table as UTF-8 CSV for Excel or Numbers.')
+      :tips[fmt]||''
+    const supportsSubs=fmt==='md'||fmt==='html'
+    subWrap.hidden=!supportsSubs
+    if(supportsSubs){
+      const subToggle=toggle(
+        L('包含子页面','Include subpages')+(subs.length?L('（共 '+subs.length+' 页）',' ('+subs.length+')'):L('（当前无子页面）',' (none)')),
+        includeSubs,
+        v=>{includeSubs=v},
+      )
+      subWrap.replaceChildren(subToggle)
+    }
+  }
+  const picker=select(options,fmt,v=>{fmt=v;refreshUI()},'input',{label:L('导出格式','Export format')})
+  refreshUI()
+  const runExport=()=>{
+    closeModal()
+    if(fmt==='md'){
+      saveText(title(p)+'.md',toMarkdownBundle(p,includeSubs),'text/markdown')
+      toast(L('已导出 Markdown','Exported Markdown'))
+    }else if(fmt==='html'){
+      saveText(title(p)+'.html',toHTML(p,includeSubs),'text/html')
+      toast(L('已导出 HTML','Exported HTML'))
+    }else if(fmt.startsWith('csv:')){
+      const bid=fmt.slice(4)
+      const b=dbs.find(x=>x.id===bid)
+      if(b)exportCSV(S.context(b.id)||contextFor(b))
+    }else if(fmt==='zip'){
+      void exportReadable()
+    }else if(fmt==='ink'){
+      void exportAll().catch(fail)
+    }
+  }
+  modal([
+    modalHead(L('导出','Export')+' · '+title(p)),
+    div('modal-body stack export-form',field(L('导出格式','Export format'),picker),subWrap,descEl),
+    div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),btn('download',L('导出','Export'),runExport,'btn primary')),
+  ],{width:480})
 }
 async function importBackup(file){
   try{
@@ -219,10 +338,10 @@ async function exportReadable(){
     toast(L('已打包 ','Packed ')+entries.length+L(' 个文件',' files'))
   }catch(e){fail(e)}
 }
-async function importExported(folder=false){
+async function importExported(folder=false,presetFiles=null){
   closeModal()
   try{
-    const chosen=await pickFiles(folder?'':'.zip',folder,folder)
+    const chosen=presetFiles||await pickFiles(folder?'':'.zip',folder,folder)
     if(!chosen.length)return
     const label=folder?chosen[0].webkitRelativePath.split('/')[0]:chosen[0].name.replace(/\.zip$/i,'')
     const plan=await transferTask(L('正在读取笔记和表格','Reading notes and tables'),async(signal,update)=>{
@@ -262,12 +381,38 @@ async function importExported(folder=false){
       div('modal-foot',btn(null,L('取消','Cancel'),closeModal,'btn border'),btn(null,L('导入','Import'),save,'btn primary'))],{width:460,focus:name})
   }catch(e){fail(e)}
 }
+async function handleDroppedFiles(fileList){
+  const files=Array.from(fileList||[])
+  if(!files.length)return
+  const zip=files.find(f=>/\.zip$/i.test(f.name))
+  if(zip){await importExported(false,[zip]);return}
+  const ink=files.find(f=>/\.ink$/i.test(f.name))
+  if(ink){closeModal();await importBackup(ink);return}
+  const csv=files.find(f=>/\.(csv|tsv)$/i.test(f.name))
+  if(csv){closeModal();try{csvDialog(csv,await csv.text())}catch(e){fail(e)};return}
+  const docs=files.filter(f=>/\.(md|markdown|txt)$/i.test(f.name))
+  if(docs.length){closeModal();try{await filesToNotes(docs)}catch(e){fail(e)};return}
+  toast(L('暂不支持该文件格式，请拖入 .md、.csv、.zip 或 .ink 文件','Unsupported file type. Drop .md, .csv, .zip or .ink files.'))
+}
 function importMenu(){
   const choose=async(type,many,fn)=>{
     closeModal()
     try{const files=await pickFiles(type,many);if(files.length)await fn(files)}catch(e){fail(e)}
   }
+  const dropzone=h('button',{
+    type:'button',
+    class:'import-dropzone',
+    onclick:async()=>{try{const files=await pickFiles('.md,.markdown,.txt,.csv,.tsv,.zip,.ink',true);if(files.length)await handleDroppedFiles(files)}catch(e){fail(e)}},
+    ondragenter:e=>{e.preventDefault();dropzone.classList.add('drag-over')},
+    ondragover:e=>{e.preventDefault();dropzone.classList.add('drag-over')},
+    ondragleave:e=>{if(e.target===dropzone)dropzone.classList.remove('drag-over')},
+    ondrop:e=>{e.preventDefault();dropzone.classList.remove('drag-over');void handleDroppedFiles(e.dataTransfer?.files)},
+  },
+    div('import-dropzone-title',icon('upload',18),span('',L('拖拽文件到此处，或点击选择文件','Drop files here, or click to browse'))),
+    div('meta',L('自动识别 .md / .txt、.csv / .tsv、Notion .zip 与 .ink 备份','Auto-detects .md/.txt, .csv/.tsv, Notion .zip & .ink backups')),
+  )
   modal([modalHead(L('导入','Import')),div('modal-body',
+    dropzone,line(),
     item('archive',L('Notion 导出包 (.zip)','Notion export (.zip)'),()=>importExported()),
     item('upload',L('导入已解压的文件夹','Import an extracted folder'),()=>importExported(true)),
     note(L('请选择 Markdown & CSV 格式。会在新页面中还原层级、表格和引用的附件。导入前可查看数量。','Use Markdown & CSV. Preview the pages, tables and linked files before adding them under a new page.')),line(),
@@ -277,7 +422,7 @@ function importMenu(){
     note(L('恢复备份会替换整个工作区，导入前会再次确认。','Restore replaces the workspace after confirmation.')))],{width:440})
 }
 export function setupTransfer(){
-  Object.assign(S,{export:exportMenu,exportCSV,exportReadable,importFiles:importMenu,mergeCSV:chooseCSV,copyMarkdown:p=>copyText(toMarkdown(p)),aiTools})
+  Object.assign(S,{export:exportMenu,exportCSV,exportReadable,toHTML,importFiles:importMenu,mergeCSV:chooseCSV,copyMarkdown:p=>copyText(toMarkdown(p)),aiTools})
 }
 
 function aiTools(p){

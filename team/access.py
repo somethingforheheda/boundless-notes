@@ -679,10 +679,12 @@ def sharing(site, scope, cmd, m):
         elif not row or not u.member or current_role or scope.hidden(pid):
             return {}
         if db.execute("INSERT OR IGNORE INTO requests VALUES(?,?,?)", (pid, u.id, now())).rowcount:
-            db.execute(
-                "INSERT INTO inbox(id,user,pid,sender,kind,created) VALUES(?,?,?,?,?,?)",
-                (uid(), row["owner"], pid, u.id, "request", now()),
-            )
+            from .social import should_notify
+            if should_notify(db, row["owner"], "request"):
+                db.execute(
+                    "INSERT INTO inbox(id,user,pid,sender,kind,created) VALUES(?,?,?,?,?,?)",
+                    (uid(), row["owner"], pid, u.id, "request", now()),
+                )
         return {}
     if cmd == "my-access":
         from .permissions import describe
@@ -760,10 +762,12 @@ def sharing(site, scope, cmd, m):
             db.execute("DELETE FROM acl WHERE pid=? AND subject=?", (pid, subject))
         db.execute("DELETE FROM requests WHERE pid=? AND user=?", (pid, subject))
         if role and db.execute("SELECT 1 FROM users WHERE id=?", (subject,)).fetchone():
-            db.execute(
-                "INSERT INTO inbox(id,user,pid,sender,kind,created) VALUES(?,?,?,?,?,?)",
-                (uid(), subject, pid, u.id, "shared", now()),
-            )
+            from .social import should_notify
+            if should_notify(db, subject, "shared"):
+                db.execute(
+                    "INSERT INTO inbox(id,user,pid,sender,kind,created) VALUES(?,?,?,?,?,?)",
+                    (uid(), subject, pid, u.id, "shared", now()),
+                )
     elif cmd == "ai-policy":
         need(row["owner"] == u.id)
         if m.get("deny"):
