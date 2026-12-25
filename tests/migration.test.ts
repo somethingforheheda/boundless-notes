@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {readZip,writeZip,directoryFiles} from '../public/archive.js'
 import {resolveLink,relativePath,prepareMigration,saveMigration,exportEntries} from '../public/migration.js'
-import {block,display,delimited,pages,validateDoc,importedCaption} from '../public/model.js'
+import {block,display,delimited,pages,validateDoc,importedCaption,workspace,newPage,createDB,col,row} from '../public/model.js'
 
 const parse=text=>text.split('\n').map(line=>block('text',line))
 const path='收集 '+ 'a'.repeat(32)
@@ -182,3 +182,40 @@ test('different CSV data and ambiguous short folders stay separate',async()=>{
   assert.equal(Object.values<any>(plan.doc.pages).filter(p=>p.title==='资料').length,2)
 })
 
+
+test('Iter 5: Chinese datetime/range CSV columns infer as date and subset exportEntries skips unexported DBs & stale order IDs', async () => {
+  const plan = await stage([
+    {
+      path: '工作区/任务 ' + '9'.repeat(32) + '.csv',
+      data: '名称,截止时间,排期\n任务1,2026年12月25日 14:30,2026年12月25日 → 2026年12月28日\n任务2,2026年12月26日 9:05,2026年12月27日 → 2026年12月30日'
+    }
+  ])
+  const db = Object.values<any>(plan.doc.dbs)[0]
+  assert.deepEqual(db.columns.map(c => c.type), ['title', 'date', 'date'])
+  const r1 = plan.doc.pages[db.order[0]]
+  const r2 = plan.doc.pages[db.order[1]]
+  assert.equal(r1.props[db.columns[1].id], '2026-12-25T14:30')
+  assert.deepEqual(r1.props[db.columns[2].id], { start: '2026-12-25', end: '2026-12-28' })
+  assert.equal(r2.props[db.columns[1].id], '2026-12-26T09:05')
+
+  const doc = workspace()
+  const p1 = newPage('Solo Note', null)
+  const dbPage = newPage('External DB', null, { database: true })
+  doc.pages[p1.id] = p1
+  doc.pages[dbPage.id] = dbPage
+  const dbBlock = createDB(doc, dbPage, 'Tasks', [col('title', 'Name'), col('file', 'Files')])
+  dbPage.blocks = [dbBlock]
+  const dbObj = doc.dbs[dbBlock.db]
+  const rec = row(doc, dbObj, 'Row 1')
+  dbObj.order.push('stale_missing_id')
+  let dbLink = 'unset'
+  const subset = exportEntries(doc, [p1], (_p, opts) => { dbLink = opts.database(dbObj); return '# solo' }, display, delimited, () => null)
+  assert.equal(subset.length, 1)
+  assert.equal(dbLink, '')
+
+  const fakeGhost = { id: 'stale_missing_id', trash: false, title: 'ghost', blocks: [], props: {} }
+  const full = exportEntries(doc, [dbPage, rec, fakeGhost], () => '# note', display, delimited, () => null)
+  const csvEntry = full.find(e => e.path.endsWith('.csv'))
+  assert.ok(csvEntry)
+  assert.match(String(csvEntry.data), /Row 1/)
+})

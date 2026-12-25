@@ -1,13 +1,27 @@
 // Auto-generated from web/transfer.ts by ops/web-build.ts. Do not edit directly.
 import {S, title, change, replaceWorkspace, exportAll, flush, pageURL} from './state.js'
-import {workspaceName, clone, col, createDB, newPage, row, types, readOnly, display, visibleCols, parseDelimited, delimited, inferType, parseCell, setCell, query, trashed, safeURL, pages} from './model.js'
+import {workspaceName, clone, col, createDB, block, newPage, row, types, readOnly, display, visibleCols, parseDelimited, delimited, inferType, parseCell, setCell, query, trashed, safeURL, pages} from './model.js'
 import {plain, cleanHTML, parseMarkdown} from './rich.js'
 import {h, div, span, btn, ib, icon, item, field, label, line, note, input, select, toggle, modal, modalHead, closeModal, confirmAction, promptText, pickFiles, toast, L, download, fail, grow, copyText, sizeText} from './ui.js'
 import {uniqueName, typeName} from './properties.js'
 import {readZip, writeZip, directoryFiles} from './archive.js'
 import {prepareMigration, saveMigration, exportEntries} from './migration.js'
+function safeFilename(name, fallback = "Untitled") {
+  const raw = String(name || "");
+  const m = raw.match(/^(.*?)(\.[a-zA-Z0-9]{1,12})$/);
+  const stem = m ? m[1] : raw, ext = m ? m[2] : "";
+  const clean = stem.replace(/[\u0000-\u001f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "");
+  return (clean || fallback).slice(0, Math.max(1, 120 - ext.length)) + ext;
+}
+function parseImportedNote(text, filename = "") {
+  const clean = String(text ?? "").replace(/^\uFEFF/, "");
+  const head = clean.match(/^# ([^\r\n]+)(?:\r?\n|$)/);
+  const title2 = head?.[1]?.trim() || filename.replace(/\.[^.]+$/, "") || "Untitled";
+  const body = head ? clean.slice(head[0].length).trimStart() : clean;
+  return { title: title2, body };
+}
 function saveText(name, text, type = "text/plain") {
-  download(new Blob([text], { type: type + ";charset=utf-8" }), name);
+  download(new Blob([text], { type: type + ";charset=utf-8" }), safeFilename(name));
 }
 function md(html, options) {
   const root = div("");
@@ -32,7 +46,8 @@ function md(html, options) {
           const path = ref && options.relativePage(ref);
           return path ? "[" + content + "](" + path + ")" : content;
         }
-        return "[" + content + "](" + el.getAttribute("href") + ")";
+        const href = el.getAttribute("href");
+        return href ? "[" + content + "](" + href + ")" : content;
       }
       case "SPAN":
         return el.dataset?.blEquation === "1" ? "$" + content + "$" : content;
@@ -100,7 +115,7 @@ function toMarkdown(p, options = {}) {
         break;
       }
       case "bookmark":
-        raw = "[" + b.name + "](" + b.url + ")";
+        raw = b.url ? "[" + (b.name || b.url) + "](" + b.url + ")" : b.name || "";
         break;
       case "image":
       case "video":
@@ -113,8 +128,10 @@ function toMarkdown(p, options = {}) {
       case "database": {
         const db = doc.dbs[b.db];
         if (!db || db.trash || trashed(doc, doc.pages[db.page])) break;
-        if (options.database) raw = "[" + (db.title || "Database") + "](" + options.database(db) + ")";
-        else {
+        if (options.database) {
+          const href = options.database(db);
+          raw = href ? "[" + (db.title || "Database") + "](" + href + ")" : "";
+        } else {
           const ctx = S.context(b.id) || contextFor(b);
           raw = "## " + ctx.db.title + "\n\n" + mdTable(matrix(ctx));
         }
@@ -392,22 +409,24 @@ async function importBackup(file) {
   }
 }
 function parseCSV(text, file) {
-  const first = text.split(/\r?\n/)[0];
-  const sep = /\.tsv$/i.test(file.name) || first.includes("	") ? "	" : first.includes(";") && !first.includes(",") ? ";" : ",";
-  const rows = parseDelimited(text, sep);
+  const clean = String(text ?? "").replace(/^\uFEFF/, "");
+  const first = clean.split(/\r?\n/)[0] || "";
+  const sep = /\.tsv$/i.test(file?.name || "") || first.includes("	") ? "	" : first.includes(";") && !first.includes(",") ? ";" : ",";
+  const rows = parseDelimited(clean, sep);
   if (!rows.length || !rows[0].length) throw Error(L("\u8868\u683C\u4E3A\u7A7A", "Empty table"));
   const top = rows.shift().map((v, i) => v.trim() || L("\u5217 ", "Column ") + (i + 1));
-  return { top, rows: rows.filter((r) => r.some(Boolean)) };
+  return { top, rows: rows.filter((r) => r.some((v) => String(v || "").trim())) };
 }
 function csvDialog(file, text, ctx) {
   const { top, rows } = parseCSV(text, file);
   const db = ctx?.db;
+  const people = S.team?.info?.people || [];
   const fields = top.map((name, i) => {
     const known = db?.columns.find((c) => c.name === name && !readOnly.includes(c.type) && !["relation", "file"].includes(c.type));
     const type = known?.type || (i ? inferType(rows.slice(0, 100).map((a) => a[i])) : "title");
     return { name, type, target: known?.id || (!i && db ? "title" : "") };
   });
-  const typesList = Object.keys(types).filter((t) => !readOnly.includes(t) && !["relation", "file", "title"].includes(t));
+  const typesList = Object.keys(types).filter((t) => !readOnly.includes(t) && !["relation", "file", "title", ...people.length ? [] : ["person"]].includes(t));
   const controls = div("csv-fields");
   function draw() {
     controls.replaceChildren(...fields.map((f, i) => {
@@ -421,6 +440,8 @@ function csvDialog(file, text, ctx) {
     }));
   }
   function run() {
+    if (!db && S.team && !S.team.canNew(null)) return toast(L("\u5F53\u524D\u8D26\u53F7\u6CA1\u6709\u65B0\u5EFA\u9875\u9762\u6743\u9650", "You do not have permission to create pages"));
+    if (db && S.team && !S.team.canEdit(ctx?.p?.id || db.page)) return toast(L("\u5F53\u524D\u9875\u9762\u4E3A\u53EA\u8BFB\uFF0C\u65E0\u6CD5\u5BFC\u5165\u6570\u636E", "This page is read-only"));
     closeModal();
     let target;
     change(L("\u5BFC\u5165 CSV", "Import CSV"), () => {
@@ -442,7 +463,7 @@ function csvDialog(file, text, ctx) {
       for (const cells of rows) {
         const p = row(S.doc, table);
         cells.forEach((v, i) => {
-          if (mapping[i]) setCell(S.doc, p, mapping[i], parseCell(S.doc, mapping[i], v));
+          if (mapping[i]) setCell(S.doc, p, mapping[i], parseCell(S.doc, mapping[i], v, { people }));
         });
       }
     }, !!ctx, ctx?.p || null);
@@ -466,14 +487,15 @@ async function chooseCSV(ctx) {
   }
 }
 async function filesToNotes(files) {
+  if (S.team && !S.team.canNew(null)) return toast(L("\u5F53\u524D\u8D26\u53F7\u6CA1\u6709\u65B0\u5EFA\u9875\u9762\u6743\u9650", "You do not have permission to create pages"));
   const data = await Promise.all(files.map(async (file) => [file, await file.text()]));
   let next;
   change(L("\u5BFC\u5165\u7B14\u8BB0", "Import notes"), () => {
     for (const [file, text] of data) {
-      const head = text.match(/^# (.+)\r?\n/);
-      const title2 = head?.[1]?.trim() || file.name.replace(/\.[^.]+$/, "");
-      const p = newPage(title2);
-      p.blocks = parseMarkdown(head ? text.slice(head[0].length).trimStart() : text);
+      const parsed = parseImportedNote(text, file.name);
+      const p = newPage(parsed.title, null, { full: S.doc.pref.defaultFull, small: S.doc.pref.defaultSmall });
+      p.blocks = parseMarkdown(parsed.body);
+      if (!p.blocks.length) p.blocks = [block()];
       S.doc.pages[p.id] = p;
       next ??= p;
     }
@@ -514,7 +536,7 @@ async function exportReadable() {
       L("\u6B63\u5728\u6253\u5305 Markdown \u548C\u9644\u4EF6", "Exporting Markdown & attachments"),
       (signal, update) => writeZip(entries, update, signal)
     );
-    download(zip, workspaceName(doc) + "-" + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + ".zip");
+    download(zip, safeFilename(workspaceName(doc) + "-" + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + ".zip", "workspace.zip"));
     toast(L("\u5DF2\u6253\u5305 ", "Packed ") + entries.length + L(" \u4E2A\u6587\u4EF6", " files"));
   } catch (e) {
     fail(e);
@@ -523,6 +545,7 @@ async function exportReadable() {
 async function importExported(folder = false, presetFiles = null) {
   closeModal();
   try {
+    if (S.team && !S.team.canNew(null)) throw Error(L("\u5F53\u524D\u8D26\u53F7\u6CA1\u6709\u65B0\u5EFA\u9875\u9762\u6743\u9650", "You do not have permission to create pages"));
     const chosen = presetFiles || await pickFiles(folder ? "" : ".zip", folder, folder);
     if (!chosen.length) return;
     const label2 = folder ? chosen[0].webkitRelativePath.split("/")[0] : chosen[0].name.replace(/\.zip$/i, "");
@@ -543,6 +566,7 @@ async function importExported(folder = false, presetFiles = null) {
           L("\u5BFC\u5165\u5F15\u7528\u7684\u9644\u4EF6", "Importing referenced files"),
           (signal, update) => saveMigration(plan, S.store, signal, update)
         );
+        if (S.team && !S.team.canNew(null)) throw Error(L("\u5F53\u524D\u8D26\u53F7\u6CA1\u6709\u65B0\u5EFA\u9875\u9762\u6743\u9650", "You do not have permission to create pages"));
         if (S.status === "conflict") throw Error(L("\u8BF7\u5148\u5904\u7406\u4FDD\u5B58\u51B2\u7A81", "Resolve save conflicts first"));
         change(L("\u5BFC\u5165\u5DE5\u4F5C\u533A", "Import pages"), () => {
           Object.assign(S.doc.pages, plan.doc.pages);
@@ -737,4 +761,4 @@ function aiTools(p) {
     ] : note(L("\u6B64\u5165\u53E3\u7684\u6570\u636E\u7559\u5728\u6D4F\u89C8\u5668\u4E2D\u3002\u53EF\u590D\u5236 Markdown \u7ED9 AI\uFF0C\u6216\u5BFC\u51FA\u5B8C\u6574\u5907\u4EFD\u5E76\u5728\u79C1\u6709\u5165\u53E3\u5BFC\u5165\u540E\u4F7F\u7528 MCP\u3002", "Notes stay in this browser. Copy Markdown into your AI client, or transfer a backup to the private server to use MCP."))
   )], { width: 560 });
 }
-export {setupTransfer, toHTML, toMarkdown}
+export {parseCSV, parseImportedNote, safeFilename, setupTransfer, toHTML, toMarkdown}

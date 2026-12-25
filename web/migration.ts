@@ -1,5 +1,5 @@
 import type {NotebookDoc} from './types.js'
-import {workspace,newPage,block,createDB,col,row,parseDelimited,inferType,parseCell,setCell,escapeText,validateDoc,uid,newView,colors,importedCaption} from './model.js'
+import {workspace,newPage,block,createDB,col,row,parseDelimited,inferType,normalizeDateText,parseCell,setCell,escapeText,validateDoc,uid,newView,colors,importedCaption} from './model.js'
 import {filePath} from './archive.js'
 
 const directory=path=>path.slice(0,Math.max(0,path.lastIndexOf('/')))
@@ -35,7 +35,7 @@ function ensureActive(signal){
 }
 const notionId=path=>base(stem(path)).match(/(?:^|\s)([a-f0-9]{32})$/i)?.[1]
 const folderName=path=>stem(path).replace(/\s+[a-f0-9]{32}$/i,'')
-const dateValue=s=>s.replace(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/,(_,y,m,d)=>y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0'))
+const dateValue=s=>normalizeDateText(s)
 
 function tableViews(db,settings){
   if(!Array.isArray(settings?.views))return []
@@ -450,7 +450,7 @@ export function exportEntries(doc,active,render,display,delimited,loadFile){
     if(p.database)continue
     const path=notePath(p)
     const opts={doc,relativePage:ref=>ids.has(ref.id)?relativePath(path,notePath(ref)):'',
-      media:m=>mediaPath(m,path),database:db=>relativePath(path,tablePath(db))}
+      media:m=>mediaPath(m,path),database:db=>db&&ids.has(db.page)?relativePath(path,tablePath(db)):''}
     let data=render(p,opts)
     if(p.cover?.asset)data+='\n\n![Cover]('+mediaPath(p.cover,path)+')'
     out.push({path,data})
@@ -462,6 +462,7 @@ export function exportEntries(doc,active,render,display,delimited,loadFile){
     for(const id of db.order){
       if(!ids.has(id))continue
       const record=doc.pages[id]
+      if(!record)continue
       matrix.push(db.columns.map(c=>c.type==='file'?(record.props[c.id]||[]).map(m=>mediaPath(m,path)).join(', '):display(doc,record,c)))
     }
     out.push({path,data:'\ufeff'+delimited(matrix,',',true)})

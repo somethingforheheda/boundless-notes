@@ -1269,3 +1269,16 @@ test('Iter 4 (Wave 11): duplicate respects parent permissions, sidebar drag bloc
   const histTs = readFileSync('web/history.ts', 'utf8')
   assert.match(histTs, /if\(!next\.length\)next\.push\(block\(\)\)/)
 })
+
+test('Iter 5 (Wave 12): transfer sanitizes filenames, strips BOM on markdown/CSV import, guards unsafe href/bookmarks & checks team permissions', async () => {
+  const { readFileSync } = await import('node:fs')
+  const transferTs = readFileSync('web/transfer.ts', 'utf8')
+  assert.match(transferTs, /export function safeFilename/)
+  assert.match(transferTs, /export function parseImportedNote/)
+  assert.match(transferTs, /const href=el\.getAttribute\('href'\);return href\?/)
+  assert.match(transferTs, /case 'bookmark':raw=b\.url\?/)
+  assert.match(transferTs, /r\.some\(v=>String\(v\|\|''\)\.trim\(\)\)/)
+  assert.match(transferTs, /parseCell\(S\.doc,mapping\[i\],v,\{people\}\)/)
+  assert.match(transferTs, /if\(!p\.blocks\.length\)p\.blocks=\[block\(\)\]/)
+  assert.match(transferTs, /if\(S\.team&&!S\.team\.canNew\(null\)\)/)
+})

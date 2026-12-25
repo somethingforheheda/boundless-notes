@@ -5,7 +5,7 @@ import {compileFormula} from '../public/formula.js'
 import {mergeChanges,collectMedia} from '../public/storage.js'
 import {cell,query,col,column,renameOption,removeColumn,groupBy,calculate,parseCell,delimited,parseDelimited,
   newView,visibleCols,validateDoc,clone,value,movePage,trashPage,trashDatabase,purgePage,purgeDatabase,restorePage,trashed,copyPage,dayKey,
-  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,applyMultiDelta,reorderList,pageSearchText} from '../public/model.js'
+  safeURL,newPage,createDB,workspace,workspaceName,row,setCell,canMergeBlocks,normalizeColumnGroups,shiftBlockSubtree,splicePastedBlocks,applyMultiDelta,reorderList,pageSearchText,inferType,normalizeDateText,parsePersonCell} from '../public/model.js'
 function fixture(){
   const d=validateDoc(exampleWorkspace()),p=d.pages.library,b=p.blocks[1],db=d.dbs[b.db],v=b.views[0]
   return {d,p,b,db,v,first:d.pages[db.order[0]]}
@@ -383,4 +383,24 @@ test('Iter 4 (Wave 11): movePage forbids nesting into full-page databases & page
   assert.doesNotMatch(txt, /<b>|<a href/)
   assert.match(txt, /Notion API Docs/)
   assert.match(txt, /developers\.notion\.com/)
+})
+
+test('Iter 5: normalizeDateText, parseCell date/time/range & parsePersonCell', () => {
+  const doc = workspace()
+  assert.equal(normalizeDateText('2026年12月25日 9:05'), '2026-12-25T09:05')
+  assert.equal(normalizeDateText('2026年1月2日 → 2026年1月5日'), '2026-01-02 → 2026-01-05')
+  assert.equal(inferType(['2026年12月25日 14:30', '2026年12月26日']), 'date')
+  assert.equal(parseCell(doc, { type: 'date' }, '2026-12-25 14:30'), '2026-12-25T14:30')
+  assert.equal(parseCell(doc, { type: 'date' }, '2026/1/5 9:05'), '2026-01-05T09:05')
+  assert.equal(parseCell(doc, { type: 'date' }, '2026年12月25日 14:30'), '2026-12-25T14:30')
+  assert.deepEqual(parseCell(doc, { type: 'date' }, '2026年12月25日 → 2026年12月28日'), { start: '2026-12-25', end: '2026-12-28' })
+  assert.equal(parseCell(doc, { type: 'date' }, '2026-02-31'), '')
+
+  const people = [
+    { id: 'u1', name: '王宁', email: 'wn@example.com', role: 'owner' },
+    { id: 'u2', name: 'Alice', email: 'alice@example.com', role: 'member' },
+    { id: 'anon', name: 'Guest', email: '', role: 'anonymous' },
+  ]
+  assert.deepEqual(parsePersonCell('王宁，alice@example.com, Guest, 王宁', people), ['u1', 'u2'])
+  assert.deepEqual(parseCell(doc, { type: 'person' }, 'Alice, u1', { people }), ['u2', 'u1'])
 })

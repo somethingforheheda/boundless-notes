@@ -6,7 +6,21 @@ import {uniqueName,typeName} from './properties.js'
 import {readZip,writeZip,directoryFiles} from './archive.js'
 import {prepareMigration,saveMigration,exportEntries} from './migration.js'
 
-function saveText(name,text,type='text/plain'){download(new Blob([text],{type:type+';charset=utf-8'}),name)}
+export function safeFilename(name: any, fallback = 'Untitled'): string {
+  const raw=String(name||'')
+  const m=raw.match(/^(.*?)(\.[a-zA-Z0-9]{1,12})$/)
+  const stem=m?m[1]:raw,ext=m?m[2]:''
+  const clean=stem.replace(/[\u0000-\u001f/\\:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'')
+  return ((clean||fallback).slice(0,Math.max(1,120-ext.length)))+ext
+}
+export function parseImportedNote(text: any, filename = ''): { title: string; body: string } {
+  const clean=String(text??'').replace(/^\uFEFF/,'')
+  const head=clean.match(/^# ([^\r\n]+)(?:\r?\n|$)/)
+  const title=head?.[1]?.trim()||filename.replace(/\.[^.]+$/,'')||'Untitled'
+  const body=head?clean.slice(head[0].length).trimStart():clean
+  return {title,body}
+}
+function saveText(name,text,type='text/plain'){download(new Blob([text],{type:type+';charset=utf-8'}),safeFilename(name))}
 function md(html,options){
   const root=div('')
   root.innerHTML=cleanHTML(html)
@@ -23,7 +37,7 @@ function md(html,options){
           const path=ref&&options.relativePage(ref)
           return path?'['+content+']('+path+')':content
         }
-        return '['+content+']('+el.getAttribute('href')+')'
+        const href=el.getAttribute('href');return href?'['+content+']('+href+')':content
       }
       case 'SPAN':return el.dataset?.blEquation==='1'?'$'+content+'$':content
       case 'BR':return '\n'
@@ -67,7 +81,7 @@ export function toMarkdown(p,options: any = {}){
         const href=dest&&!trashed(doc,dest)?(options.relativePage?options.relativePage(dest):pageURL(dest)):''
         raw=href?'['+title(dest)+']('+href+')':'';break
       }
-      case 'bookmark':raw='['+b.name+']('+b.url+')';break
+      case 'bookmark':raw=b.url?'['+(b.name||b.url)+']('+b.url+')':(b.name||'');break
       case 'image':case 'video':case 'audio':case 'file':{
         const m=b.media
         if(m)raw=(b.type==='image'?'!':'')+'['+(b.caption||m.name)+']('+(options.media?options.media(m):m.url||(S.store.private?location.origin+(globalThis.boundlessPath||'')+'/api/assets/'+m.asset:'attachment:'+m.asset))+')'
@@ -76,7 +90,7 @@ export function toMarkdown(p,options: any = {}){
       case 'database':{
         const db=doc.dbs[b.db]
         if(!db||db.trash||trashed(doc,doc.pages[db.page]))break
-        if(options.database)raw='['+(db.title||'Database')+']('+options.database(db)+')'
+        if(options.database){const href=options.database(db);raw=href?'['+(db.title||'Database')+']('+href+')':''}
         else{const ctx=S.context(b.id)||contextFor(b);raw='## '+ctx.db.title+'\n\n'+mdTable(matrix(ctx))}
         break
       }
@@ -300,23 +314,25 @@ async function importBackup(file){
       ()=>{replaceWorkspace(doc,L('导入备份','Imported backup'));S.navigate(S.doc.pages[doc.home]||(Object.values(doc.pages) as any[]).find(p=>!p.trash&&!p.db))},L('替换','Replace'),true)
   }catch(e){fail(e)}
 }
-function parseCSV(text,file){
-  const first=text.split(/\r?\n/)[0]
-  const sep=/\.tsv$/i.test(file.name)||first.includes('\t')?'\t':first.includes(';')&&!first.includes(',')?';':','
-  const rows=parseDelimited(text,sep)
+export function parseCSV(text,file){
+  const clean=String(text??'').replace(/^\uFEFF/,'')
+  const first=clean.split(/\r?\n/)[0]||''
+  const sep=/\.tsv$/i.test(file?.name||'')||first.includes('\t')?'\t':first.includes(';')&&!first.includes(',')?';':','
+  const rows=parseDelimited(clean,sep)
   if(!rows.length||!rows[0].length)throw Error(L('表格为空','Empty table'))
   const top=rows.shift().map((v,i)=>v.trim()||L('列 ','Column ')+(i+1))
-  return {top,rows:rows.filter(r=>r.some(Boolean))}
+  return {top,rows:rows.filter(r=>r.some(v=>String(v||'').trim()))}
 }
 function csvDialog(file: any, text: any, ctx?: any){
   const {top,rows}=parseCSV(text,file)
   const db=ctx?.db
+  const people=S.team?.info?.people||[]
   const fields=top.map((name,i)=>{
     const known=db?.columns.find(c=>c.name===name&&!readOnly.includes(c.type)&&!['relation','file'].includes(c.type))
     const type=known?.type||(i?inferType(rows.slice(0,100).map(a=>a[i])):'title')
     return {name,type,target:known?.id||(!i&&db?'title':'')}
   })
-  const typesList=Object.keys(types).filter(t=>!readOnly.includes(t)&&!['relation','file','title'].includes(t))
+  const typesList=Object.keys(types).filter(t=>!readOnly.includes(t)&&!['relation','file','title',...(people.length?[]:['person'])].includes(t))
   const controls=div('csv-fields')
   function draw(){
     controls.replaceChildren(...fields.map((f,i)=>{
@@ -327,6 +343,8 @@ function csvDialog(file: any, text: any, ctx?: any){
     }))
   }
   function run(){
+    if(!db&&S.team&&!S.team.canNew(null))return toast(L('当前账号没有新建页面权限','You do not have permission to create pages'))
+    if(db&&S.team&&!S.team.canEdit(ctx?.p?.id||db.page))return toast(L('当前页面为只读，无法导入数据','This page is read-only'))
     closeModal()
     let target
     change(L('导入 CSV','Import CSV'),()=>{
@@ -345,7 +363,7 @@ function csvDialog(file: any, text: any, ctx?: any){
       })
       for(const cells of rows){
         const p=row(S.doc,table)
-        cells.forEach((v,i)=>{if(mapping[i])setCell(S.doc,p,mapping[i],parseCell(S.doc,mapping[i],v))})
+        cells.forEach((v,i)=>{if(mapping[i])setCell(S.doc,p,mapping[i],parseCell(S.doc,mapping[i],v,{people}))})
       }
     },!!ctx,ctx?.p||null)
     if(target)S.navigate(target)
@@ -362,14 +380,15 @@ async function chooseCSV(ctx?: any){
   try{csvDialog(file,await file.text(),ctx)}catch(e){fail(e)}
 }
 async function filesToNotes(files){
+  if(S.team&&!S.team.canNew(null))return toast(L('当前账号没有新建页面权限','You do not have permission to create pages'))
   const data=await Promise.all(files.map(async file=>[file,await file.text()]))
   let next
   change(L('导入笔记','Import notes'),()=>{
     for(const [file,text] of data){
-      const head=text.match(/^# (.+)\r?\n/)
-      const title=head?.[1]?.trim()||file.name.replace(/\.[^.]+$/,'')
-      const p=newPage(title)
-      p.blocks=parseMarkdown(head?text.slice(head[0].length).trimStart():text)
+      const parsed=parseImportedNote(text,file.name)
+      const p=newPage(parsed.title,null,{full:S.doc.pref.defaultFull,small:S.doc.pref.defaultSmall})
+      p.blocks=parseMarkdown(parsed.body)
+      if(!p.blocks.length)p.blocks=[block()]
       S.doc.pages[p.id]=p
       next??=p
     }
@@ -397,13 +416,14 @@ async function exportReadable(){
     if(!entries.length)return toast(L('没有可导出的页面','No pages to export'))
     const zip=await transferTask(L('正在打包 Markdown 和附件','Exporting Markdown & attachments'),
       (signal,update)=>writeZip(entries,update,signal))
-    download(zip,workspaceName(doc)+'-'+new Date().toISOString().slice(0,10)+'.zip')
+    download(zip,safeFilename(workspaceName(doc)+'-'+new Date().toISOString().slice(0,10)+'.zip','workspace.zip'))
     toast(L('已打包 ','Packed ')+entries.length+L(' 个文件',' files'))
   }catch(e){fail(e)}
 }
 async function importExported(folder: any = false, presetFiles: any = null){
   closeModal()
   try{
+    if(S.team&&!S.team.canNew(null))throw Error(L('当前账号没有新建页面权限','You do not have permission to create pages'))
     const chosen=presetFiles||await pickFiles(folder?'':'.zip',folder,folder)
     if(!chosen.length)return
     const label=folder?(chosen[0] as any).webkitRelativePath.split('/')[0]:chosen[0].name.replace(/\.zip$/i,'')
@@ -422,6 +442,7 @@ async function importExported(folder: any = false, presetFiles: any = null){
         plan.root.title=name.value.trim()||plan.root.title
         if(plan.media.length)await transferTask(L('导入引用的附件','Importing referenced files'),
           (signal,update)=>saveMigration(plan,S.store,signal,update))
+        if(S.team&&!S.team.canNew(null))throw Error(L('当前账号没有新建页面权限','You do not have permission to create pages'))
         if(S.status==='conflict')throw Error(L('请先处理保存冲突','Resolve save conflicts first'))
         change(L('导入工作区','Import pages'),()=>{
           Object.assign(S.doc.pages,plan.doc.pages);Object.assign(S.doc.dbs,plan.doc.dbs)

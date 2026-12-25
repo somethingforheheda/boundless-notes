@@ -581,7 +581,25 @@ export function setCell(doc,p,c,v){
   }
   if(c.type==='relation'&&c.mirror)invalidateDB(doc.dbs[c.target],doc)
 }
-export function parseCell(doc: any, c: any, raw: any, {add=true}: any = {}): any {
+export function normalizeDateText(raw: any): string {
+  return stringify(raw).trim().replace(
+    /(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?)?/g,
+    (_, y, m, d, hh, mm) => `${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}${hh?`T${hh.padStart(2,'0')}:${mm}`:''}`
+  )
+}
+export function parsePersonCell(raw: any, people: any[] = []): string[] {
+  const s=stringify(raw).trim()
+  if(!s||!Array.isArray(people)||!people.length)return []
+  const eligible=people.filter(p=>p&&p.id&&p.role!=='anonymous')
+  const out: string[]=[]
+  for(const token of s.split(/[,，、;；]/).map(x=>x.trim()).filter(Boolean)){
+    const lower=token.toLowerCase()
+    const hit=eligible.find(p=>p.id===token||(p.name&&String(p.name).trim().toLowerCase()===lower)||(p.email&&String(p.email).trim().toLowerCase()===lower))
+    if(hit&&!out.includes(hit.id))out.push(hit.id)
+  }
+  return out
+}
+export function parseCell(doc: any, c: any, raw: any, {add=true,people=null}: any = {}): any {
   const s=stringify(raw).trim()
   if(empty(s))return ['multi','relation','file','person'].includes(c.type)?[]:c.type==='check'?false:''
   if(c.type==='number'){
@@ -590,10 +608,18 @@ export function parseCell(doc: any, c: any, raw: any, {add=true}: any = {}): any
   }
   if(c.type==='check')return /^(1|true|y|yes|x|✓|是|完成|已完成|已勾选|checked|✔|☑)$/i.test(s)
   if(c.type==='date'){
-    const [start,end]=s.split(/\s*(?:→|～|至|\s-\s)\s*/).map(x=>x.replaceAll('/','-'))
+    const [start,end]=normalizeDateText(s).split(/\s*(?:→|～|至|\s-\s)\s*/).map(x=>x.replaceAll('/','-'))
     const fix=x=>{
-      if(!x||Number.isNaN(Date.parse(x)))return ''
-      if(/^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$/.test(x))return x
+      if(!x)return ''
+      const m=x.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::\d{2})?)?$/)
+      if(m){
+        const [,y,mo,d,hh,mm]=m
+        const yr=+y,mon=+mo,day=+d,hr=hh===undefined?0:+hh,min=mm===undefined?0:+mm
+        const dt=new Date(yr,mon-1,day,hr,min)
+        if(dt.getFullYear()!==yr||dt.getMonth()!==mon-1||dt.getDate()!==day||hr>23||min>59)return ''
+        return `${y}-${mo.padStart(2,'0')}-${d.padStart(2,'0')}${hh!==undefined?`T${hh.padStart(2,'0')}:${mm}`:''}`
+      }
+      if(Number.isNaN(Date.parse(x)))return ''
       return dayKey(new Date(x))
     }
     return fix(end)&&fix(start)?{start:fix(start),end:fix(end)}:fix(start)
@@ -603,7 +629,8 @@ export function parseCell(doc: any, c: any, raw: any, {add=true}: any = {}): any
     if(!db)return []
     return s.split(/[,，]/).map(t=>db.order.find(id=>id===t.trim()||doc.pages[id]?.title===t.trim())).filter(Boolean)
   }
-  if(c.type==='file'||c.type==='person')return []
+  if(c.type==='file')return []
+  if(c.type==='person')return parsePersonCell(s,people||[])
   if(tagTypes.includes(c.type)){
     const list=c.type==='multi'?[...new Set(s.split(/[,，]/).map(x=>x.trim()).filter(Boolean))]:[s]
     for(const name of list)if(add&&!c.options.some(o=>o.name===name))c.options.push({name,color:colors[(c.options.length+4)%colors.length]})
@@ -775,7 +802,7 @@ export function inferType(values){
   if(!v.length)return 'text'
   if(v.every(x=>/^https?:\/\/[^\s]+$/i.test(x)))return 'url'
   if(v.every(x=>/^(true|false|是|否|yes|no|✓|☑|☐)$/i.test(x)))return 'check'
-  if(v.every(x=>/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(x)))return 'date'
+  if(v.every(x=>/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(normalizeDateText(x))))return 'date'
   if(v.every(x=>/^-?(0|[1-9]\d*)(\.\d+)?$/.test(x)&&x.length<16))return 'number'
   return 'text'
 }
