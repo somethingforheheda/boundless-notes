@@ -178,13 +178,34 @@ const edgeCasesWithExpectations = [
   ['r2_18', 'toNumber("0b11010")', { ok: true, value: 26 }],
   ['r2_19', 'toNumber("0o25")', { ok: true, value: 21 }],
 
-  // Extra strict format & range boundary assertions
+  // Extra strict format & range boundary assertions + Round-3 19 date cases
   ['r2_extra_01', 'parseDate("2026-2-5")', { ok: true, value: '2026-02-05' }],
   ['r2_extra_02', 'parseDate("2026/02/28")', { ok: true, value: '2026-02-28' }],
   ['r2_extra_03', 'parseDate("2026/02/29")', { ok: false }],
   ['r2_extra_04', `toNumber("0x${'f'.repeat(256)}")`, { ok: false }], // overflows f64 to Infinity -> rejected in both
   ['r2_extra_05', 'toNumber("\u008516")', { ok: false }], // U+0085 is NOT JS whitespace
   ['r2_extra_06', 'format(100000000000000000000)', { ok: true, value: '100000000000000000000' }],
+
+  // Round-3 19 date edge cases (mirrors reviewer date_check/extra.json)
+  ['r3_d01', 'parseDate("2026-2-5")', { ok: true, value: '2026-02-05' }],
+  ['r3_d02', 'parseDate("2026/02/28")', { ok: true, value: '2026-02-28' }],
+  ['r3_d03', 'parseDate("2026-02-29")', { ok: false }],
+  ['r3_d04', 'parseDate("2026-02-30")', { ok: false }],
+  ['r3_d05', 'parseDate("2026/12/01 13:00:00+0800")', { ok: true, value: '2026-12-01T05:00:00.000Z' }],
+  ['r3_d06', 'parseDate("2026-2-5T03:04:05.040Z")', { ok: true, value: '2026-02-05T03:04:05.040Z' }],
+  ['r3_d07', 'parseDate("2026-02-05T13:00:00-05:00")', { ok: true, value: '2026-02-05T18:00:00.000Z' }],
+  ['r3_d08', 'parseDate("2026-12-30T13:15.5Z")', { ok: false }],
+  ['r3_d09', 'parseDate("2026-02-05T12:00:00+08:00")', { ok: true, value: '2026-02-05T04:00:00.000Z' }],
+  ['r3_d10', 'parseDate("2026-02-05T12:00:00Z")', { ok: true, value: '2026-02-05T12:00:00.000Z' }],
+  ['r3_d11', 'parseDate("0099-12-31T12:00:00Z")', { ok: true, value: '0099-12-31T12:00:00.000Z' }],
+  ['r3_d12', 'parseDate("0099-12-31")', { ok: true, value: '0099-12-31' }],
+  ['r3_d13', 'parseDate("2026-12-31T23:30:00Z")', { ok: true, value: '2026-12-31T23:30:00.000Z' }],
+  ['r3_d14', 'parseDate("2026-01-02T11:00:00.0+0800")', { ok: true, value: '2026-01-02T03:00:00.000Z' }],
+  ['r3_d15', 'dateBetween("2026-03-09","2026-03-08","days")', { ok: true, value: 1 }],
+  ['r3_d16', 'dateAdd("2026-03-08", 10,"hours")', null], // local midnight + 10h depends on host TZ; verified by exact 4-way match
+  ['r3_d17', 'parseDate(0)', { ok: true, value: '1970-01-01T00:00:00.000Z' }],
+  ['r3_d18', 'parseDate(1766620800000)', { ok: true, value: '2025-12-25T00:00:00.000Z' }],
+  ['r3_d19', 'parseDate("2026-02-05 1:2")', null], // local time depends on host TZ; verified by exact 4-way match
 ]
 
 const cases = [

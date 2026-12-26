@@ -1,6 +1,6 @@
 # 无界笔记 Rust 独立核心服务（个人版可选实验实现）
 
-`rust/` 目录提供一个**可选、实验性**、零 `unsafe`（全 crate `#![forbid(unsafe_code)]`）的 Rust + Axum 个人版核心服务实现，目标是在**关闭 AI 时允许个人版脱离 Python**完成启动、笔记读写、流式附件存储、密码门禁、公式计算与在线热备，与现有 Python `server.py` 保持 **100% 磁盘格式双向兼容**，同时作为未来 **Windows / macOS（Tauri 2.0）桌面客户端** 的可嵌入本地内核。
+`rust/` 目录提供一个**可选、实验性**、零 `unsafe`（全 crate `#![forbid(unsafe_code)]`）的 Rust + Axum 个人版核心服务实现，目标是在**关闭 AI 时允许个人版脱离 Python**完成启动、笔记读写、流式附件存储、密码门禁、公式计算与在线热备；实测已验证个人版 `notebook.sqlite3` 版本历史、内容寻址附件与 `web-access.sqlite3` 密码库在 Python `server.py` 与 Rust `boundless-core` 间可双向读写与删原目录隔离恢复，同时作为未来 **Windows / macOS（Tauri 2.0）桌面客户端** 的可嵌入本地内核。
 
 > **架构定位与未覆盖范围声明**：
 > - 浏览器端继续保留纯 TypeScript 引擎（见 [database-v3.md](database-v3.md)），**不引入浏览器 WASM**，离线单 HTML（`boundless.html`）不受影响。
@@ -14,8 +14,9 @@
   - 精确对齐 ECMAScript 空白集合的 `trim`（去除 BOM `\uFEFF`，保留非 JS 空白 `U+0085`）；
   - 最短可往返浮点格式化（对齐 ECMAScript `Number::toString`，含 `1e-7`/`1e+21` 及大整数精确往返）；
   - 任意长度 `0x`/`0b`/`0o` 字面量按 IEEE-754 最近偶数舍入至 `f64`（溢出至 `Infinity` 时双方统一报错）；
-  - 统一严格公历日期语法（支持 `YYYY-M-D` 与 `YYYY/M/D` 及可选时间/时区，禁止 `2026-02-30`、`2026-2-30`、`2026/02/30` 等非法日期静默滚日）。
-  - 可移植四路精确差分套件 `tests/formula_parity_check.mjs` 覆盖 **120 项**（含原始 69 项 + 评审补充 45 项 + 额外边界 6 项），无舍入精确一致。
+  - 统一严格公历日期语法（支持 `YYYY-M-D` 与 `YYYY/M/D` 及可选时间/时区，禁止 `2026-02-30`、`2026-2-30`、`2026/02/30` 与无秒小数时间 `13:15.5Z` 等非法格式，四位年份含 `0099` 零填充与 UTC 构造一致）；
+  - **真实系统时钟与显式时区策略**：`/api/v1/formula/eval` 与 `/api/v1/tools/eval_formula` 共用一次真实系统时刻（`SystemTime::now()`），时区偏移按「请求参数 `tz_offset_min`（`-720..=840`）→ 环境变量 `BOUNDLESS_TZ_OFFSET_MIN` → 默认 `0`（UTC）」解析；固定测试时钟仅用于确定性单元测试。
+  - 可移植四路精确差分套件 `tests/formula_parity_check.mjs` 覆盖 **139 项**（含原始 69 项 + 三轮评审补充 64 项 + 额外边界 6 项），无舍入精确一致。
 - `rust/boundless-core`：可嵌入库（`lib.rs`）与薄 CLI 入口（`main.rs`），基于 Axum + Tokio + 内嵌 SQLite（WAL）：
   - `store.rs`：
     - 与 `server.py` / `media_store.py` 磁盘格式互通的 `notebook.sqlite3` 表结构与内容寻址目录（`images/`、`videos/`、`files/`、`uploads/`、`backups/`）。
@@ -27,16 +28,16 @@
     - 关闭 AI 时返回 `503 ai_disabled`，无需任何 Python 进程。
     - **身份与授权全部取自服务端**：不信任请求体自报账号或权限列表；个人版由服务端根据连接通道或已验证 Cookie 派生 `VerifiedContext`，并绑定稳定的 `workspace_id`（不随改名漂移）。未来接入团队版时必须注入数据库驱动的 `ScopeAuthorizer`，在预览读取与确认提交两步分别执行服务端实时鉴权。
     - **阶段 1（`POST /api/ai/propose`）**：仅向可选 Python AI Sidecar 投影所有者选定的 `scope_page_ids`，**只调用一次模型**，拦截越权页面补丁（`422`）并生成含 `order_changed` 的 diff 预览，冻结不可变 `proposal_id` 返回（拒绝单步 `apply: true`）。
-    - **阶段 2（`POST /api/ai/proposals/{id}/apply`）**：**绝不再调用模型**，按 `proposal_id` 校验服务端上下文与 `workspace_id`，执行**先定存活集、再合顺序、双侧锚点定位插入**的 3-way 区块级合并：保留已删除块不被重排复活、保留双侧锚点仍相邻的插入位置，无法判定的重排或同块改删/改改冲突整体原子返回 `409 block_conflict`（跨页不落库）；重复确认走轻量回执幂等返回 `already_applied: true`。
-    - **有界缓存与自动回收**：未确认提案受条目数与字节上限双重约束（超单条上限返回 `413`），确认成功后立即释放原页与补丁主体仅保留轻量回执，并由定时清理任务回收过期提案与过期回执。
+    - **阶段 2（`POST /api/ai/proposals/{id}/apply`）**：**绝不再调用模型**，按 `proposal_id` 校验服务端上下文与 `workspace_id`，执行**先定存活集、再合顺序、双侧锚点定位插入与槽内共同新增块序约束**的 3-way 区块级合并：保留已删除块不被重排复活、保留双侧锚点仍相邻的插入位置及双方共同新增块的兼容相对序，无法判定的重排、共同新增块反序或同块改删/改改冲突整体原子返回 `409 block_conflict`（跨页不落库）；重复确认走轻量回执幂等返回 `already_applied: true`。
+    - **有界缓存与自动回收**：未确认提案受条目数与字节上限双重约束（超单条上限返回 `413`），确认成功后立即释放原页与补丁主体，仅留截断回复摘要的轻量回执且受独立字节上限（`DEFAULT_MAX_RECEIPT_BYTES = 512 KiB`）与条数上限约束，并由 60 秒后台定时任务回收过期提案与过期回执。
   - `server.rs`：双监听（本地回环 `--port` + 可选反向代理 `--web-host` / `--web-port`）、流式附件上传（`Body::into_data_stream`）与流式 Range 下载（`ReaderStream` 64 KiB 缓冲），暴露 `start_embedded` 供桌面壳内嵌。
 
 ## 构建、分发体积与运行
 
-实测空目录独立发行包体积（`darwin/arm64` release 构建）：
-- `boundless-core` 可执行文件：**`~3.6 MB`**（内嵌 SQLite）
+实测空目录独立发行包体积（`darwin/arm64` release 构建，随功能补齐可能略有浮动）：
+- `boundless-core` 可执行文件：**`~3.65 MB`**（内嵌 SQLite）
 - 必需静态资源（`public/` + `access.html` + `access.js`）：**`1.12 MB`**
-- **完整独立发行包总计：`~4.7 MB`**（已在脱离源码仓库的空目录完成端到端启动验收；Linux 目标平台的刷盘耗时与大附件连续峰值 RSS 仍须在目标 Linux 硬件单独实测）。
+- **完整独立发行包总计：`~4.76 MB`**（已在脱离源码仓库的空目录完成端到端启动验收；Linux 目标平台的刷盘耗时与大附件连续峰值 RSS 仍须在目标 Linux 硬件单独实测）。
 
 ```bash
 # 编译发布版与差分工具并运行 Rust 测试
@@ -84,10 +85,10 @@ POST /api/ai/proposals/prop_.../apply
 # 1. Rust 静态检查（零警告）与单元测试/集成测试（回滚、Fail-Closed、并发 CAS、在线热备、3-way 区块重排/合并、跨页原子性、字节上限与过期回收、服务端 Authorizer 钩子）
 cd rust && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --release
 
-# 2. 可移植 120 项四路精确公式差分回归（无舍入、无个人路径依赖）
+# 2. 可移植 139 项四路精确公式差分回归（无舍入、无个人路径依赖）
 TZ=Asia/Shanghai node tests/formula_parity_check.mjs
 
-# 3. 端到端回归：确定性并发写入重叠热备 + 删原目录隔离恢复（核对快照版本/标题/登录/16 MiB 附件）、
+# 3. 端到端回归：真实时钟/跨日时区公式接口、确定性并发写入重叠热备 + 删原目录隔离恢复（Python & Rust 均校验版本/标题/错密401/正密200/16 MiB 附件 SHA-256）、
 #    两阶段 AI 提案与会话隔离/登出撤权、工具幂等与空目录发行包验收
 python3 tests/rust_core_check.py
 ```
@@ -101,4 +102,4 @@ python3 tests/rust_core_check.py
 
 ## 回退说明
 
-- 本实现为可选实验模块，不替换线上团队版 Python 服务；任何时刻均可直接切回 `python3 server.py private --data ...`，原有 `notebook.sqlite3`、`web-access.sqlite3` 与附件目录无需迁移。
+- 本实现为个人版可选实验模块，不替换线上团队版 Python 服务；已实测个人版 `notebook.sqlite3` 版本历史、附件目录与 `web-access.sqlite3` 密码库可与 `python3 server.py private --data ...` 双向读写并独立恢复（不含团队版多账号与协同数据）。

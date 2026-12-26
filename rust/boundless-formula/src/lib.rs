@@ -50,7 +50,7 @@ mod tests {
             "length(\"无界笔记🚀\")",
             "empty(0) && !empty(prop(\"状态\"))",
         ];
-        let ctx = RuntimeContext::default();
+        let ctx = RuntimeContext::fixed_test_default();
         let resolver = MapResolver {
             record_id: Some("r_1"),
             props: &props,
@@ -100,7 +100,7 @@ mod tests {
             props: &props,
             related: Some(&related),
         };
-        let ctx = RuntimeContext::default();
+        let ctx = RuntimeContext::fixed_test_default();
         assert_eq!(
             eval_source("sum(prop(\"数字\").map(current * 2 + index))", &resolver, ctx).unwrap(),
             Value::Number(123.0)
@@ -125,7 +125,7 @@ mod tests {
             ColumnDef { id: "c_cyc_a".into(), name: "环A".into(), is_number: false, formula: Some("prop(\"环B\") + 1".into()) },
             ColumnDef { id: "c_cyc_b".into(), name: "环B".into(), is_number: false, formula: Some("prop(\"环A\") + 1".into()) },
         ];
-        let mut table = FormulaTable::new(defs, 4, RuntimeContext::default());
+        let mut table = FormulaTable::new(defs, 4, RuntimeContext::fixed_test_default());
         table.set_cell(0, 0, Value::Number(10.0));
         table.set_cell(0, 1, Value::Number(50.0));
         assert_eq!(table.eval_cell(0, 3).unwrap(), Value::Number(565.0));
@@ -146,7 +146,7 @@ mod tests {
             props: &props,
             related: None,
         };
-        let ctx = RuntimeContext::default();
+        let ctx = RuntimeContext::fixed_test_default();
         assert_eq!(eval_source(r#"length(split("🐱",""))"#, &resolver, ctx).unwrap(), Value::Number(1.0));
         assert_eq!(eval_source(r#"replaceAll("🐱","","x")"#, &resolver, ctx).unwrap(), Value::Str("x🐱x".into()));
         assert_eq!(eval_source(r#"replaceAll("","","x")"#, &resolver, ctx).unwrap(), Value::Str("x".into()));
@@ -169,5 +169,45 @@ mod tests {
         assert_eq!(eval_source(r#"parseDate("2024-02-29")"#, &resolver, ctx).unwrap(), Value::Str("2024-02-29".into()));
         assert_eq!(eval_source(r#"parseDate("2026-2-5")"#, &resolver, ctx).unwrap(), Value::Str("2026-02-05".into()));
         assert_eq!(eval_source(r#"parseDate("2026/02/28")"#, &resolver, ctx).unwrap(), Value::Str("2026-02-28".into()));
+        assert!(eval_source(r#"parseDate("2026-12-30T13:15.5Z")"#, &resolver, ctx).is_err());
+        assert_eq!(
+            eval_source(r#"parseDate("0099-12-31T12:00:00Z")"#, &resolver, ctx).unwrap(),
+            Value::Str("0099-12-31T12:00:00.000Z".into())
+        );
+        assert_eq!(
+            eval_source(r#"parseDate("0099-12-31")"#, &resolver, ctx).unwrap(),
+            Value::Str("0099-12-31".into())
+        );
+    }
+
+    #[test]
+    fn live_clock_and_injected_timezone_rollover() {
+        let props = HashMap::new();
+        let resolver = MapResolver {
+            record_id: None,
+            props: &props,
+            related: None,
+        };
+        // Default context uses real system wall clock (NOT the old hardcoded 2025-12-25 test clock).
+        let live_ctx = RuntimeContext::default();
+        assert!(live_ctx.now_ms > 1_767_225_600_000, "expected live clock >= 2026-01-01, got {}", live_ctx.now_ms);
+        let live_now = eval_source("now()", &resolver, live_ctx).unwrap().scalar();
+        assert!(!live_now.starts_with("2025-12-25"), "live now() must not be hardcoded: {live_now}");
+
+        // Deterministic injected clock across UTC midnight: 2026-03-10T23:30:00Z
+        // UTC (0) -> 2026-03-10; Asia/Shanghai (+480) -> 2026-03-11.
+        let instant_ms = 1_773_185_400_000_i64;
+        let utc_ctx = RuntimeContext::fixed_for_test(instant_ms, 0);
+        let sh_ctx = RuntimeContext::fixed_for_test(instant_ms, 480);
+        assert_eq!(eval_source("today()", &resolver, utc_ctx).unwrap(), Value::Str("2026-03-10".into()));
+        assert_eq!(eval_source("today()", &resolver, sh_ctx).unwrap(), Value::Str("2026-03-11".into()));
+        assert_eq!(
+            eval_source(r#"dateBetween(today(), "2026-03-10", "days")"#, &resolver, utc_ctx).unwrap(),
+            Value::Number(0.0)
+        );
+        assert_eq!(
+            eval_source(r#"dateBetween(today(), "2026-03-10", "days")"#, &resolver, sh_ctx).unwrap(),
+            Value::Number(1.0)
+        );
     }
 }

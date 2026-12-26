@@ -17,9 +17,6 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
-use boundless_formula::builtins::RuntimeContext;
-use boundless_formula::eval::{eval_source, MapResolver};
-use boundless_formula::value::Value as FValue;
 use bytes::Bytes;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -752,6 +749,10 @@ struct FormulaEvalBody {
     source: String,
     #[serde(default)]
     props: HashMap<String, Value>,
+    #[serde(default)]
+    record_id: Option<String>,
+    #[serde(default)]
+    tz_offset_min: Option<i32>,
 }
 
 async fn post_formula_eval(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -763,19 +764,14 @@ async fn post_formula_eval(State(st): State<Arc<AppState>>, headers: HeaderMap, 
         Ok(v) => v,
         Err(_) => return err_resp(StoreError::BadRequest("Invalid formula JSON".into()), &headers, pc),
     };
-    let props: HashMap<String, FValue> = req
-        .props
-        .iter()
-        .map(|(k, v)| (k.clone(), FValue::from_json(v)))
-        .collect();
-    let resolver = MapResolver {
-        record_id: None,
-        props: &props,
-        related: None,
-    };
-    match eval_source(&req.source, &resolver, RuntimeContext::default()) {
-        Ok(v) => json_val(StatusCode::OK, &serde_json::json!({ "ok": true, "value": v.to_json() }), &headers, pc),
-        Err(e) => json_val(StatusCode::OK, &serde_json::json!({ "ok": false, "error": e.message }), &headers, pc),
+    match tools::eval_formula_request(
+        &req.source,
+        &req.props,
+        req.record_id.as_deref(),
+        req.tz_offset_min,
+    ) {
+        Ok(v) => json_val(StatusCode::OK, &v, &headers, pc),
+        Err(e) => err_resp(e, &headers, pc),
     }
 }
 

@@ -300,6 +300,9 @@ test('unified formula edge-case semantics (Unicode codepoints, strict dates, hex
   assert.deepEqual(evalBoth('parseDate("2026-02-28")'), { ok: true, value: '2026-02-28' })
   assert.deepEqual(evalBoth('parseDate("2026-2-5")'), { ok: true, value: '2026-02-05' })
   assert.deepEqual(evalBoth('parseDate("2026/02/28")'), { ok: true, value: '2026-02-28' })
+  assert.equal(evalBoth('parseDate("2026-12-30T13:15.5Z")').ok, false)
+  assert.deepEqual(evalBoth('parseDate("0099-12-31T12:00:00Z")'), { ok: true, value: '0099-12-31T12:00:00.000Z' })
+  assert.deepEqual(evalBoth('parseDate("0099-12-31")'), { ok: true, value: '0099-12-31' })
 
   // Round-trip large integer formatting, big hex literals, and U+0085 NEL preservation
   assert.deepEqual(evalBoth('format(1000000000000000100)'), { ok: true, value: '1000000000000000100' })

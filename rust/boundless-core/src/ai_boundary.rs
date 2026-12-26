@@ -34,6 +34,8 @@ pub const PROPOSAL_TTL_MS: i64 = 15 * 60 * 1000;
 pub const DEFAULT_MAX_PENDING_COUNT: usize = 64;
 pub const DEFAULT_MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_MAX_RECEIPTS: usize = 256;
+pub const DEFAULT_MAX_RECEIPT_BYTES: usize = 512 * 1024;
+pub const MAX_RECEIPT_REPLY_BYTES: usize = 512;
 
 /// Server-derived caller identity (never accepted from untrusted request JSON).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +120,7 @@ pub struct ProposalLimits {
     pub max_pending_count: usize,
     pub max_pending_bytes: usize,
     pub max_receipts: usize,
+    pub max_receipt_bytes: usize,
     pub ttl_ms: i64,
 }
 
@@ -127,6 +130,7 @@ impl Default for ProposalLimits {
             max_pending_count: DEFAULT_MAX_PENDING_COUNT,
             max_pending_bytes: DEFAULT_MAX_PENDING_BYTES,
             max_receipts: DEFAULT_MAX_RECEIPTS,
+            max_receipt_bytes: DEFAULT_MAX_RECEIPT_BYTES,
             ttl_ms: PROPOSAL_TTL_MS,
         }
     }
@@ -137,6 +141,7 @@ pub struct ProposalStoreStats {
     pub pending_count: usize,
     pub pending_bytes: usize,
     pub receipt_count: usize,
+    pub receipt_bytes: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -161,16 +166,55 @@ pub struct AppliedReceipt {
     pub id: String,
     pub principal: String,
     pub applied_rev: i64,
-    pub reply: String,
+    pub reply_excerpt: String,
     pub patched_pages: Vec<String>,
     pub created_ms: i64,
     pub expires_ms: i64,
+    pub approx_bytes: usize,
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = s[..end].to_string();
+    out.push_str("...");
+    out
+}
+
+fn build_lightweight_receipt(
+    id: String,
+    principal: String,
+    applied_rev: i64,
+    reply: &str,
+    patched_pages: Vec<String>,
+    now: i64,
+    ttl_ms: i64,
+) -> AppliedReceipt {
+    let reply_excerpt = truncate_utf8_bytes(reply, MAX_RECEIPT_REPLY_BYTES);
+    let pages_bytes: usize = patched_pages.iter().map(String::len).sum();
+    let approx_bytes = id.len() + principal.len() + reply_excerpt.len() + pages_bytes + 64;
+    AppliedReceipt {
+        id,
+        principal,
+        applied_rev,
+        reply_excerpt,
+        patched_pages,
+        created_ms: now,
+        expires_ms: now + ttl_ms,
+        approx_bytes,
+    }
 }
 
 struct ProposalState {
     pending: HashMap<String, PendingProposal>,
     pending_bytes: usize,
     receipts: HashMap<String, AppliedReceipt>,
+    receipt_bytes: usize,
 }
 
 pub struct ProposalStore {
@@ -197,6 +241,7 @@ impl ProposalStore {
                 pending: HashMap::new(),
                 pending_bytes: 0,
                 receipts: HashMap::new(),
+                receipt_bytes: 0,
             }),
             apply_lock: Mutex::new(()),
         }
@@ -212,6 +257,7 @@ impl ProposalStore {
             pending_count: st.pending.len(),
             pending_bytes: st.pending_bytes,
             receipt_count: st.receipts.len(),
+            receipt_bytes: st.receipt_bytes,
         }
     }
 
@@ -222,17 +268,27 @@ impl ProposalStore {
     }
 
     fn sweep_locked(st: &mut ProposalState, now: i64) {
-        let mut freed = 0usize;
+        let mut freed_pending = 0usize;
         st.pending.retain(|_, p| {
             if p.expires_ms <= now {
-                freed += p.approx_bytes;
+                freed_pending += p.approx_bytes;
                 false
             } else {
                 true
             }
         });
-        st.pending_bytes = st.pending_bytes.saturating_sub(freed);
-        st.receipts.retain(|_, r| r.expires_ms > now);
+        st.pending_bytes = st.pending_bytes.saturating_sub(freed_pending);
+
+        let mut freed_receipts = 0usize;
+        st.receipts.retain(|_, r| {
+            if r.expires_ms <= now {
+                freed_receipts += r.approx_bytes;
+                false
+            } else {
+                true
+            }
+        });
+        st.receipt_bytes = st.receipt_bytes.saturating_sub(freed_receipts);
     }
 
     pub fn insert(&self, proposal: PendingProposal) -> Result<(), StoreError> {
@@ -272,15 +328,20 @@ impl ProposalStore {
         (st.pending.get(id).cloned(), st.receipts.get(id).cloned())
     }
 
-    /// Promote a committed proposal to a lightweight receipt and immediately free
-    /// its `base_pages` and `proposed_pages` payloads.
+    /// Promote a committed proposal to a lightweight, byte-bounded receipt and immediately
+    /// free its `base_pages` and `proposed_pages` payloads.
     fn mark_applied(&self, id: &str, receipt: AppliedReceipt, now: i64) {
         let mut st = self.state.lock().unwrap();
         if let Some(removed) = st.pending.remove(id) {
             st.pending_bytes = st.pending_bytes.saturating_sub(removed.approx_bytes);
         }
         Self::sweep_locked(&mut st, now);
-        while st.receipts.len() >= self.limits.max_receipts {
+        if receipt.approx_bytes > self.limits.max_receipt_bytes {
+            return;
+        }
+        while st.receipts.len() >= self.limits.max_receipts
+            || st.receipt_bytes + receipt.approx_bytes > self.limits.max_receipt_bytes
+        {
             let Some(oldest_id) = st
                 .receipts
                 .values()
@@ -289,8 +350,11 @@ impl ProposalStore {
             else {
                 break;
             };
-            st.receipts.remove(&oldest_id);
+            if let Some(evicted) = st.receipts.remove(&oldest_id) {
+                st.receipt_bytes = st.receipt_bytes.saturating_sub(evicted.approx_bytes);
+            }
         }
+        st.receipt_bytes += receipt.approx_bytes;
         st.receipts.insert(id.to_string(), receipt);
     }
 }
@@ -442,6 +506,63 @@ fn extract_anchored_runs<'a>(
         runs.push((run_left, None, current_run));
     }
     runs
+}
+
+/// Merge user-inserted and AI-inserted block ID sequences within the SAME base slot.
+///
+/// - Shared newly-inserted block IDs (`user ∩ ai`) MUST appear in the exact same relative order
+///   on both sides; otherwise returns `None` (`409 block_order` conflict).
+/// - When shared IDs are order-compatible, they act as intra-slot anchors partitioning both
+///   sequences into sub-intervals so every constraint from both sides is preserved cleanly
+///   (e.g. `user=[X], ai=[Y,X] => [Y,X]`, `user=[Y,X], ai=[X] => [Y,X]`, `user=[X,Z], ai=[Y,X] => [Y,X,Z]`).
+fn merge_slot_sequences(user_seq: &[String], ai_seq: &[String]) -> Option<Vec<String>> {
+    if ai_seq.is_empty() {
+        return Some(user_seq.to_vec());
+    }
+    if user_seq.is_empty() {
+        return Some(ai_seq.to_vec());
+    }
+    let ai_set: HashSet<&str> = ai_seq.iter().map(String::as_str).collect();
+    let user_set: HashSet<&str> = user_seq.iter().map(String::as_str).collect();
+    let u_common: Vec<&str> = user_seq
+        .iter()
+        .map(String::as_str)
+        .filter(|id| ai_set.contains(id))
+        .collect();
+    let p_common: Vec<&str> = ai_seq
+        .iter()
+        .map(String::as_str)
+        .filter(|id| user_set.contains(id))
+        .collect();
+    if u_common != p_common {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(user_seq.len() + ai_seq.len() - u_common.len());
+    let mut ui = 0usize;
+    let mut pi = 0usize;
+    for anchor in u_common {
+        while ui < user_seq.len() && user_seq[ui] != anchor {
+            out.push(user_seq[ui].clone());
+            ui += 1;
+        }
+        while pi < ai_seq.len() && ai_seq[pi] != anchor {
+            out.push(ai_seq[pi].clone());
+            pi += 1;
+        }
+        out.push(anchor.to_string());
+        ui += 1;
+        pi += 1;
+    }
+    while ui < user_seq.len() {
+        out.push(user_seq[ui].clone());
+        ui += 1;
+    }
+    while pi < ai_seq.len() {
+        out.push(ai_seq[pi].clone());
+        pi += 1;
+    }
+    Some(out)
 }
 
 /// Resolve an anchor pair `(left_surviving, right_surviving)` to an unambiguous insertion slot
@@ -645,18 +766,30 @@ pub fn merge_page_three_way(
         .map(|(idx, id)| (*id, idx))
         .collect();
 
-    // 4. Step C: Anchor & place newly inserted runs from user and AI
-    let mut user_place_set = user_only_added.clone();
-    user_place_set.extend(both_added.iter().copied());
-    let user_runs = extract_anchored_runs(&cur_ord, &surviving_base, &user_place_set);
-    let ai_runs = extract_anchored_runs(&prop_ord, &surviving_base, &ai_only_added);
+    // 4. Step C: Anchor & merge newly inserted runs from BOTH user and AI (including shared IDs)
+    let mut user_all_added = user_only_added.clone();
+    user_all_added.extend(both_added.iter().copied());
+    let mut ai_all_added = ai_only_added.clone();
+    ai_all_added.extend(both_added.iter().copied());
 
-    let mut slot_runs: Vec<Vec<String>> = vec![Vec::new(); skeleton.len() + 1];
+    let user_runs = extract_anchored_runs(&cur_ord, &surviving_base, &user_all_added);
+    let ai_runs = extract_anchored_runs(&prop_ord, &surviving_base, &ai_all_added);
+
+    let mut user_slot_seqs: Vec<Vec<String>> = vec![Vec::new(); skeleton.len() + 1];
+    let mut ai_slot_seqs: Vec<Vec<String>> = vec![Vec::new(); skeleton.len() + 1];
+    let mut user_shared_slot: HashMap<String, usize> = HashMap::new();
     let mut order_conflict = false;
 
     for (left, right, run) in user_runs {
         match resolve_unambiguous_slot(left, right, &skel_pos, skeleton.len()) {
-            Some(slot) => slot_runs[slot].extend(run),
+            Some(slot) => {
+                for id in &run {
+                    if both_added.contains(id.as_str()) {
+                        user_shared_slot.insert(id.clone(), slot);
+                    }
+                }
+                user_slot_seqs[slot].extend(run);
+            }
             None => {
                 order_conflict = true;
             }
@@ -664,29 +797,28 @@ pub fn merge_page_three_way(
     }
     for (left, right, run) in ai_runs {
         match resolve_unambiguous_slot(left, right, &skel_pos, skeleton.len()) {
-            Some(slot) => slot_runs[slot].extend(run),
+            Some(slot) => {
+                for id in &run {
+                    if both_added.contains(id.as_str()) && user_shared_slot.get(id) != Some(&slot) {
+                        order_conflict = true;
+                    }
+                }
+                ai_slot_seqs[slot].extend(run);
+            }
             None => {
                 order_conflict = true;
             }
         }
     }
 
-    // If both sides inserted the exact same block ID, also verify AI's slot matches user's slot.
-    if !both_added.is_empty() {
-        let user_both = extract_anchored_runs(&cur_ord, &surviving_base, &both_added);
-        let ai_both = extract_anchored_runs(&prop_ord, &surviving_base, &both_added);
-        let mut user_slots: HashMap<String, Option<usize>> = HashMap::new();
-        for (l, r, run) in user_both {
-            let sl = resolve_unambiguous_slot(l, r, &skel_pos, skeleton.len());
-            for id in run {
-                user_slots.insert(id, sl);
-            }
-        }
-        for (l, r, run) in ai_both {
-            let sl = resolve_unambiguous_slot(l, r, &skel_pos, skeleton.len());
-            for id in run {
-                if sl.is_none() || user_slots.get(&id).copied().flatten() != sl {
+    let mut slot_runs: Vec<Vec<String>> = Vec::with_capacity(skeleton.len() + 1);
+    if !order_conflict {
+        for slot in 0..=skeleton.len() {
+            match merge_slot_sequences(&user_slot_seqs[slot], &ai_slot_seqs[slot]) {
+                Some(merged_slot) => slot_runs.push(merged_slot),
+                None => {
                     order_conflict = true;
+                    break;
                 }
             }
         }
@@ -880,7 +1012,7 @@ pub fn handle_ai_apply(
                 "already_applied": true,
                 "proposal_id": receipt.id,
                 "rev": receipt.applied_rev,
-                "reply": receipt.reply,
+                "reply": receipt.reply_excerpt,
                 "patched_pages": receipt.patched_pages
             }),
         ));
@@ -951,15 +1083,15 @@ pub fn handle_ai_apply(
 
     if prop.proposed_pages.is_empty() {
         let cur_rev = store.current_rev()?;
-        let receipt = AppliedReceipt {
-            id: prop.id.clone(),
-            principal: prop.principal.clone(),
-            applied_rev: cur_rev,
-            reply: prop.reply.clone(),
-            patched_pages: vec![],
-            created_ms: now,
-            expires_ms: now + proposals.ttl_ms(),
-        };
+        let receipt = build_lightweight_receipt(
+            prop.id.clone(),
+            prop.principal.clone(),
+            cur_rev,
+            &prop.reply,
+            vec![],
+            now,
+            proposals.ttl_ms(),
+        );
         proposals.mark_applied(proposal_id, receipt, now);
         return Ok((
             200,
@@ -1029,15 +1161,15 @@ pub fn handle_ai_apply(
     let new_rev = store.commit_delta_json(cur_rev, &delta_str, label, None)?;
     let patched_pages: Vec<String> = final_patches.keys().cloned().collect();
 
-    let receipt = AppliedReceipt {
-        id: prop.id.clone(),
-        principal: prop.principal.clone(),
-        applied_rev: new_rev,
-        reply: prop.reply.clone(),
-        patched_pages: patched_pages.clone(),
-        created_ms: now,
-        expires_ms: now + proposals.ttl_ms(),
-    };
+    let receipt = build_lightweight_receipt(
+        prop.id.clone(),
+        prop.principal.clone(),
+        new_rev,
+        &prop.reply,
+        patched_pages.clone(),
+        now,
+        proposals.ttl_ms(),
+    );
     proposals.mark_applied(proposal_id, receipt, now);
 
     Ok((
@@ -1333,6 +1465,7 @@ mod tests {
             max_pending_count: 8,
             max_pending_bytes: 10_000,
             max_receipts: 8,
+            max_receipt_bytes: 2_048,
             ttl_ms: 5_000,
         });
         let ctx = VerifiedContext::local_owner();
@@ -1399,14 +1532,11 @@ mod tests {
         assert_eq!(c1, 200);
         assert_eq!(b1["applied"], true);
         assert_eq!(b1["already_applied"], false);
-        assert_eq!(
-            proposals.stats(),
-            ProposalStoreStats {
-                pending_count: 0,
-                pending_bytes: 0,
-                receipt_count: 1,
-            }
-        );
+        let stats_after_apply = proposals.stats();
+        assert_eq!(stats_after_apply.pending_count, 0);
+        assert_eq!(stats_after_apply.pending_bytes, 0);
+        assert_eq!(stats_after_apply.receipt_count, 1);
+        assert!(stats_after_apply.receipt_bytes > 0 && stats_after_apply.receipt_bytes <= 2_048);
 
         // Multiple repeat confirmations succeed idempotently from lightweight receipt
         for _ in 0..3 {
@@ -1432,8 +1562,101 @@ mod tests {
                 pending_count: 0,
                 pending_bytes: 0,
                 receipt_count: 0,
+                receipt_bytes: 0,
             }
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn receipt_store_caps_long_reply_and_enforces_receipt_byte_budget() {
+        let dir = fresh_dir("rcptcap");
+        let store = Store::open(
+            dir.clone(),
+            Limits {
+                max_document: 64 << 20,
+                max_file: 0,
+            },
+        )
+        .unwrap();
+        let p_base = sample_page("p1", "Title", vec![("b1", "orig")]);
+        let init = serde_json::json!({
+            "base": 0,
+            "doc": { "schema": 1, "name": "WS", "home": "p1", "favorites": [], "pages": { "p1": p_base }, "dbs": {} }
+        });
+        store.commit_raw_request(init.to_string().as_bytes()).unwrap();
+
+        let proposals = ProposalStore::with_limits(ProposalLimits {
+            max_pending_count: 8,
+            max_pending_bytes: 1_000_000,
+            max_receipts: 16,
+            max_receipt_bytes: 1_200, // fits at most 1~2 truncated receipts (~600B each)
+            ttl_ms: 60_000,
+        });
+        let ctx = VerifiedContext::local_owner();
+        let huge_reply = "长回复内容".repeat(20_000); // ~300 KB UTF-8 reply
+        assert!(huge_reply.len() > 200_000);
+
+        for idx in 0..4 {
+            let now = now_ms() + idx;
+            let pid = format!("prop_long_{idx}");
+            let mut bm = Map::new();
+            bm.insert("p1".into(), sample_page("p1", "Title", vec![("b1", &format!("v{idx}"))]));
+            let mut pm = Map::new();
+            pm.insert("p1".into(), sample_page("p1", "Title", vec![("b1", &format!("v{}", idx + 1))]));
+            // Sync store base before each apply
+            if idx == 0 {
+                let d = serde_json::json!({ "pages": { "p1": bm["p1"].clone() } });
+                store.commit_delta_json(1, &d.to_string(), "prep", None).unwrap();
+            }
+            proposals
+                .insert(PendingProposal {
+                    id: pid.clone(),
+                    principal: ctx.principal.clone(),
+                    auth_channel: ctx.auth_channel.clone(),
+                    workspace_id: store.workspace_id(),
+                    base_rev: store.current_rev().unwrap(),
+                    created_ms: now,
+                    expires_ms: now + 60_000,
+                    label: pid.clone(),
+                    scope_page_ids: vec!["p1".into()],
+                    reply: huge_reply.clone(),
+                    base_pages: bm,
+                    proposed_pages: pm,
+                    approx_bytes: huge_reply.len() + 512,
+                })
+                .unwrap();
+            let (code, body) = handle_ai_apply(
+                &store,
+                &proposals,
+                &SingleOwnerAuthorizer,
+                &ctx,
+                &pid,
+                AiApplyRequest::default(),
+            )
+            .unwrap();
+            assert_eq!(code, 200);
+            assert_eq!(body["applied"], true);
+            // Receipt bytes MUST stay bounded well below huge_reply and within max_receipt_bytes!
+            let st = proposals.stats();
+            assert_eq!(st.pending_bytes, 0);
+            assert!(st.receipt_bytes <= 1_200, "receipt_bytes exceeded budget: {}", st.receipt_bytes);
+            assert!(st.receipt_count <= 2);
+        }
+
+        // Latest receipt still supports idempotent repeat confirm with truncated excerpt
+        let (c_rep, b_rep) = handle_ai_apply(
+            &store,
+            &proposals,
+            &SingleOwnerAuthorizer,
+            &ctx,
+            "prop_long_3",
+            AiApplyRequest::default(),
+        )
+        .unwrap();
+        assert_eq!(c_rep, 200);
+        assert_eq!(b_rep["already_applied"], true);
+        assert!(b_rep["reply"].as_str().unwrap().len() <= MAX_RECEIPT_REPLY_BYTES + 3);
         let _ = fs::remove_dir_all(&dir);
     }
 

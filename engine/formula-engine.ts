@@ -155,6 +155,12 @@ function dateOnly(v: unknown): v is string {
   return typeof v === 'string' && DATE_ONLY_RE.test(v.trim())
 }
 
+function daysInMonthGregorian(y: number, mo: number): number {
+  if (mo === 2) return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28
+  if (mo === 4 || mo === 6 || mo === 9 || mo === 11) return 30
+  return 31
+}
+
 function dateValue(v: unknown): Date {
   const raw = typeof v === 'object' && v !== null && 'start' in v ? (v as { start?: unknown }).start : v
   if (raw instanceof Date) {
@@ -174,10 +180,11 @@ function dateValue(v: unknown): Date {
   const y = +m[1]
   const mo = +m[3]
   const day = +m[4]
-  if (mo < 1 || mo > 12 || day < 1 || day > new Date(y, mo, 0).getDate()) throw Error('日期无效')
+  if (mo < 1 || mo > 12 || day < 1 || day > daysInMonthGregorian(y, mo)) throw Error('日期无效')
   if (m[5] === undefined) {
-    const d = new Date(y, mo - 1, day, 0, 0, 0, 0)
-    d.setFullYear(y)
+    const d = new Date(0)
+    d.setFullYear(y, mo - 1, day)
+    d.setHours(0, 0, 0, 0)
     if (!Number.isFinite(+d)) throw Error('日期无效')
     return d
   }
@@ -198,21 +205,25 @@ function dateValue(v: unknown): Date {
       if (th > 23 || tm > 59) throw Error('日期无效')
       offsetMin = sign * (th * 60 + tm)
     }
-    const utcMs = Date.UTC(y, mo - 1, day, hour, minute, second, ms) - offsetMin * 60000
-    const d = new Date(utcMs)
+    const d = new Date(0)
+    d.setUTCFullYear(y, mo - 1, day)
+    d.setUTCHours(hour, minute, second, ms)
+    if (offsetMin !== 0) d.setTime(d.getTime() - offsetMin * 60000)
     if (!Number.isFinite(+d)) throw Error('日期无效')
     return d
   }
-  const d = new Date(y, mo - 1, day, hour, minute, second, ms)
-  d.setFullYear(y)
+  const d = new Date(0)
+  d.setFullYear(y, mo - 1, day)
+  d.setHours(hour, minute, second, ms)
   if (!Number.isFinite(+d)) throw Error('日期无效')
   return d
 }
 
 function calendarDate(d: Date): string {
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
-    .map((x, i) => (i ? String(x).padStart(2, '0') : String(x)))
-    .join('-')
+  const y = String(d.getFullYear()).padStart(4, '0')
+  const mo = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${mo}-${day}`
 }
 
 function dateShift(raw: unknown, n: unknown, unit: unknown = 'days'): string {
@@ -403,9 +414,9 @@ const fns: Record<string, (...args: unknown[]) => unknown> = {
     const h24 = d.getHours()
     const h12 = h24 % 12 || 12
     const parts: Record<string, string | number> = {
-      YYYY: d.getFullYear(),
+      YYYY: String(d.getFullYear()).padStart(4, '0'),
       Y: d.getFullYear(),
-      YY: String(d.getFullYear()).slice(-2),
+      YY: String(d.getFullYear()).padStart(4, '0').slice(-2),
       MM: pad(d.getMonth() + 1),
       M: d.getMonth() + 1,
       DD: pad(d.getDate()),

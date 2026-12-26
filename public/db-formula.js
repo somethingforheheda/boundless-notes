@@ -51,6 +51,12 @@ function dateOnly(v) {
   return typeof v === "string" && DATE_ONLY_RE.test(v.trim());
 }
 __name(dateOnly, "dateOnly");
+function daysInMonthGregorian(y, mo) {
+  if (mo === 2) return y % 4 === 0 && y % 100 !== 0 || y % 400 === 0 ? 29 : 28;
+  if (mo === 4 || mo === 6 || mo === 9 || mo === 11) return 30;
+  return 31;
+}
+__name(daysInMonthGregorian, "daysInMonthGregorian");
 function dateValue(v) {
   const raw = typeof v === "object" && v !== null && "start" in v ? v.start : v;
   if (raw instanceof Date) {
@@ -70,10 +76,11 @@ function dateValue(v) {
   const y = +m[1];
   const mo = +m[3];
   const day = +m[4];
-  if (mo < 1 || mo > 12 || day < 1 || day > new Date(y, mo, 0).getDate()) throw Error("\u65E5\u671F\u65E0\u6548");
+  if (mo < 1 || mo > 12 || day < 1 || day > daysInMonthGregorian(y, mo)) throw Error("\u65E5\u671F\u65E0\u6548");
   if (m[5] === void 0) {
-    const d2 = new Date(y, mo - 1, day, 0, 0, 0, 0);
-    d2.setFullYear(y);
+    const d2 = /* @__PURE__ */ new Date(0);
+    d2.setFullYear(y, mo - 1, day);
+    d2.setHours(0, 0, 0, 0);
     if (!Number.isFinite(+d2)) throw Error("\u65E5\u671F\u65E0\u6548");
     return d2;
   }
@@ -94,19 +101,25 @@ function dateValue(v) {
       if (th > 23 || tm > 59) throw Error("\u65E5\u671F\u65E0\u6548");
       offsetMin = sign * (th * 60 + tm);
     }
-    const utcMs = Date.UTC(y, mo - 1, day, hour, minute, second, ms) - offsetMin * 6e4;
-    const d2 = new Date(utcMs);
+    const d2 = /* @__PURE__ */ new Date(0);
+    d2.setUTCFullYear(y, mo - 1, day);
+    d2.setUTCHours(hour, minute, second, ms);
+    if (offsetMin !== 0) d2.setTime(d2.getTime() - offsetMin * 6e4);
     if (!Number.isFinite(+d2)) throw Error("\u65E5\u671F\u65E0\u6548");
     return d2;
   }
-  const d = new Date(y, mo - 1, day, hour, minute, second, ms);
-  d.setFullYear(y);
+  const d = /* @__PURE__ */ new Date(0);
+  d.setFullYear(y, mo - 1, day);
+  d.setHours(hour, minute, second, ms);
   if (!Number.isFinite(+d)) throw Error("\u65E5\u671F\u65E0\u6548");
   return d;
 }
 __name(dateValue, "dateValue");
 function calendarDate(d) {
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x, i) => i ? String(x).padStart(2, "0") : String(x)).join("-");
+  const y = String(d.getFullYear()).padStart(4, "0");
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${day}`;
 }
 __name(calendarDate, "calendarDate");
 function dateShift(raw, n, unit = "days") {
@@ -283,9 +296,9 @@ var fns = {
     const h24 = d.getHours();
     const h12 = h24 % 12 || 12;
     const parts = {
-      YYYY: d.getFullYear(),
+      YYYY: String(d.getFullYear()).padStart(4, "0"),
       Y: d.getFullYear(),
-      YY: String(d.getFullYear()).slice(-2),
+      YY: String(d.getFullYear()).padStart(4, "0").slice(-2),
       MM: pad(d.getMonth() + 1),
       M: d.getMonth() + 1,
       DD: pad(d.getDate()),

@@ -6,6 +6,17 @@ use crate::date::{
 };
 use crate::value::{js_round, FResult, FormulaError, Value};
 use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const MIN_TZ_OFFSET_MIN: i32 = -720; // UTC-12:00
+pub const MAX_TZ_OFFSET_MIN: i32 = 840; // UTC+14:00
+
+pub fn system_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct RuntimeContext {
@@ -13,12 +24,33 @@ pub struct RuntimeContext {
     pub tz_offset_min: i32,
 }
 
-impl Default for RuntimeContext {
-    fn default() -> Self {
+impl RuntimeContext {
+    /// Live wall-clock context with an explicit UTC offset in minutes (e.g. `480` for UTC+08:00, `0` for UTC).
+    pub fn now_with_tz(tz_offset_min: i32) -> Self {
         Self {
-            now_ms: 1_766_620_800_000, // 2025-12-25T00:00:00Z default for deterministic tests
-            tz_offset_min: 480,        // Asia/Shanghai (+08:00)
+            now_ms: system_now_ms(),
+            tz_offset_min: tz_offset_min.clamp(MIN_TZ_OFFSET_MIN, MAX_TZ_OFFSET_MIN),
         }
+    }
+
+    /// Deterministic injected clock for reproducible unit/differential tests ONLY.
+    pub const fn fixed_for_test(now_ms: i64, tz_offset_min: i32) -> Self {
+        Self {
+            now_ms,
+            tz_offset_min,
+        }
+    }
+
+    /// Fixed UTC+08:00 reference clock (`2025-12-25T00:00:00Z`) for deterministic tests ONLY.
+    pub const fn fixed_test_default() -> Self {
+        Self::fixed_for_test(1_766_620_800_000, 480)
+    }
+}
+
+impl Default for RuntimeContext {
+    /// Defaults to the live system wall clock in UTC (`tz_offset_min = 0`).
+    fn default() -> Self {
+        Self::now_with_tz(0)
     }
 }
 

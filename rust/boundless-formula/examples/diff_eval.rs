@@ -71,14 +71,14 @@ fn main() {
                 )
             })
             .collect();
-        let ctx = RuntimeContext {
-            now_ms: if c.now_ms != 0 {
+        let ctx = RuntimeContext::fixed_for_test(
+            if c.now_ms != 0 {
                 c.now_ms
             } else {
-                RuntimeContext::default().now_ms
+                RuntimeContext::fixed_test_default().now_ms
             },
-            tz_offset_min: c.tz_offset_min,
-        };
+            c.tz_offset_min,
+        );
         let resolver = MapResolver {
             record_id: c.record_id.as_deref(),
             props: &props,

@@ -237,19 +237,14 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
         (time_part, None)
     };
 
-    let (hms, ms) = if let Some(dot) = clock.find('.') {
+    let (hms, frac_opt) = if let Some(dot) = clock.find('.') {
         let frac = &clock[dot + 1..];
         if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
             return Err(FormulaError::runtime("日期无效"));
         }
-        let ms_val = match frac.len() {
-            1 => frac.parse::<u32>().unwrap_or(0) * 100,
-            2 => frac.parse::<u32>().unwrap_or(0) * 10,
-            _ => frac[..3].parse::<u32>().unwrap_or(0),
-        };
-        (&clock[..dot], ms_val)
+        (&clock[..dot], Some(frac))
     } else {
-        (clock, 0)
+        (clock, None)
     };
 
     let mut parts = hms.split(':');
@@ -259,6 +254,18 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
     if parts.next().is_some() {
         return Err(FormulaError::runtime("日期无效"));
     }
+    // Fractional seconds (`.sss`) are only valid when seconds (`HH:mm:ss`) are present.
+    if frac_opt.is_some() && s_opt.is_none() {
+        return Err(FormulaError::runtime("日期无效"));
+    }
+    let ms = match frac_opt {
+        Some(frac) => match frac.len() {
+            1 => frac.parse::<u32>().unwrap_or(0) * 100,
+            2 => frac.parse::<u32>().unwrap_or(0) * 10,
+            _ => frac[..3].parse::<u32>().unwrap_or(0),
+        },
+        None => 0,
+    };
     if !(1..=2).contains(&h_s.len())
         || !(1..=2).contains(&m_s.len())
         || !h_s.bytes().all(|b| b.is_ascii_digit())
@@ -421,7 +428,7 @@ pub fn format_date(v: &Value, fmt: &str, tz_offset_min: i32) -> FResult<String> 
         }
         let rest = &fmt[i..];
         let matched: Option<(usize, String)> = if rest.starts_with("YYYY") {
-            Some((4, format!("{}", dt.year)))
+            Some((4, format!("{:04}", dt.year)))
         } else if rest.starts_with("MMMM") {
             Some((4, MONTHS_LONG[(dt.month - 1) as usize].into()))
         } else if rest.starts_with("dddd") {

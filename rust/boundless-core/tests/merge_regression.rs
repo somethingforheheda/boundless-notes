@@ -44,6 +44,12 @@ fn lossless_merge_preserves_deletions_reorders_and_anchor_positions() {
     assert_eq!(merge_ids("ABC", "AXYBC", "CAB").unwrap(), "CAXYB");
     assert_eq!(merge_ids("ABC", "CAB", "AXYBC").unwrap(), "CAXYB");
     assert_eq!(merge_ids("ABC", "AC", "ABXYC").unwrap(), "AXYC");
+
+    // Shared newly-inserted block IDs preserve compatible intra-slot order constraints:
+    assert_eq!(merge_ids("AB", "AXB", "AYXB").unwrap(), "AYXB");
+    assert_eq!(merge_ids("AB", "AYXB", "AXB").unwrap(), "AYXB");
+    assert_eq!(merge_ids("AB", "AXZB", "AYXB").unwrap(), "AYXZB");
+    assert_eq!(merge_ids("AB", "AXYB", "AXZYB").unwrap(), "AXZYB");
 }
 
 #[test]
@@ -53,6 +59,10 @@ fn ambiguous_reorder_and_conflicting_reorder_reject_with_block_order() {
     assert_eq!(merge_ids("ABC", "ABXC", "CAB").unwrap_err(), vec!["block_order"]);
     // Moving C before A splits the (start, A) anchor pair around X -> must reject cleanly
     assert_eq!(merge_ids("ABC", "XABC", "CAB").unwrap_err(), vec!["block_order"]);
+    // Opposite order of shared newly-inserted blocks inside same slot -> 409 block_order
+    assert_eq!(merge_ids("AB", "AXYB", "AYXB").unwrap_err(), vec!["block_order"]);
+    // Shared newly-inserted block placed into different base slots -> 409 block_order
+    assert_eq!(merge_ids("ABC", "AXBC", "ABXC").unwrap_err(), vec!["block_order"]);
 }
 
 #[test]

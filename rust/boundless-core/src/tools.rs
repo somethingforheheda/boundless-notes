@@ -5,7 +5,7 @@
 //! with `notebook_api.py`, plus native `eval_formula` backed by `boundless-formula`.
 
 use crate::store::{now_ms, ReceiptMemo, Store, StoreError};
-use boundless_formula::builtins::RuntimeContext;
+use boundless_formula::builtins::{RuntimeContext, MAX_TZ_OFFSET_MIN, MIN_TZ_OFFSET_MIN};
 use boundless_formula::eval::{eval_source, MapResolver};
 use boundless_formula::value::Value as FValue;
 use rand::RngCore;
@@ -80,7 +80,7 @@ pub fn tools_catalog() -> Value {
         ("get_page", true, "Read a page by ID with blocks and properties."),
         ("list_databases", true, "List database schemas and columns."),
         ("query_database", true, "Read database records with optional exact filters and query."),
-        ("eval_formula", true, "Evaluate a Boundless Formula 2.0 expression natively in Rust."),
+        ("eval_formula", true, "Evaluate a Boundless Formula 2.0 expression natively in Rust using live clock (optional tz_offset_min in -720..=840; defaults to BOUNDLESS_TZ_OFFSET_MIN or 0 UTC)."),
         ("create_page", false, "Create a note page with optional parent and icon."),
         ("update_page", false, "Rename or update icon of an unlocked page (requires if_revision)."),
         ("trash_page", false, "Soft-delete a page or database record (requires if_revision)."),
@@ -105,6 +105,55 @@ pub fn tools_catalog() -> Value {
     serde_json::json!({ "tools": list })
 }
 
+/// Resolve a live wall-clock `RuntimeContext` for HTTP formula evaluation.
+///
+/// Timezone precedence:
+/// 1. Explicit client `tz_offset_min` (validated in `-720..=840`)
+/// 2. Server/workspace environment `BOUNDLESS_TZ_OFFSET_MIN` (if valid integer in `-720..=840`)
+/// 3. Default `0` (UTC)
+pub fn resolve_formula_context(req_tz_offset_min: Option<i32>) -> Result<RuntimeContext, StoreError> {
+    let tz = match req_tz_offset_min {
+        Some(v) => {
+            if !(MIN_TZ_OFFSET_MIN..=MAX_TZ_OFFSET_MIN).contains(&v) {
+                return Err(StoreError::Unprocessable(format!(
+                    "tz_offset_min must be between {MIN_TZ_OFFSET_MIN} and {MAX_TZ_OFFSET_MIN}"
+                )));
+            }
+            v
+        }
+        None => std::env::var("BOUNDLESS_TZ_OFFSET_MIN")
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .filter(|v| (MIN_TZ_OFFSET_MIN..=MAX_TZ_OFFSET_MIN).contains(v))
+            .unwrap_or(0),
+    };
+    Ok(RuntimeContext::now_with_tz(tz))
+}
+
+/// Shared evaluation helper used by both `/api/v1/formula/eval` and `/api/v1/tools/eval_formula`.
+/// Captures one single live system timestamp per request.
+pub fn eval_formula_request(
+    source: &str,
+    props_json: &HashMap<String, Value>,
+    record_id: Option<&str>,
+    tz_offset_min: Option<i32>,
+) -> Result<Value, StoreError> {
+    let ctx = resolve_formula_context(tz_offset_min)?;
+    let props: HashMap<String, FValue> = props_json
+        .iter()
+        .map(|(k, v)| (k.clone(), FValue::from_json(v)))
+        .collect();
+    let resolver = MapResolver {
+        record_id,
+        props: &props,
+        related: None,
+    };
+    Ok(match eval_source(source, &resolver, ctx) {
+        Ok(v) => serde_json::json!({ "ok": true, "value": v.to_json() }),
+        Err(e) => serde_json::json!({ "ok": false, "error": e.message }),
+    })
+}
+
 pub fn execute_tool(store: &Store, tool: &str, args: &Value) -> Result<Value, StoreError> {
     let Some(arg_obj) = args.as_object() else {
         return Err(StoreError::Unprocessable("Arguments must be a JSON object".into()));
@@ -115,21 +164,30 @@ pub fn execute_tool(store: &Store, tool: &str, args: &Value) -> Result<Value, St
             .get("source")
             .and_then(Value::as_str)
             .ok_or_else(|| StoreError::Unprocessable("source is required".into()))?;
-        let mut props = HashMap::new();
+        let mut props_json = HashMap::new();
         if let Some(pm) = arg_obj.get("props").and_then(Value::as_object) {
             for (k, v) in pm {
-                props.insert(k.clone(), FValue::from_json(v));
+                props_json.insert(k.clone(), v.clone());
             }
         }
-        let resolver = MapResolver {
-            record_id: arg_obj.get("record_id").and_then(Value::as_str),
-            props: &props,
-            related: None,
+        let tz_offset_min = match arg_obj.get("tz_offset_min") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let n = v.as_i64().ok_or_else(|| {
+                    StoreError::Unprocessable("tz_offset_min must be an integer".into())
+                })?;
+                let tz = i32::try_from(n).map_err(|_| {
+                    StoreError::Unprocessable("tz_offset_min out of range".into())
+                })?;
+                Some(tz)
+            }
         };
-        return match eval_source(source, &resolver, RuntimeContext::default()) {
-            Ok(v) => Ok(serde_json::json!({ "ok": true, "value": v.to_json() })),
-            Err(e) => Ok(serde_json::json!({ "ok": false, "error": e.message })),
-        };
+        return eval_formula_request(
+            source,
+            &props_json,
+            arg_obj.get("record_id").and_then(Value::as_str),
+            tz_offset_min,
+        );
     }
 
     // Check idempotency receipt before mutation

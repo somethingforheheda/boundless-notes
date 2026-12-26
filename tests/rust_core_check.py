@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -310,6 +311,9 @@ def main():
                 ('parseDate("2026-02-30")', {}, False, None),
                 ('parseDate("2026-2-30")', {}, False, None),
                 ('parseDate("2026/02/30")', {}, False, None),
+                ('parseDate("2026-12-30T13:15.5Z")', {}, False, None),
+                ('parseDate("0099-12-31T12:00:00Z")', {}, True, '0099-12-31T12:00:00.000Z'),
+                ('parseDate("0099-12-31")', {}, True, '0099-12-31'),
             ]
             for expr, props, expect_ok, expect_val in formula_checks:
                 st, _, raw = http_req(
@@ -321,6 +325,76 @@ def main():
                 assert st == 200 and res['ok'] is expect_ok, f'Formula {expr} failed: {res}'
                 if expect_ok:
                     assert res['value'] == expect_val, f'Formula {expr}: expected {expect_val}, got {res}'
+
+            # 1b-clock. Live wall-clock & timezone verification across BOTH formula endpoints
+            for f_endpoint in ('/api/v1/formula/eval', '/api/v1/tools/eval_formula'):
+                t_before = datetime.now(timezone.utc)
+                st, _, raw_n1 = http_req(
+                    '127.0.0.1', p_local, 'POST', f_endpoint,
+                    json.dumps({'source': 'now()', 'props': {}}).encode(),
+                    {'Content-Type': 'application/json'},
+                )
+                t_after1 = datetime.now(timezone.utc)
+                r_n1 = json.loads(raw_n1)
+                assert st == 200 and r_n1['ok'] is True, f'{f_endpoint} now() failed: {r_n1}'
+                dt1 = datetime.fromisoformat(r_n1['value'].replace('Z', '+00:00'))
+                assert (t_before - timedelta(seconds=2)) <= dt1 <= (t_after1 + timedelta(seconds=2)), (
+                    f'{f_endpoint} now() out of live window: before={t_before}, got={dt1}, after={t_after1}'
+                )
+
+                time.sleep(0.05)
+                st, _, raw_n2 = http_req(
+                    '127.0.0.1', p_local, 'POST', f_endpoint,
+                    json.dumps({'source': 'now()', 'props': {}}).encode(),
+                    {'Content-Type': 'application/json'},
+                )
+                r_n2 = json.loads(raw_n2)
+                assert st == 200 and r_n2['ok'] is True
+                dt2 = datetime.fromisoformat(r_n2['value'].replace('Z', '+00:00'))
+                assert dt2 > dt1, f'{f_endpoint} consecutive now() did not advance: {dt1} -> {dt2}'
+
+                # Cross-midnight timezone check: UTC+14 (+840) vs UTC-12 (-720) are 26h apart,
+                # so they ALWAYS land on different calendar dates!
+                today_by_tz = {}
+                for tz_min in (840, 480, 0, -720):
+                    before_d = (datetime.now(timezone.utc) + timedelta(minutes=tz_min)).strftime('%Y-%m-%d')
+                    st, _, raw_td = http_req(
+                        '127.0.0.1', p_local, 'POST', f_endpoint,
+                        json.dumps({'source': 'today()', 'props': {}, 'tz_offset_min': tz_min}).encode(),
+                        {'Content-Type': 'application/json'},
+                    )
+                    after_d = (datetime.now(timezone.utc) + timedelta(minutes=tz_min)).strftime('%Y-%m-%d')
+                    r_td = json.loads(raw_td)
+                    assert st == 200 and r_td['ok'] is True
+                    assert r_td['value'] in (before_d, after_d), (
+                        f'{f_endpoint} today(tz={tz_min}) expected {before_d}/{after_d}, got {r_td}'
+                    )
+                    today_by_tz[tz_min] = r_td['value']
+
+                    st, _, raw_db = http_req(
+                        '127.0.0.1', p_local, 'POST', f_endpoint,
+                        json.dumps({
+                            'source': 'dateBetween(today(), "2026-01-01", "days")',
+                            'props': {},
+                            'tz_offset_min': tz_min,
+                        }).encode(),
+                        {'Content-Type': 'application/json'},
+                    )
+                    r_db = json.loads(raw_db)
+                    assert st == 200 and r_db['ok'] is True
+                    expected_days = (datetime.strptime(r_td['value'], '%Y-%m-%d') - datetime(2026, 1, 1)).days
+                    assert r_db['value'] == expected_days, (
+                        f'{f_endpoint} dateBetween(tz={tz_min}) expected {expected_days}, got {r_db}'
+                    )
+                assert today_by_tz[840] != today_by_tz[-720], f'expected cross-day spread: {today_by_tz}'
+
+                # Invalid tz_offset_min rejected 422
+                st, _, _ = http_req(
+                    '127.0.0.1', p_local, 'POST', f_endpoint,
+                    json.dumps({'source': 'today()', 'props': {}, 'tz_offset_min': 999}).encode(),
+                    {'Content-Type': 'application/json'},
+                )
+                assert st == 422
 
             # Guarded tool enforces if_revision
             st, _, _ = http_req(
@@ -486,6 +560,8 @@ def main():
         try:
             wait_ready(rs_restore_local, rs_restored)
             web_hdrs = {'Host': web_host, 'X-Forwarded-Proto': 'https', 'Origin': f'https://{web_host}', 'Content-Type': 'application/json'}
+            st, _, _ = http_req('127.0.0.1', rs_restore_web, 'POST', '/login', json.dumps({'password': 'wrong-password-123'}).encode(), web_hdrs)
+            assert st == 401
             st, hdrs, _ = http_req('127.0.0.1', rs_restore_web, 'POST', '/login', json.dumps({'password': password}).encode(), web_hdrs)
             assert st == 200
             cookie = (hdrs.get('Set-Cookie') or hdrs.get('set-cookie')).split(';')[0]
@@ -493,6 +569,10 @@ def main():
             rs_state = json.loads(raw)
             assert st == 200 and rs_state['rev'] == expected_restored_rev
             assert rs_state['doc']['pages']['p_public']['title'] == expected_restored_title
+            st, _, rs_rng = http_req('127.0.0.1', rs_restore_web, 'GET', f'/api/assets/{big_sha}', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie, 'Range': 'bytes=0-127'})
+            assert st == 206 and rs_rng == big_blob[:128]
+            st, _, rs_full = http_req('127.0.0.1', rs_restore_web, 'GET', f'/api/assets/{big_sha}', headers={'Host': web_host, 'X-Forwarded-Proto': 'https', 'Cookie': cookie})
+            assert st == 200 and hashlib.sha256(rs_full).hexdigest() == big_sha
         finally:
             rs_restored.terminate()
             rs_restored.wait(timeout=5)
@@ -778,8 +858,9 @@ def main():
                 'restoredSnapshotRevMatchesTitle': True,
                 'originalDataDeletedBeforeRestore': True,
                 'pythonRestoreLoginAndAssetsVerified': True,
-                'rustRestoreLoginVerified': True,
+                'rustRestoreWrongPasswordLoginAndAssetsVerified': True,
             },
+            'liveFormulaClockAndTimezoneVerified': True,
             'twoPhaseImmutableAiProposals': {
                 'nonDeterministicModelCommitsExactPreview': True,
                 'repeatApplyIdempotent': True,
