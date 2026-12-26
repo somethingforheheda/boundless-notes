@@ -9,6 +9,7 @@
     <a href="#deploy-to-your-server-with-an-ai-agent">Deploy with AI</a> ·
     <a href="docs/guide.md">Guide (ZH)</a> ·
     <a href="docs/team.md">Team &amp; AI (ZH)</a> ·
+    <a href="#rust-core">Try the Rust core</a> ·
     <a href="docs/remote-mcp.md">Remote MCP (ZH)</a> ·
     <a href="docs/deploy.md">Deployment</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
@@ -18,7 +19,9 @@
 
 ---
 
-**Boundless** is a self-hosted knowledge workspace and multi-view database designed for individuals and teams. The entire frontend editor, v3 database engine, and collaboration client are written in **TypeScript**, paired with a lightweight **Python + SQLite WAL + dedicated media storage** backend. No vendor lock-in, no paywalled attachment size limits — your notes, charts, media files, and AI workflows stay on your own server.
+**Boundless** brings documents, databases, and live collaboration into one self-hosted workspace. You control the storage for your notes and attachments. When you use an external AI provider, Boundless sends the selected content to that provider.
+
+Choose **Team Edition (Python)** for collaboration, built-in AI, and remote MCP. For personal use, start the Python server or [try the Rust core](#rust-core). All editions share the TypeScript editor.
 
 ## 45-Second Product Demo
 
@@ -100,6 +103,8 @@ Every database record is a full page. Share one data source seamlessly across **
 | **Single-User Private** | Personal self-hosted notebook & local stdio MCP | Server `data/` dir (SQLite + typed media folders) | Zero frontend build, Python 3.9+ only, SSH tunnel or optional HTTPS password login, 24 local MCP & CLI tools |
 | **Standalone HTML** | Instant offline trials or static hosting | Browser IndexedDB (portable `.ink` backups) | Single self-contained `dist/boundless.html` with no backend required |
 
+The single-user edition has two backends. The default Python backend includes the local CLI and stdio MCP. The [experimental Rust backend](#rust-core) supports streaming attachments, formula evaluation, and online backups. Team Edition keeps its existing deployment process.
+
 ---
 
 ## Deploy to Your Server with an AI Agent
@@ -135,7 +140,7 @@ Keep passwords, private keys and model credentials out of chat.
 </details>
 
 <details>
-<summary><strong>Single-User Deployment Prompt (Lightweight Personal Server · Local stdio MCP)</strong></summary>
+<summary><strong>Python Single-User Deployment Prompt (Personal Server · Local stdio MCP)</strong></summary>
 
 ```text
 Deploy Boundless on my Linux server. Run the commands and verify the result.
@@ -196,6 +201,41 @@ python3 -B ops/standalone.py
 
 Host `dist/boundless.html` on any static HTTPS server. Data stays in the browser’s IndexedDB and exports cleanly as `.ink` backups.
 
+<a id="rust-core"></a>
+
+### Try the experimental Rust core for personal notebooks
+
+With Rust, Cargo, and a C compiler installed, run the following command from the repository root. The first run compiles the server and SQLite. With AI disabled by default, the server uses the bundled web assets and runs without Python.
+
+```sh
+cargo run --locked --release --manifest-path rust/Cargo.toml -p boundless-core -- private --port 18646 --data ./.local/rust-demo --web ./public
+```
+
+Open [http://127.0.0.1:18646/](http://127.0.0.1:18646/), write a sample note, and refresh to check that it persists. Press `Ctrl+C` to stop the server. Run the same command again to reopen your sample notebook.
+
+- **Existing notes.** Back up first and try a copy of a single-user notebook. Give each running server its own data directory. Team Edition uses a separate database.
+- **Formulas and backups.** The formula API supports `today()`, `now()`, date arithmetic, and a UTC offset. Online snapshots include version history, attachments, and the login database when configured.
+- **Optional AI API.** Connect a separate local AI service to generate proposals. Approval applies the previewed changes. Edits to different blocks can merge, and a conflict stops the whole proposal before it writes.
+
+<details>
+<summary><strong>Copy this prompt to an AI agent for an isolated local trial</strong></summary>
+
+```text
+Try the Rust single-user backend from https://github.com/somethingforheheda/boundless-notes on my computer.
+Check out main, record the commit, and read docs/rust-core.md. Check for Rust, Cargo, a C compiler,
+and an available port. Ask me before installing missing tools. Use a fresh temporary data directory,
+bind to loopback only, keep AI off, and leave all existing notebooks alone.
+Follow the README to start the server. Check the home page and /api/health, create a sample note,
+and verify that it survives a restart. Take an online backup, restore a copy in a second local
+instance, check the note, and stop that second instance.
+Report the trial URL, the data and backup locations, and how to stop the trial.
+Leave existing services and public ports unchanged.
+```
+
+</details>
+
+See the [Rust core guide (Chinese)](docs/rust-core.md) for build commands, two-phase AI proposals, backup and restore, and verification.
+
 ---
 
 ## AI, CLI & MCP Tools
@@ -224,6 +264,7 @@ Remove `--read-only` only when granting write access. All mutations check optimi
 - **Migration**: Import Notion Markdown + CSV export ZIPs or folders cleanly ([migration guide](docs/migrate.md)); export portable Markdown + CSV + media ZIPs or full `.ink` workspace archives anytime.
 - **Server Snapshots**: `python3 -B server.py backup` creates verified snapshots under `data/backups/` with SQLite history and SHA-256 checked media files; restore with `python3 -B ops/backup.py restore <snapshot> <target>`.
 - **Architecture**: Full-repository TypeScript frontend (`web/`, `engine/`, `client/`) with 100k-row virtualized database tables, Python ASGI + SQLite WAL backend (`team/`), and Yjs + pycrdt real-time collaborative editing.
+- **Verification** covers Node.js, Python, and Rust. The [formula parity suite](tests/formula_parity_check.mjs) compares frontend and backend results. The [end-to-end suite](tests/rust_core_check.py) checks restores, login, and AI approvals.
 - **Security & Scope**: Read [SECURITY.md](SECURITY.md) before public deployment and [CONTRIBUTING.md](CONTRIBUTING.md) for testing and release packaging. Third-party external calendar sync is not included; formulas support a documented subset; media playback depends on browser codecs.
 
 Licensed under the [MIT License](LICENSE).

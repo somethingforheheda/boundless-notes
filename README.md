@@ -9,6 +9,7 @@
     <a href="#复制给-ai一键部署到你的服务器">一键部署</a> ·
     <a href="docs/guide.md">使用指南</a> ·
     <a href="docs/team.md">团队版与 AI</a> ·
+    <a href="#rust-core">试用 Rust 个人版</a> ·
     <a href="docs/remote-mcp.md">远程 MCP</a> ·
     <a href="docs/deploy.md">部署与备份</a> ·
     <a href="CHANGELOG.md">版本记录</a> ·
@@ -18,7 +19,9 @@
 
 ---
 
-**无界笔记（Boundless）** 是一款面向个人与团队的自托管知识库与多维表工作区。整套前端编辑器、数据库引擎与实时协作层已全面采用 **TypeScript** 重构，服务端基于 **Python + SQLite WAL + 独立附件存储**，无第三方云锁定、无单文件大小付费门槛，你的笔记、图表、音视频与 AI 工作流始终留在你自己的服务器上。
+**无界笔记（Boundless）** 把文档、多维表格和实时协作放在同一个自托管工作区里。笔记和附件由你保管。使用外部 AI 时，所选内容会发送给你配置的模型服务。
+
+多人协作、内置 AI 和远程 MCP 请选 **Python 团队版**。个人使用可以直接启动 Python 单人版，也可以[试用 Rust 内核](#rust-core)。各版本共用 TypeScript 编辑器。
 
 ## 45 秒产品演示
 
@@ -100,6 +103,8 @@
 | **单人私有版（Private）** | 个人跨电脑自托管、本机 CLI 与 stdio MCP | 服务器 `data/` 目录（SQLite + 分类型附件目录） | 零前端构建、仅需 Python 3.9+、SSH 隧道或可选 HTTPS 单人密码、24 个本地 MCP 工具 |
 | **单文件网页版（Standalone）** | 离线试用、纯静态网站托管 | 当前浏览器 IndexedDB（`.ink` 备份迁移） | 单个自包含 `dist/boundless.html`，无需后端服务器 |
 
+单人私有版现在有两种后端。默认的 Python 后端提供本地 CLI 和 stdio MCP。[实验性的 Rust 后端](#rust-core)可独立运行，支持流式附件传输、公式计算和在线备份。团队版部署流程保持不变。
+
 ---
 
 ## 复制给 AI，一键部署到你的服务器
@@ -133,7 +138,7 @@
 </details>
 
 <details>
-<summary><strong>单人版部署提示词（轻量个人自托管 · 本机 stdio MCP）</strong></summary>
+<summary><strong>Python 单人版部署提示词（轻量个人自托管 · 本机 stdio MCP）</strong></summary>
 
 ```text
 请直接帮我部署无界笔记（Boundless），执行命令并验证结果。
@@ -191,6 +196,38 @@ python3 -B ops/standalone.py
 
 将生成的 `dist/boundless.html` 放到任意 HTTPS 静态主机即可使用（笔记保存在当前浏览器 IndexedDB，随时可导出 `.ink` 完整备份）。
 
+<a id="rust-core"></a>
+
+### 4. 试用 Rust 个人版内核（实验性）
+
+准备好 Rust、Cargo 和 C 编译器，在仓库根目录运行下面的命令。首次运行会编译程序和 SQLite。默认关闭 AI 时，只需 Rust 服务和仓库自带的网页资源。
+
+```sh
+cargo run --locked --release --manifest-path rust/Cargo.toml -p boundless-core -- private --port 18646 --data ./.local/rust-demo --web ./public
+```
+
+打开 [http://127.0.0.1:18646/](http://127.0.0.1:18646/)，写一条示例笔记，刷新后检查内容是否保留。按 `Ctrl+C` 停止服务。再次执行同一条命令会打开刚才的示例库。
+
+- **已有笔记**请先备份，在单人库副本上验证。为每个运行中的服务使用独立数据目录，团队版继续使用自己的数据库。
+- **公式和备份**支持 `today()`、`now()`、日期运算与在线快照。公式接口可以指定 UTC 偏移量，快照包含版本历史、附件和已配置的登录库。
+- **可选 AI 接口**需要另行接入本地 AI 服务。确认时执行已预览的提案。不同区块的修改可合并，冲突时整份提案暂停写入。
+
+<details>
+<summary><strong>复制给 AI，在本机隔离试用 Rust 内核</strong></summary>
+
+```text
+请在本机试运行 https://github.com/somethingforheheda/boundless-notes 的 Rust 单人版。
+从 main 获取源码，阅读 docs/rust-core.md，记录提交号。检查 Rust、Cargo、C 编译器和空闲端口。
+缺少工具时先问我。使用新的临时数据目录，仅监听本机，保持 AI 关闭，不连接已有笔记。
+按 README 启动服务，检查首页和 /api/health，用示例笔记验证重启后可读。
+在服务运行时创建备份，启动另一个本机实例，仅用备份副本验证恢复，再停止验证实例。
+告诉我试用地址、数据和备份位置、停止命令。不修改现有服务，不开放公网端口。
+```
+
+</details>
+
+构建、双阶段 AI 提案、备份恢复和测试命令见 [Rust 内核指南](docs/rust-core.md)。
+
 ---
 
 ## 完整功能清单
@@ -220,7 +257,7 @@ python3 -B boundless.py --read-only mcp
 - **全仓库 TypeScript 前端**：编辑器（`web/`）、数据库 v3 虚拟化与查询/公式引擎（`engine/`）及团队协作/AI 客户端（`client/`）统一使用 TypeScript 编写，经 `esbuild` 与独立规范校验产出浏览器 ESM 与单文件 HTML。
 - **轻量可靠后端**：单实例 ASGI 服务（Starlette / Uvicorn）+ SQLite WAL 模式 + 独立分目录媒体存储，内置 SHA-256 附件校验与原子回滚脚本。
 - **实时协作引擎**：浏览器端 Yjs + 服务端 pycrdt 协同富文本，AI / MCP 与人工编辑同页不同区块可并行推进，冲突写入自动暂停等待确认。
-- **完整测试覆盖**：内置 Node.js 前端引擎/客户端单测、Python 单元/发布校验测试与团队版 pytest 集成测试，开发与贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **测试与验证**覆盖 Node.js、Python 和 Rust。仓库内的 [公式差分测试](tests/formula_parity_check.mjs) 对比前后端计算结果，[端到端测试](tests/rust_core_check.py) 验证备份恢复、登录和 AI 提案。开发流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
