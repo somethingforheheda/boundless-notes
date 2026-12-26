@@ -130,7 +130,7 @@ function dateShift(raw, n, unit = "days") {
     const day = d.getDate();
     d.setDate(1);
     d.setMonth(d.getMonth() + amount * (kind === "year" ? 12 : kind === "quarter" ? 3 : 1));
-    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    d.setDate(Math.min(day, daysInMonthGregorian(d.getFullYear(), d.getMonth() + 1)));
   } else if (kind === "week" || kind === "day") {
     d.setDate(d.getDate() + amount * (kind === "week" ? 7 : 1));
   } else if (kind === "hour") d.setHours(d.getHours() + amount);
@@ -145,9 +145,12 @@ function dateShift(raw, n, unit = "days") {
 __name(dateShift, "dateShift");
 function weekNumber(v) {
   const x = dateValue(v);
-  const d = new Date(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()));
+  const d = /* @__PURE__ */ new Date(0);
+  d.setUTCFullYear(x.getFullYear(), x.getMonth(), x.getDate());
   d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
-  return Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+  const jan1 = /* @__PURE__ */ new Date(0);
+  jan1.setUTCFullYear(d.getUTCFullYear(), 0, 1);
+  return Math.ceil(((d.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
 }
 __name(weekNumber, "weekNumber");
 function joinValues(a, sep = ",") {

@@ -8,6 +8,7 @@
  * - 26 round-1 peer-review boundary cases
  * - 19 round-2 peer-review extra cases (large round-trip ints, >u128 hex, U+0085 NEL, slash/short dates)
  * - 6 additional regression cases (valid short/slash dates, huge hex overflow, multi-codepoint ZWJ)
+ * - 19 round-3 dates plus calendar, whitespace and time-range checks
  *
  * Self-contained with zero personal/machine-specific paths and explicit expected outcomes.
  * Usage:
@@ -26,10 +27,16 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.resolve(HERE, '..')
-const RUST_DIFF_BIN = path.join(REPO, 'rust/target/release/examples/diff_eval')
+const target = process.env.CARGO_TARGET_DIR || path.join(REPO, 'rust/target')
+const RUST_DIFF_BIN = path.resolve(target, 'release/examples', process.platform === 'win32' ? 'diff_eval.exe' : 'diff_eval')
 
 const FIXED_NOW_MS = 1766620800000
-const TZ_OFFSET_MIN = -new Date().getTimezoneOffset()
+// Rust takes a numeric offset. Use the offset at each fixture's wall time,
+// independently of which season the tests run in.
+const referenceDate = new Date(FIXED_NOW_MS)
+const newYearInstant = new Date('2026-01-01T00:00:00+08:00')
+const marchMorning = new Date(2026, 2, 8, 10)
+const februaryMorning = new Date(2026, 1, 5, 1, 2)
 
 const baseProps = {
   工时: 12,
@@ -152,7 +159,7 @@ const edgeCasesWithExpectations = [
   ['r1_20', 'round(1.5,1.5)', { ok: true, value: 1.4862705002791383 }],
   ['r1_21', 'repeat("a",0)', { ok: true, value: '' }],
   ['r1_22', 'contains("🐱","猫")', { ok: true, value: false }],
-  ['r1_23', 'year("2026-01-01T00:00:00+08:00")', { ok: true, value: 2026 }],
+  ['r1_23', 'year("2026-01-01T00:00:00+08:00")', { ok: true, value: newYearInstant.getFullYear() }, newYearInstant],
   ['r1_24', 'format(1/3)', { ok: true, value: '0.3333333333333333' }],
   ['r1_25', 'split("a,,b",",")', { ok: true, value: ['a', '', 'b'] }],
   ['r1_26', 'sum([1,2,3])', { ok: true, value: 6 }],
@@ -202,10 +209,25 @@ const edgeCasesWithExpectations = [
   ['r3_d13', 'parseDate("2026-12-31T23:30:00Z")', { ok: true, value: '2026-12-31T23:30:00.000Z' }],
   ['r3_d14', 'parseDate("2026-01-02T11:00:00.0+0800")', { ok: true, value: '2026-01-02T03:00:00.000Z' }],
   ['r3_d15', 'dateBetween("2026-03-09","2026-03-08","days")', { ok: true, value: 1 }],
-  ['r3_d16', 'dateAdd("2026-03-08", 10,"hours")', null], // local midnight + 10h depends on host TZ; verified by exact 4-way match
+  ['r3_d16', 'dateAdd("2026-03-08", 10,"hours")', { ok: true, value: marchMorning.toISOString() }, marchMorning],
   ['r3_d17', 'parseDate(0)', { ok: true, value: '1970-01-01T00:00:00.000Z' }],
   ['r3_d18', 'parseDate(1766620800000)', { ok: true, value: '2025-12-25T00:00:00.000Z' }],
-  ['r3_d19', 'parseDate("2026-02-05 1:2")', null], // local time depends on host TZ; verified by exact 4-way match
+  ['r3_d19', 'parseDate("2026-02-05 1:2")', { ok: true, value: februaryMorning.toISOString() }, februaryMorning],
+
+  ['date_bom', 'parseDate("\uFEFF2026-01-01")', { ok: true, value: '2026-01-01' }],
+  ['date_nel', 'parseDate("\u00852026-01-01")', { ok: false }],
+  ['date_ideographic_space', 'parseDate("2026-03-01\u300013:15Z")', { ok: true, value: '2026-03-01T13:15:00.000Z' }],
+  ['date_tab', 'parseDate("2026-03-01\t13:15Z")', { ok: true, value: '2026-03-01T13:15:00.000Z' }],
+  ['date_offset_quarter_hour', 'parseDate("2026-12-25T00:00:00+05:45")', { ok: true, value: '2026-12-24T18:15:00.000Z' }],
+  ['date_invalid_offset', 'parseDate("2026-02-01T12:00:00+08:60")', { ok: false }],
+  ['date_max', 'parseDate(8640000000000000)', { ok: true, value: '+275760-09-13T00:00:00.000Z' }],
+  ['date_min', 'parseDate(-8640000000000000)', { ok: true, value: '-271821-04-20T00:00:00.000Z' }],
+  ['date_out_of_range', 'parseDate(8640000000000001)', { ok: false }],
+  ['date_timestamp_out_of_range', 'fromTimestamp(-8640000000000001)', { ok: false }],
+  ['date_before_zero', 'parseDate("0000-01-01T00:00:00+0800")', { ok: true, value: '-000001-12-31T16:00:00.000Z' }],
+  ['date_after_9999', 'parseDate("9999-12-31T23:59:59-0800")', { ok: true, value: '+010000-01-01T07:59:59.000Z' }],
+  ['date_leap_zero', 'dateAdd("0000-01-31", 1, "months")', { ok: true, value: '0000-02-29' }],
+  ['date_week_0099', 'week("0099-01-01")', { ok: true, value: 1 }],
 ]
 
 const cases = [
@@ -216,17 +238,17 @@ const cases = [
     related,
     record_id: 'r_42',
     now_ms: FIXED_NOW_MS,
-    tz_offset_min: TZ_OFFSET_MIN,
+    tz_offset_min: -referenceDate.getTimezoneOffset(),
     expected: null,
   })),
-  ...edgeCasesWithExpectations.map(([id, source, expected]) => ({
+  ...edgeCasesWithExpectations.map(([id, source, expected, localDate = referenceDate]) => ({
     id,
     source,
     props: {},
     related: {},
     record_id: 'r_edge',
     now_ms: FIXED_NOW_MS,
-    tz_offset_min: TZ_OFFSET_MIN,
+    tz_offset_min: -localDate.getTimezoneOffset(),
     expected,
   })),
 ]

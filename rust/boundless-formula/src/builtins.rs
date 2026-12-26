@@ -569,8 +569,8 @@ pub fn call_builtin(name: &str, args: &[Value], ctx: RuntimeContext) -> FResult<
         },
         "fromTimestamp" => {
             let n = arg_or_null(args, 0).to_num()?;
-            let floored = (n / 60_000.0).floor() as i64 * 60_000;
-            let dt = LocalDateTime::from_epoch_ms(floored, ctx.tz_offset_min, false);
+            let floored = (n / 60_000.0).floor() * 60_000.0;
+            let dt = parse_date_value(&Value::Number(floored), ctx.tz_offset_min)?;
             Ok(Value::Str(dt.to_iso_utc(ctx.tz_offset_min)))
         }
         "week" => {

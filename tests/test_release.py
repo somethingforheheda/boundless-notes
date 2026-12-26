@@ -16,6 +16,16 @@ from ops.standalone import generate
 
 
 class TestRelease(unittest.TestCase):
+    def test_rust_verification_inputs_are_source_only(self):
+        required={
+            'rust/Cargo.toml', 'rust/Cargo.lock',
+            'rust/boundless-core/tests/merge_regression.rs',
+            'rust/boundless-formula/examples/diff_eval.rs',
+            'tests/formula_parity_check.mjs', 'tests/rust_core_check.py',
+        }
+        self.assertEqual(required.difference(dict(manifest())),set())
+        self.assertEqual(required.intersection(dict(manifest(runtime=True))),set())
+
     def test_source_archives_match(self):
         source={'boundless-notes/'+name:data for name,data in manifest()}
         binary=bundle(as_zip=True)

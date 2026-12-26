@@ -234,7 +234,7 @@ function dateShift(raw: unknown, n: unknown, unit: unknown = 'days'): string {
     const day = d.getDate()
     d.setDate(1)
     d.setMonth(d.getMonth() + amount * (kind === 'year' ? 12 : kind === 'quarter' ? 3 : 1))
-    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
+    d.setDate(Math.min(day, daysInMonthGregorian(d.getFullYear(), d.getMonth() + 1)))
   } else if (kind === 'week' || kind === 'day') {
     d.setDate(d.getDate() + amount * (kind === 'week' ? 7 : 1))
   } else if (kind === 'hour') d.setHours(d.getHours() + amount)
@@ -249,9 +249,13 @@ function dateShift(raw: unknown, n: unknown, unit: unknown = 'days'): string {
 
 function weekNumber(v: unknown): number {
   const x = dateValue(v)
-  const d = new Date(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()))
+  // Date.UTC interprets 0..99 as 1900..1999. Keep the original calendar year.
+  const d = new Date(0)
+  d.setUTCFullYear(x.getFullYear(), x.getMonth(), x.getDate())
   d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7))
-  return Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7)
+  const jan1 = new Date(0)
+  jan1.setUTCFullYear(d.getUTCFullYear(), 0, 1)
+  return Math.ceil(((d.getTime() - jan1.getTime()) / 86400000 + 1) / 7)
 }
 
 function joinValues(a: unknown, sep: unknown = ','): string {

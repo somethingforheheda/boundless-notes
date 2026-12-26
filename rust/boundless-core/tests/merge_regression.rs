@@ -73,3 +73,37 @@ fn pure_reorder_is_reported_in_diff_summary() {
     assert_eq!(d["added_blocks"], json!([]));
     assert_eq!(d["removed_blocks"], json!([]));
 }
+
+// Exercise every partial ordering of four IDs. A conflict is correct exactly
+// when both sides impose opposite orders on at least one shared insertion.
+#[test]
+fn shared_slot_preserves_both_orders_or_reports_conflict() {
+    fn enumerate(prefix: String, choices: &str, out: &mut Vec<String>) {
+        out.push(prefix.clone());
+        for id in choices.chars() {
+            enumerate(format!("{prefix}{id}"), &choices.replace(id, ""), out);
+        }
+    }
+    fn keep(sequence: &str, ids: &str) -> String {
+        sequence.chars().filter(|c| ids.contains(*c)).collect()
+    }
+
+    let mut runs = Vec::new();
+    enumerate(String::new(), "WXYZ", &mut runs);
+    for user in &runs {
+        for ai in &runs {
+            let left = format!("A{user}B");
+            let right = format!("A{ai}B");
+            let result = merge_ids("AB", &left, &right);
+            let shared = keep(user, ai);
+            if shared != keep(ai, user) {
+                assert_eq!(result, Err(vec!["block_order".into()]), "{left}, {right}");
+                continue;
+            }
+            let merged = result.unwrap_or_else(|e| panic!("{left}, {right}: {e:?}"));
+            assert_eq!(keep(&merged, &left), left);
+            assert_eq!(keep(&merged, &right), right);
+            assert_eq!(merged.len(), 2 + user.len() + ai.len() - shared.len());
+        }
+    }
+}

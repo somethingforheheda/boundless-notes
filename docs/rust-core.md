@@ -16,7 +16,8 @@
   - 任意长度 `0x`/`0b`/`0o` 字面量按 IEEE-754 最近偶数舍入至 `f64`（溢出至 `Infinity` 时双方统一报错）；
   - 统一严格公历日期语法（支持 `YYYY-M-D` 与 `YYYY/M/D` 及可选时间/时区，禁止 `2026-02-30`、`2026-2-30`、`2026/02/30` 与无秒小数时间 `13:15.5Z` 等非法格式，四位年份含 `0099` 零填充与 UTC 构造一致）；
   - **真实系统时钟与显式时区策略**：`/api/v1/formula/eval` 与 `/api/v1/tools/eval_formula` 共用一次真实系统时刻（`SystemTime::now()`），时区偏移按「请求参数 `tz_offset_min`（`-720..=840`）→ 环境变量 `BOUNDLESS_TZ_OFFSET_MIN` → 默认 `0`（UTC）」解析；固定测试时钟仅用于确定性单元测试。
-  - 可移植四路精确差分套件 `tests/formula_parity_check.mjs` 覆盖 **139 项**（含原始 69 项 + 三轮评审补充 64 项 + 额外边界 6 项），无舍入精确一致。
+  - `tests/formula_parity_check.mjs` 对比 TypeScript 与 Rust 的 AST 和字节码结果。共 153 个用例，其中 84 个包含期望值或错误断言。Rust 字节码支持的表达式会额外校验字节码结果。
+  - `tz_offset_min` 表示本次计算使用的固定 UTC 偏移。比如北京时间传 480，尼泊尔时间传 345。浏览器按系统时区处理夏令时，Rust 不会根据地名推算切换规则。测试按样本对应的本地时刻提供偏移。跨夏令时计算时，请注意固定偏移无法表示同一表达式中的两种不同偏移。
 - `rust/boundless-core`：可嵌入库（`lib.rs`）与薄 CLI 入口（`main.rs`），基于 Axum + Tokio + 内嵌 SQLite（WAL）：
   - `store.rs`：
     - 与 `server.py` / `media_store.py` 磁盘格式互通的 `notebook.sqlite3` 表结构与内容寻址目录（`images/`、`videos/`、`files/`、`uploads/`、`backups/`）。
@@ -81,17 +82,17 @@ POST /api/ai/proposals/prop_.../apply
 
 ## 验证方式
 
+从源码包根目录运行以下命令。需要 Rust 工具链、Node.js 和 Python。验证使用本机临时数据和模拟 AI 服务。
+
 ```bash
-# 1. Rust 静态检查（零警告）与单元测试/集成测试（回滚、Fail-Closed、并发 CAS、在线热备、3-way 区块重排/合并、跨页原子性、字节上限与过期回收、服务端 Authorizer 钩子）
-cd rust && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --release
-
-# 2. 可移植 139 项四路精确公式差分回归（无舍入、无个人路径依赖）
-TZ=Asia/Shanghai node tests/formula_parity_check.mjs
-
-# 3. 端到端回归：真实时钟/跨日时区公式接口、确定性并发写入重叠热备 + 删原目录隔离恢复（Python & Rust 均校验版本/标题/错密401/正密200/16 MiB 附件 SHA-256）、
-#    两阶段 AI 提案与会话隔离/登出撤权、工具幂等与空目录发行包验收
+cargo clippy --locked --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --locked --manifest-path rust/Cargo.toml --workspace --release
+cargo build --locked --manifest-path rust/Cargo.toml --workspace --release --bins --examples
+node tests/formula_parity_check.mjs
 python3 tests/rust_core_check.py
 ```
+
+Rust 测试覆盖失败回滚、并发写入、区块合并、提案回收和服务端授权钩子。端到端测试会在本机启动临时实例，检查公式时钟、登录、两阶段 AI 提案、并发备份及空目录发行包。恢复测试会删除临时原始数据，再用 Python 和 Rust 分别检查恢复后的版本、标题、登录和附件内容。
 
 ## 桌面端（Windows / macOS）演进适配
 

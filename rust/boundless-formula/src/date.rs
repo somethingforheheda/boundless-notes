@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
-use crate::value::{FResult, FormulaError, Value};
+use crate::value::{is_js_whitespace, FResult, FormulaError, Value};
+
+// ECMAScript TimeClip permits exactly 100 million days on either side of the epoch.
+const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalDateTime {
@@ -74,7 +77,7 @@ pub fn iso_week_number(y: i32, m: u32, d: u32) -> i64 {
 }
 
 pub fn is_date_only_str(s: &str) -> bool {
-    let t = s.trim();
+    let t = s.trim_matches(is_js_whitespace);
     let sep = if t.len() >= 5 {
         let b = t.as_bytes()[4];
         if b == b'-' || b == b'/' {
@@ -139,9 +142,14 @@ impl LocalDateTime {
 
     pub fn to_iso_utc(self, tz_offset_min: i32) -> String {
         let utc = Self::from_epoch_ms(self.to_epoch_ms(tz_offset_min), 0, false);
+        let year = if (0..=9999).contains(&utc.year) {
+            format!("{:04}", utc.year)
+        } else {
+            format!("{:+07}", utc.year)
+        };
         format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-            utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second, utc.ms
+            "{year}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+            utc.month, utc.day, utc.hour, utc.minute, utc.second, utc.ms
         )
     }
 }
@@ -151,7 +159,7 @@ pub fn parse_date_value(v: &Value, tz_offset_min: i32) -> FResult<LocalDateTime>
         Value::DateRange { start, .. } => start.as_str(),
         Value::Str(s) => s.as_str(),
         Value::Number(n) => {
-            if !n.is_finite() {
+            if !n.is_finite() || n.abs() > MAX_DATE_MS as f64 {
                 return Err(FormulaError::runtime("日期无效"));
             }
             return Ok(LocalDateTime::from_epoch_ms(*n as i64, tz_offset_min, false));
@@ -162,15 +170,13 @@ pub fn parse_date_value(v: &Value, tz_offset_min: i32) -> FResult<LocalDateTime>
 }
 
 pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
-    let s = raw.trim();
+    let s = raw.trim_matches(is_js_whitespace);
     if s.len() < 8 {
         return Err(FormulaError::runtime("日期无效"));
     }
-    let sep_pos = s.find(['T', ' ']);
-    let (date_part, time_part_opt) = match sep_pos {
-        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
-        None => (s, None),
-    };
+    let (date_part, time_part_opt) = s
+        .split_once(|c| c == 'T' || is_js_whitespace(c))
+        .map_or((s, None), |(date, time)| (date, Some(time)));
     let db = date_part.as_bytes();
     if db.len() < 8 || (db[4] != b'-' && db[4] != b'/') {
         return Err(FormulaError::runtime("日期无效"));
@@ -216,18 +222,15 @@ pub fn parse_date_str(raw: &str, tz_offset_min: i32) -> FResult<LocalDateTime> {
         let tz_str = &time_part[pos..];
         let sign = if tz_str.starts_with('-') { -1 } else { 1 };
         let digits = &tz_str[1..];
-        let (th, tm) = if digits.len() == 5 && digits.as_bytes()[2] == b':' {
-            (
-                digits[0..2].parse::<i32>().map_err(|_| FormulaError::runtime("日期无效"))?,
-                digits[3..5].parse::<i32>().map_err(|_| FormulaError::runtime("日期无效"))?,
-            )
-        } else if digits.len() == 4 {
-            (
-                digits[0..2].parse::<i32>().map_err(|_| FormulaError::runtime("日期无效"))?,
-                digits[2..4].parse::<i32>().map_err(|_| FormulaError::runtime("日期无效"))?,
-            )
-        } else {
-            return Err(FormulaError::runtime("日期无效"));
+        let pair = |a: u8, b: u8| -> FResult<i32> {
+            if !a.is_ascii_digit() || !b.is_ascii_digit() {
+                return Err(FormulaError::runtime("日期无效"));
+            }
+            Ok(i32::from(a - b'0') * 10 + i32::from(b - b'0'))
+        };
+        let (th, tm) = match *digits.as_bytes() {
+            [a, b, c, d] | [a, b, b':', c, d] => (pair(a, b)?, pair(c, d)?),
+            _ => return Err(FormulaError::runtime("日期无效")),
         };
         if !(0..=23).contains(&th) || !(0..=59).contains(&tm) {
             return Err(FormulaError::runtime("日期无效"));

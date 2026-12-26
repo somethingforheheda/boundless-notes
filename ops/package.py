@@ -27,7 +27,7 @@ assets/shot-workspace.png assets/shot-charts.png assets/shot-slash-chart.png
 assets/shot-settings.png assets/shot-ai.png assets/shot-mcp.png
 """.split()
 TESTS = """
-ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py rust_core_check.py
+ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py rust_core_check.py formula_parity_check.mjs
 cells.test.ts cells.test.js client.test.ts client.test.js formula-engine.test.ts formula-engine.test.js formulas.test.ts formulas.test.js
 interaction.test.ts interaction.test.js large_upload.py migration.test.ts migration.test.js model.test.ts model.test.js
 motion.test.ts motion.test.js panels.test.ts panels.test.js picker.test.ts picker.test.js query-engine.test.ts query-engine.test.js
@@ -65,11 +65,11 @@ access.ts app.ts archive.ts blocks.ts cells.ts database.ts db-formula.d.ts db-in
 """.split()
 RUST_CORE = """
 Cargo.toml Cargo.lock
-boundless-formula/Cargo.toml
+boundless-formula/Cargo.toml boundless-formula/examples/diff_eval.rs
 boundless-formula/src/lib.rs boundless-formula/src/builtins.rs boundless-formula/src/bytecode.rs
 boundless-formula/src/date.rs boundless-formula/src/eval.rs boundless-formula/src/graph.rs
 boundless-formula/src/lexer.rs boundless-formula/src/parser.rs boundless-formula/src/value.rs
-boundless-core/Cargo.toml
+boundless-core/Cargo.toml boundless-core/tests/merge_regression.rs
 boundless-core/src/lib.rs boundless-core/src/main.rs boundless-core/src/server.rs
 boundless-core/src/store.rs boundless-core/src/access.rs
 boundless-core/src/tools.rs boundless-core/src/ai_boundary.rs
