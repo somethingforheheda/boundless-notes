@@ -331,3 +331,26 @@ def test_iter7_workspace_create_isolates_prefs_password_revokes_child_sessions_a
     filtered = visible_layout(FakeScope(), orig)
     assert "page:secret123" in orig["tabs"][0]["shortcuts"]
     assert "page:secret123" not in filtered["tabs"][0]["shortcuts"]
+
+
+def test_independent_invites_with_same_name_are_distinct(server):
+    from conftest import PW, add, connect, post
+
+    app, owner, _ = server
+    primary = add(app, owner, "alex")
+    wid = post(owner, "workspace-create", name="Other")["id"]
+    prefix = "/w/" + wid
+    code = post(owner, "invite", path=prefix, kind="member")["code"]
+    second = connect(app)
+    post(second, "join", path=prefix, username="alex", name="Alex Two", password="other-fixture-12", invite=code)
+    one = post(primary, "me")
+    two = post(second, "me", path=prefix)
+    assert one["user"]["id"] != two["user"]["id"]
+    assert [w["id"] for w in one["workspaces"]] == [""]
+    assert [w["id"] for w in two["workspaces"]] == [wid]
+    post(primary, "sync", 401, path=prefix)
+    post(primary, "profile", name="Updated")
+    post(primary, "password", old=PW, password="new-primary-fixture")
+    assert post(second, "me", path=prefix)["user"]["name"] == "Alex Two"
+    post(connect(app), "login", path=prefix, username="alex", password="other-fixture-12")
+    post(connect(app), "login", 401, path=prefix, username="alex", password="new-primary-fixture")

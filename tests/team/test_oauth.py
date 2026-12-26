@@ -293,6 +293,7 @@ def test_mcp_needs_access_token_and_limits_granted_tools(server):
 @pytest.mark.parametrize("desktop", [False, True], ids=["cli", "desktop"])
 def test_codex_mcp_login(tmp_path, desktop):
     """Drive a real CLI with no browser and no persistence outside pytest's scratch directory."""
+    from contextlib import ExitStack
     import json
     import re
     import select
@@ -311,95 +312,103 @@ def test_codex_mcp_login(tmp_path, desktop):
 
     codex = shutil.which("codex")
     assert codex is not None, "Codex CLI required for this opt-in test"
-    with tempfile.TemporaryDirectory(dir=tmp_path) as scratch, socket.socket() as sock:
+    with tempfile.TemporaryDirectory(dir=tmp_path) as scratch, socket.socket() as sock, ExitStack() as stack:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
         site = Site(Path(scratch) / "workspace", origin=origin, lab=True)
-        app = app_for(site)
-        server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, log_level="error")
-        )
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        thread.start()
-        try:
+        if binary := os.environ.get("BOUNDLESS_TEAM_BIN"):
+            from lab.team_process import running
+
+            sock.close()
+            stack.enter_context(running(site.root, port, binary=binary))
+        else:
+            app = app_for(site)
+            server = uvicorn.Server(
+                uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, log_level="error")
+            )
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+            thread.start()
+
+            def stop():
+                server.should_exit = True
+                thread.join(timeout=5)
+
+            stack.callback(stop)
             for _ in range(100):
                 if server.started:
                     break
                 time.sleep(0.05)
             assert server.started
-            config = Path(scratch) / "client"
-            config.mkdir()
-            (config / "config.toml").write_text(
-                'mcp_oauth_credentials_store = "file"\ncli_auth_credentials_store = "file"\n'
-                f'[analytics]\nenabled = false\n[mcp_servers.boundless]\nurl = "{origin}/mcp"\n'
-            )
-            env = {
-                "HOME": scratch,
-                "CODEX_HOME": str(config),
-                "PATH": os.environ["PATH"],
-                "TMPDIR": scratch,
-                "NO_PROXY": "127.0.0.1,localhost",
-                "HTTPS_PROXY": "http://127.0.0.1:1",
-                "HTTP_PROXY": "http://127.0.0.1:1",
-            }
-            cli = [codex] + (["--enable", "secret_auth_storage"] if desktop else [])
+        config = Path(scratch) / "client"
+        config.mkdir()
+        (config / "config.toml").write_text(
+            'mcp_oauth_credentials_store = "file"\ncli_auth_credentials_store = "file"\n'
+            f'[analytics]\nenabled = false\n[mcp_servers.boundless]\nurl = "{origin}/mcp"\n'
+        )
+        env = {
+            "HOME": scratch,
+            "CODEX_HOME": str(config),
+            "PATH": os.environ["PATH"],
+            "TMPDIR": scratch,
+            "NO_PROXY": "127.0.0.1,localhost",
+            "HTTPS_PROXY": "http://127.0.0.1:1",
+            "HTTP_PROXY": "http://127.0.0.1:1",
+        }
+        cli = [codex] + (["--enable", "secret_auth_storage"] if desktop else [])
 
-            def auth_status():
-                listing = subprocess.check_output(
-                    [*cli, "mcp", "list", "--json"], cwd=scratch, env=env, timeout=15
+        def auth_status():
+            listing = subprocess.check_output(
+                [*cli, "mcp", "list", "--json"], cwd=scratch, env=env, timeout=15
+            )
+            return next(x["auth_status"] for x in json.loads(listing) if x["name"] == "boundless")
+
+        assert auth_status() == "not_logged_in"
+        proc = subprocess.Popen(
+            [*cli, "mcp", "login", "boundless", "--no-browser"],
+            cwd=scratch,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            buf = b""
+            limit = time.monotonic() + 20
+            url = None
+            while time.monotonic() < limit:
+                if not select.select([proc.stdout], [], [], 0.25)[0]:
+                    continue
+                chunk = os.read(proc.stdout.fileno(), 32768)
+                if not chunk:
+                    break
+                buf += chunk
+                match = re.search(
+                    re.escape(origin) + r"/oauth/authorize\?[^\s]+\s", buf.decode(errors="replace")
                 )
-                return next(x["auth_status"] for x in json.loads(listing) if x["name"] == "boundless")
-
-            assert auth_status() == "not_logged_in"
-            proc = subprocess.Popen(
-                [*cli, "mcp", "login", "boundless", "--no-browser"],
-                cwd=scratch,
-                env=env,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-            try:
-                buf = b""
-                limit = time.monotonic() + 20
-                url = None
-                while time.monotonic() < limit:
-                    if not select.select([proc.stdout], [], [], 0.25)[0]:
-                        continue
-                    chunk = os.read(proc.stdout.fileno(), 32768)
-                    if not chunk:
-                        break
-                    buf += chunk
-                    match = re.search(
-                        re.escape(origin) + r"/oauth/authorize\?[^\s]+\s", buf.decode(errors="replace")
-                    )
-                    if match:
-                        url = match[0].strip()
-                        break
-                assert url, "Codex didn't discover the local OAuth server"
-                with httpx.Client(
-                    base_url=origin, trust_env=False, headers={"X-Boundless": "1", "Origin": origin}
-                ) as c:
-                    post(c, "setup", username="example", password=PW)
-                    r = c.get(url)
-                    assert r.status_code == 303
-                    key = r.headers["location"].split("oauth=")[1]
-                    redirect = post(
-                        c, "oauth-decide", id=key, allow=True, grant={"all": True, "rights": ["read"]}
-                    )["redirect"]
-                    assert urlsplit(redirect).hostname in ("127.0.0.1", "localhost", "::1")
-                    proc.communicate((redirect + "\n").encode(), timeout=15)
-                    assert proc.returncode == 0
-                assert (config / ".credentials.json").is_file()
-                # Fresh clients must find the original login without another authorization.
-                assert auth_status() == auth_status() == "o_auth"
-                with site.db() as db:
-                    assert db.execute("SELECT count(*) FROM oauth_tokens WHERE used=0").fetchone()[0] == 1
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=5)
+                if match:
+                    url = match[0].strip()
+                    break
+            assert url, "Codex didn't discover the local OAuth server"
+            with httpx.Client(
+                base_url=origin, trust_env=False, headers={"X-Boundless": "1", "Origin": origin}
+            ) as c:
+                post(c, "setup", username="example", password=PW)
+                r = c.get(url)
+                assert r.status_code == 303
+                key = r.headers["location"].split("oauth=")[1]
+                redirect = post(
+                    c, "oauth-decide", id=key, allow=True, grant={"all": True, "rights": ["read"]}
+                )["redirect"]
+                assert urlsplit(redirect).hostname in ("127.0.0.1", "localhost", "::1")
+                proc.communicate((redirect + "\n").encode(), timeout=15)
+                assert proc.returncode == 0
+            assert (config / ".credentials.json").is_file()
+            # Fresh clients must find the original login without another authorization.
+            assert auth_status() == auth_status() == "o_auth"
+            with site.db() as db:
+                assert db.execute("SELECT count(*) FROM oauth_tokens WHERE used=0").fetchone()[0] == 1
         finally:
-            server.should_exit = True
-            thread.join(timeout=5)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)

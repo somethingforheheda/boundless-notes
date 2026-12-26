@@ -20,6 +20,10 @@ class TestRelease(unittest.TestCase):
         required={
             'rust/Cargo.toml', 'rust/Cargo.lock',
             'rust/boundless-core/tests/merge_regression.rs',
+            'rust/boundless-team/Cargo.toml', 'rust/boundless-team/src/main.rs',
+            'rust/boundless-team/src/schema.sql', 'rust/boundless-team/src/tools.json',
+            'team/worker.py', 'tests/rust_team_compat.py', 'tests/rust_team_check.py',
+            'tests/team/rust_wire.py', 'lab/team_process.py', 'docs/rust-team.md',
             'rust/boundless-formula/examples/diff_eval.rs',
             'tests/formula_parity_check.mjs', 'tests/rust_core_check.py',
         }

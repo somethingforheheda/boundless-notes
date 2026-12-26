@@ -1,4 +1,4 @@
-// Two independent browsers, real loopback ASGI, WebSocket sync and a disposable SQLite store.
+// Two independent browsers, real loopback HTTP, WebSocket sync and a disposable SQLite store.
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import net from 'node:net'
@@ -41,6 +41,7 @@ try {
         data: { action, ...data },
       })
       assert.equal(response.status(), 200, action + ' ' + response.status())
+      if (process.env.BOUNDLESS_TEAM_BIN) assert.equal(response.headers()['x-boundless-engine'], 'rust')
       return response.json()
     }
     await post('login', { username, password: 'boundless-sample' })
@@ -60,15 +61,20 @@ try {
         })
       })
       await page.goto(origin + '/#/desk')
-      await page.getByText('设置与成员', { exact: true }).first().click()
-      await page.locator('.bl-tabs').getByText('MCP', { exact: true }).click()
-      const panel = page.locator('.bl-tab-content')
+      await page.locator('#scroll .block').first().waitFor({ state: 'attached' })
+      await page.keyboard.press('Control+,')
+      await page.locator('.bl-settings-nav').getByText('MCP 与连接', { exact: true }).click()
+      const panel = page.locator('.bl-settings-inner')
       const setup = panel.locator('.mc-setup')
       await setup.waitFor()
       assert.equal(await setup.locator('[aria-pressed=true]').innerText(), '桌面端')
       assert.ok(!(await panel.innerText()).includes('/mcp'))
       assert.equal(await panel.locator('input[readonly]').count(), 0)
-      for (const [width, mode] of [[1440, 'desktop'], [375, 'cli'], [375, 'desktop']]) {
+      for (const [width, mode] of [
+        [1440, 'desktop'],
+        [375, 'cli'],
+        [375, 'desktop'],
+      ]) {
         await page.setViewportSize({ width, height: 800 })
         await setup.locator('[data-mode=' + mode + ']').click()
         await page.evaluate(() => {
@@ -163,19 +169,22 @@ try {
   async function hit(page, locator, touch = false) {
     const box = await locator.boundingBox()
     assert.ok(box)
-    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2
     if (touch) await page.touchscreen.tap(x, y)
     else await page.mouse.click(x, y)
   }
   for (const touch of [false, true]) {
-    const { page: desk } = await open('sample', touch
-      ? { hasTouch: true, isMobile: true, viewport: { width: 430, height: 900 } } : {})
+    const { page: desk } = await open(
+      'sample',
+      touch ? { hasTouch: true, isMobile: true, viewport: { width: 430, height: 900 } } : {},
+    )
     try {
       await desk.goto(origin + '/#/desk')
       const date = desk.locator('.record-list [data-tip="计划日期"]').first()
       const row = desk.locator('.record-list .card-name').nth(1)
       const menu = desk.locator('#bar [aria-label="更多操作"]')
-      const act = (el) => touch ? el.tap() : el.click()
+      const act = (el) => (touch ? el.tap() : el.click())
       await date.waitFor()
       await act(date)
       await desk.locator('#pop .date-pop').waitFor()
@@ -202,9 +211,11 @@ try {
         const entries = desk.locator('#scroll .record-list')
         assert.equal(await entries.first().locator('.row-tools').isVisible(), false)
         const cdp = await desk.context().newCDPSession(desk)
-        const hold = (type: any, point?: any) => cdp.send('Input.dispatchTouchEvent', {
-          type, touchPoints: point ? [point] : [],
-        })
+        const hold = (type: any, point?: any) =>
+          cdp.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: point ? [point] : [],
+          })
         const start = await entries.first().locator('.card-name').boundingBox()
         const end = await entries.nth(1).boundingBox()
         const x = start.x + 12
@@ -214,7 +225,10 @@ try {
         await hold('touchMove', { x, y: end.y + end.height - 7 })
         await desk.locator('.record-list.drop-after').waitFor()
         await hold('touchEnd')
-        await desk.waitForFunction((id) => (document.querySelectorAll('.record-list')[1] as any)?.dataset.row === id, id)
+        await desk.waitForFunction(
+          (id) => (document.querySelectorAll('.record-list')[1] as any)?.dataset.row === id,
+          id,
+        )
         assert.equal(await desk.locator('#peek>*').count(), 0)
         console.log('PASS touch hold to reorder list with no visible handle')
       }
@@ -234,9 +248,13 @@ try {
     await list.first().waitFor()
     const [first, second, third] = await ids()
     await desk.locator('.database .db-title').first().hover()
-    await desk.waitForFunction(() => getComputedStyle(document.querySelector('.b-database > .block-handle')).opacity === '1')
+    await desk.waitForFunction(
+      () => getComputedStyle(document.querySelector('.b-database > .block-handle')).opacity === '1',
+    )
     await list.nth(1).locator('.card-name').hover()
-    await desk.waitForFunction(() => getComputedStyle(document.querySelector('.b-database > .block-handle')).opacity === '0')
+    await desk.waitForFunction(
+      () => getComputedStyle(document.querySelector('.b-database > .block-handle')).opacity === '0',
+    )
     assert.ok(await handle.count())
     const tools = list.nth(1).locator('.row-tools')
     await tools.locator('.row-grip').hover()
@@ -260,14 +278,17 @@ try {
       await list.nth(from).hover()
       const grip = list.nth(from).locator('.row-grip')
       await grip.hover()
-      const g = await grip.boundingBox(), t = await list.nth(to).boundingBox()
+      const g = await grip.boundingBox(),
+        t = await list.nth(to).boundingBox()
       const x = g.x + g.width / 2
       const y = t.y + t.height * (after ? 0.75 : 0.25)
       await desk.mouse.down()
       await desk.mouse.move(x, y, { steps: 12 })
       await desk.mouse.move(x, y)
       await desk.waitForSelector('.record-list.' + (after ? 'drop-after' : 'drop-before'))
-      const saved = desk.waitForResponse((r) => r.url() === origin + '/api/team' && r.request().postDataJSON()?.action === 'commit')
+      const saved = desk.waitForResponse(
+        (r) => r.url() === origin + '/api/team' && r.request().postDataJSON()?.action === 'commit',
+      )
       await desk.mouse.up()
       assert.equal((await saved).status(), 200)
       await desk.reload()
@@ -281,7 +302,10 @@ try {
     await list.first().locator('.row-insert').click()
     await desk.locator('#peek .page-title').waitFor()
     assert.equal((await ids()).length, 4)
-    assert.deepEqual((await ids()).filter((_, i) => i !== 1), [first, second, third])
+    assert.deepEqual(
+      (await ids()).filter((_, i) => i !== 1),
+      [first, second, third],
+    )
     console.log('PASS list controls, gutter drag both directions, reload, insert below')
   } finally {
     await desk.context().close()
@@ -294,9 +318,8 @@ try {
   rows.splice(119, 0, 'Untitled,,,未开始')
   const csv = ['任务,数量,单价,状态', ...rows].join('\n')
   await page.locator('#bar [aria-label="更多操作"]').click()
-  await page.locator('#pop .submenu-trigger').filter({ hasText: /^更多$/ }).hover()
   await page
-    .locator('#pop .submenu-pop .item')
+    .locator('#pop .page-menu-actions .item')
     .filter({ hasText: /^导入$/ })
     .click()
   const choosing = page.waitForEvent('filechooser')
@@ -323,7 +346,7 @@ try {
     .locator('#pop .submenu-pop .item')
     .filter({ hasText: /^求和$/ })
     .click()
-  const total = '.db-vfooter .calc-cell.set .agg-value'
+  const total = '.db-vfooter .calc-cell[data-col-idx="1"] .agg-value'
   await waitText(page, total, '7260')
   async function checkBounds(bottom = false) {
     const bounds = await page.evaluate(() => {
@@ -334,7 +357,7 @@ try {
       return {
         gap: rect('#scroll').right - grid.right,
         hidden: foot.bottom - innerHeight,
-        left: rect('.calc-cell.set').left - rect('.head-cell[data-col-idx="1"]').left,
+        left: rect('.calc-cell[data-col-idx="1"]').left - rect('.head-cell[data-col-idx="1"]').left,
         last: last?.getBoundingClientRect().bottom,
         top: foot.top,
         outer: document.querySelector('#scroll').scrollTop,
@@ -544,6 +567,7 @@ try {
   const pick = async (label) => {
     await group.hover()
     await group.locator('.grip').click()
+    if (label.test('选择内容块')) await page.locator('#pop .block-menu input').fill('选择内容块')
     await page.locator('#pop .item').filter({ hasText: label }).click()
   }
   const saved = async (action) => {
@@ -569,7 +593,7 @@ try {
     await waitText(page, '#scroll .blocks', 'next sibling')
     assert.doesNotMatch(await current.innerText(), /hidden grandchild/)
   }
-  await pick(/^删除$/)
+  await pick(/^删除区块$/)
   await remove()
   const undone = await saved(() => page.keyboard.press('Control+z'))
   assert.deepEqual(undone.pages.desk.blocks, hub.blocks)
@@ -609,7 +633,7 @@ try {
   const after = await saved(() =>
     page
       .locator('#pop .item')
-      .filter({ hasText: /^删除$/ })
+      .filter({ hasText: /^删除区块$/ })
       .click(),
   )
   assert.deepEqual(after.pages.desk.blocks, [tail])

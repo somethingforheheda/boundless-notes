@@ -25,19 +25,12 @@ def _workspace_meta(db):
     return name, icon, int(members)
 
 
-def _find_user_row(db, uid_val, username_val=""):
-    row = db.execute(
+def _find_user_row(db, uid_val):
+    # A username alone does not prove cross-workspace identity.
+    return db.execute(
         "SELECT * FROM users WHERE id=? AND disabled=0 AND kind!='anonymous'",
         (uid_val,),
     ).fetchone()
-    if row:
-        return row
-    if username_val:
-        return db.execute(
-            "SELECT * FROM users WHERE username=? AND username!='' AND disabled=0 AND kind!='anonymous'",
-            (username_val,),
-        ).fetchone()
-    return None
 
 
 class WorkspaceManager:
@@ -115,17 +108,11 @@ class WorkspaceManager:
     def list_for(self, site: Site, u: Actor, db=None) -> list[dict]:
         if u.public:
             return []
-        if db is not None:
-            cur_row = db.execute("SELECT username FROM users WHERE id=?", (u.id,)).fetchone()
-        else:
-            with site.db() as rdb:
-                cur_row = rdb.execute("SELECT username FROM users WHERE id=?", (u.id,)).fetchone()
-        uname = cur_row["username"] if cur_row else ""
         items: list[dict] = []
         current_wid = site.workspace_id
 
         def read_primary(pdb):
-            p_user = _find_user_row(pdb, u.id, uname)
+            p_user = _find_user_row(pdb, u.id)
             if p_user:
                 pname, picon, pmembers = _workspace_meta(pdb)
                 items.append(
@@ -153,7 +140,7 @@ class WorkspaceManager:
         for row in rows:
             wid = row["id"]
             if wid == current_wid and db is not None:
-                c_user = _find_user_row(db, u.id, uname)
+                c_user = _find_user_row(db, u.id)
                 if not c_user:
                     continue
                 cname, cicon, cmembers = _workspace_meta(db)
@@ -163,7 +150,7 @@ class WorkspaceManager:
                 except Problem:
                     continue
                 with child.db() as cdb:
-                    c_user = _find_user_row(cdb, u.id, uname)
+                    c_user = _find_user_row(cdb, u.id)
                     if not c_user:
                         continue
                     cname, cicon, cmembers = _workspace_meta(cdb)
@@ -285,10 +272,9 @@ class WorkspaceManager:
     ):
         if u.public:
             return
-        src_row = source_db.execute("SELECT username, prefs FROM users WHERE id=?", (u.id,)).fetchone()
+        src_row = source_db.execute("SELECT prefs FROM users WHERE id=?", (u.id,)).fetchone()
         if not src_row:
             return
-        uname = src_row["username"] or ""
         src_prefs = load(src_row["prefs"]) if src_row["prefs"] else {}
         src_portrait = src_prefs.get("portrait", "") if portrait_sync else None
         src_photo = None
@@ -318,7 +304,7 @@ class WorkspaceManager:
         synced: list[tuple[Site, str]] = []
         for target in targets:
             with target.db(True) as tdb:
-                t_user = _find_user_row(tdb, u.id, uname)
+                t_user = _find_user_row(tdb, u.id)
                 if not t_user:
                     continue
                 tid = t_user["id"]

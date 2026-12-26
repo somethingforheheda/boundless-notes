@@ -21,7 +21,7 @@
 
 **Boundless** brings documents, databases, and live collaboration into one self-hosted workspace. You control the storage for your notes and attachments. When you use an external AI provider, Boundless sends the selected content to that provider.
 
-Choose **Team Edition (Python)** for collaboration, built-in AI, and remote MCP. For personal use, start the Python server or [try the Rust core](#rust-core). All editions share the TypeScript editor.
+Choose **Team Edition** with the [Rust server](docs/rust-team.md) or the Python server for collaboration, built-in AI, and remote MCP. For personal use, start the Python server or [try the Rust core](#rust-core). All editions share the TypeScript editor.
 
 ## 45-Second Product Demo
 
@@ -103,7 +103,7 @@ Every database record is a full page. Share one data source seamlessly across **
 | **Single-User Private** | Personal self-hosted notebook & local stdio MCP | Server `data/` dir (SQLite + typed media folders) | Zero frontend build, Python 3.9+ only, SSH tunnel or optional HTTPS password login, 24 local MCP & CLI tools |
 | **Standalone HTML** | Instant offline trials or static hosting | Browser IndexedDB (portable `.ink` backups) | Single self-contained `dist/boundless.html` with no backend required |
 
-The single-user edition has two backends. The default Python backend includes the local CLI and stdio MCP. The [experimental Rust backend](#rust-core) supports streaming attachments, formula evaluation, and online backups. Team Edition keeps its existing deployment process.
+The single-user edition has two backends. The default Python backend includes the local CLI and stdio MCP. The [experimental Rust backend](#rust-core) supports streaming attachments, formula evaluation, and online backups. The Rust and Python team servers share the same team data format.
 
 ---
 

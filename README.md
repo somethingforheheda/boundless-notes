@@ -21,7 +21,7 @@
 
 **无界笔记（Boundless）** 把文档、多维表格和实时协作放在同一个自托管工作区里。笔记和附件由你保管。使用外部 AI 时，所选内容会发送给你配置的模型服务。
 
-多人协作、内置 AI 和远程 MCP 请选 **Python 团队版**。个人使用可以直接启动 Python 单人版，也可以[试用 Rust 内核](#rust-core)。各版本共用 TypeScript 编辑器。
+多人协作、内置 AI 和远程 MCP 请选**团队版**，可用 [Rust 服务](docs/rust-team.md)或 Python 服务。个人使用可以直接启动 Python 单人版，也可以[试用 Rust 内核](#rust-core)。各版本共用 TypeScript 编辑器。
 
 ## 45 秒产品演示
 
@@ -103,7 +103,7 @@
 | **单人私有版（Private）** | 个人跨电脑自托管、本机 CLI 与 stdio MCP | 服务器 `data/` 目录（SQLite + 分类型附件目录） | 零前端构建、仅需 Python 3.9+、SSH 隧道或可选 HTTPS 单人密码、24 个本地 MCP 工具 |
 | **单文件网页版（Standalone）** | 离线试用、纯静态网站托管 | 当前浏览器 IndexedDB（`.ink` 备份迁移） | 单个自包含 `dist/boundless.html`，无需后端服务器 |
 
-单人私有版现在有两种后端。默认的 Python 后端提供本地 CLI 和 stdio MCP。[实验性的 Rust 后端](#rust-core)可独立运行，支持流式附件传输、公式计算和在线备份。团队版部署流程保持不变。
+单人私有版现在有两种后端。默认的 Python 后端提供本地 CLI 和 stdio MCP。[实验性的 Rust 后端](#rust-core)可独立运行，支持流式附件传输、公式计算和在线备份。团队版的 Rust 服务和 Python 服务沿用同一套团队数据格式。
 
 ---
 

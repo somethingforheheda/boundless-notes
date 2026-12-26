@@ -4,7 +4,7 @@
 
 > **架构定位与未覆盖范围声明**：
 > - 浏览器端继续保留纯 TypeScript 引擎（见 [database-v3.md](database-v3.md)），**不引入浏览器 WASM**，离线单 HTML（`boundless.html`）不受影响。
-> - **线上团队版暂缓迁移 Rust**（现有团队版 `team/workspace.py` 已采用按页/按库分表写入，实测万页单人写 P50 `5.6 ms`、4 人并发写 P50 `18.9 ms`，当前优先做首屏同步与前端渲染延迟定位，而非整套重写）。
+> - 团队版使用独立的 [Rust 团队服务](rust-team.md)，保留 Python 团队版兼容路径。个人版和团队版的数据目录分开。
 > - **个人单用户版无多账号权限系统（RBAC）**：当前个人版仅将 AI 提案身份绑定到服务端验证的本机回环上下文（`local-owner`）或反代登录会话（`web-owner:<session>`），`scope_page_ids` 仅代表所有者选定的目标页面范围；**多账号服务端撤权、只读角色与跨账号审批属于团队版接入前置条件，目前个人版 HTTP 服务未覆盖**（仅在代码层提供 `ScopeAuthorizer` 服务端钩子及对应单元测试）。
 
 ## 目录结构
@@ -103,4 +103,4 @@ Rust 测试覆盖失败回滚、并发写入、区块合并、提案回收和服
 
 ## 回退说明
 
-- 本实现为个人版可选实验模块，不替换线上团队版 Python 服务；已实测个人版 `notebook.sqlite3` 版本历史、附件目录与 `web-access.sqlite3` 密码库可与 `python3 server.py private --data ...` 双向读写并独立恢复（不含团队版多账号与协同数据）。
+- 本实现为个人版可选实验模块，团队版由独立的 `boundless-team` 提供；已实测个人版 `notebook.sqlite3` 版本历史、附件目录与 `web-access.sqlite3` 密码库可与 `python3 server.py private --data ...` 双向读写并独立恢复（不含团队版多账号与协同数据）。

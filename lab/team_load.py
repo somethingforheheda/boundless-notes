@@ -1,4 +1,4 @@
-"""Loopback integration benchmark. Runs an isolated, disposable ASGI service.
+"""Loopback integration benchmark. Runs an isolated, disposable Python or Rust service.
 Usage: python lab/team_load.py --clients 10 --pages 1000 --rounds 12
 """
 
@@ -10,13 +10,13 @@ import math
 import socket
 import sys
 import tempfile
-import threading
+import os
 import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 
 import httpx
-import uvicorn
+
 from websockets.asyncio.client import connect
 
 root = Path(__file__).resolve().parents[1]
@@ -24,7 +24,8 @@ sys.path.insert(0, str(root))
 from notebook_api import make_block, make_page
 from team.access import issue
 from team.core import Site, event, now, uid
-from team.http import app_for, cookie
+from team.http import cookie
+from lab.team_process import running
 from team.workspace import save_record
 
 
@@ -55,27 +56,9 @@ def summary(t):
     return dict(count=len(t), p50=time_for(0.5), p95=time_for(0.95), max=time_for(1))
 
 
-async def run(site, n, page_count, rounds):
+async def run(site, n, page_count, rounds, binary):
     ids, tokens, pid = populate(site, n, page_count)
-    host, port = site.origin.split("//")[1].split(":")
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app_for(site),
-            host=host,
-            port=int(port),
-            access_log=False,
-            proxy_headers=False,
-            log_level="error",
-            ws_max_size=4096,
-        )
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    for _ in range(100):
-        if server.started:
-            break
-        await asyncio.sleep(0.02)
-    assert server.started
+    port = site.origin.rsplit(":", 1)[1]
     clients = []
     channels = []
     ack = []
@@ -87,7 +70,7 @@ async def run(site, n, page_count, rounds):
         assert resp.is_success, (resp.status_code, resp.text[:150])
         return resp.json(), len(resp.content)
 
-    try:
+    with running(site.root, port, binary=binary) as process:
         async with AsyncExitStack() as stack:
             for user, token in zip(ids, tokens):
                 key = cookie(site, "")
@@ -109,7 +92,13 @@ async def run(site, n, page_count, rounds):
                 )
                 channels.append(ws)
                 await ws.send(json.dumps(dict(user=user, page=pid)))
-            state, size = await post(0, action="sync")
+            started = time.perf_counter()
+            first = await clients[0].post("/api/team", json={"action": "sync"})
+            first.raise_for_status()
+            initial_ms = round((time.perf_counter() - started)*1000, 2)
+            if binary:
+                assert first.headers["x-boundless-engine"] == "rust"
+            state, size = first.json(), len(first.content)
             assert len(state["doc"]["pages"]) == page_count
             for j in range(rounds):
                 begin = time.perf_counter()
@@ -151,9 +140,18 @@ async def run(site, n, page_count, rounds):
                 state = result[-1]
                 if j == 0:
                     print("first round", summary(ack), summary(distribution), flush=True)
+            peak = None
+            stats = Path(f"/proc/{process.pid}/status")
+            if stats.is_file():
+                for line in stats.read_text().splitlines():
+                    if line.startswith("VmHWM:"):
+                        peak = int(line.split()[1])
             print(
                 json.dumps(
                     dict(
+                        backend="rust" if binary else "python",
+                        initial_sync_ms=initial_ms,
+                        server_peak_rss_kib=peak,
                         clients=n,
                         pages=page_count,
                         concurrent_writes=n * rounds,
@@ -166,10 +164,6 @@ async def run(site, n, page_count, rounds):
                 ),
                 flush=True,
             )
-    finally:
-        server.should_exit = True
-        await asyncio.to_thread(thread.join, 7)
-        assert not thread.is_alive()
 
 
 def main():
@@ -177,13 +171,14 @@ def main():
     ap.add_argument("--clients", type=int, default=10)
     ap.add_argument("--pages", type=int, default=1000)
     ap.add_argument("--rounds", type=int, default=12)
+    ap.add_argument("--rust", default=os.environ.get("BOUNDLESS_TEAM_BIN"), help="Native binary")
     args = ap.parse_args()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     with tempfile.TemporaryDirectory(prefix="team-load-") as folder:
         site = Site(Path(folder), origin="http://127.0.0.1:" + str(port), lab=True)
-        asyncio.run(run(site, args.clients, args.pages, args.rounds))
+        asyncio.run(run(site, args.clients, args.pages, args.rounds, args.rust))
 
 
 if __name__ == "__main__":

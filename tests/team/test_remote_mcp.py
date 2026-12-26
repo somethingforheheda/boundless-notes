@@ -48,7 +48,7 @@ class Remote:
     def names(self):
         return {tool["name"] for tool in self.request("tools/list")["result"]["tools"]}
 
-    def tool(self, name, failed=False, **arguments):
+    def tool(self, name, /, failed=False, **arguments):
         reply = self.request("tools/call", {"name": name, "arguments": arguments})
         assert "result" in reply, reply.get("error")
         result = reply["result"]

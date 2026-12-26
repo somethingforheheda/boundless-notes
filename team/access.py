@@ -104,16 +104,12 @@ def identify(db, token, link="", service=False):
     return Actor(row["id"], row["name"], row["kind"], sid, row["share"], portrait)
 
 
-def identify_federated(db, primary_actor, primary_username=""):
+def identify_federated(db, primary_actor):
+    # Invitations in other workspaces can create unrelated accounts with the same name.
     row = db.execute(
         "SELECT id,name,kind,prefs FROM users WHERE id=? AND disabled=0 AND kind!='anonymous'",
         (primary_actor.id,),
     ).fetchone()
-    if not row and primary_username:
-        row = db.execute(
-            "SELECT id,name,kind,prefs FROM users WHERE username=? AND username!='' AND disabled=0 AND kind!='anonymous'",
-            (primary_username,),
-        ).fetchone()
     need(row, "请先登录此工作空间", 401)
     portrait = load(row["prefs"]).get("portrait", "")
     return Actor(row["id"], row["name"], row["kind"], primary_actor.sid, "", portrait)

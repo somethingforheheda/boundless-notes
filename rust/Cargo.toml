@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "boundless-formula",
     "boundless-core",
+    "boundless-team",
 ]
 
 [profile.release]

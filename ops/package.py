@@ -21,13 +21,13 @@ navigation.js panels.js picker.js properties.js recents.js rich.js seed.js simpl
 templates.js transfer.js ui.js uploads.js view-filters.js views.js
 """.split()
 DOCS = """
-agents.md remote-mcp.md database-v3.md rust-core.md deploy.md guide.md migrate.md openapi.json
+agents.md remote-mcp.md database-v3.md rust-core.md rust-team.md deploy.md guide.md migrate.md openapi.json
 assets/boundless-demo.mp4 assets/demo-preview.gif assets/demo-poster.png
 assets/shot-workspace.png assets/shot-charts.png assets/shot-slash-chart.png
 assets/shot-settings.png assets/shot-ai.png assets/shot-mcp.png
 """.split()
 TESTS = """
-ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py rust_core_check.py formula_parity_check.mjs
+ambient.d.ts browser-e2e-v3.ts browser-team-v3.ts browser-storage.ts browser-storage.js browser-uploads.ts browser-uploads.js browser-motion.ts browser-motion.js browser_check.py rust_core_check.py rust_team_check.py rust_team_compat.py formula_parity_check.mjs
 cells.test.ts cells.test.js client.test.ts client.test.js formula-engine.test.ts formula-engine.test.js formulas.test.ts formulas.test.js
 interaction.test.ts interaction.test.js large_upload.py migration.test.ts migration.test.js model.test.ts model.test.js
 motion.test.ts motion.test.js panels.test.ts panels.test.js picker.test.ts picker.test.js query-engine.test.ts query-engine.test.js
@@ -46,7 +46,7 @@ SOURCE={'README.md','README.en.md','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md
 # is included in a source release. The single-user deployment bundle is unchanged.
 TEAM = """
 __init__.py __main__.py connections.py conflicts.py oauth.py remote_mcp.py shared_agents.py tool_policy.py access.py agent_graph.py agent_model.py agents.py anchors.py ai.py ai_edits.py ai_review.py automation.py chat_trace.py conversation.py core.py extraction.py files.py
-http.py inline_refs.py maintenance.py page_design.py permissions.py portraits.py providers.py retrieval.py rich.py schema.py sidebar.py social.py
+http.py worker.py inline_refs.py maintenance.py page_design.py permissions.py portraits.py providers.py retrieval.py rich.py schema.py sidebar.py social.py
 tools.py usage.py workspace.py workspaces.py
 """.split()
 TEAM_UI = """
@@ -54,10 +54,10 @@ codex-prompt.ts connections.css connections.ts ai-config.ts agent-ui.ts answer.t
 draft.ts draft-model.ts trace.ts mentions.ts agent.css append-preview.ts members.ts net.ts panels.ts page-context.ts portraits.ts portrait-variants.ts portrait-editor.ts portrait.css settings.ts settings.css sidebar.ts sidebar.css social.ts sync.ts tasks.ts team.css team.ts widgets.ts
 """.split()
 TEAM_TESTS = """
-client.test.ts client.test.mjs sync.test.ts sync.test.mjs conftest.py test_oauth.py test_remote_mcp.py test_shared_agents.py test_tool_policy.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py test_workspaces.py
+client.test.ts client.test.mjs sync.test.ts sync.test.mjs conftest.py rust_wire.py test_oauth.py test_remote_mcp.py test_shared_agents.py test_tool_policy.py test_ai.py test_agent_graph.py test_chat_trace.py test_ai_insert.py test_portraits.py test_maintenance.py test_live.py test_policies.py test_transport.py test_workspace.py test_workspaces.py
 """.split()
 TEAM_LAB = """
-fake_provider.py qa_team.py team_load.py team_mcp.py paint.ts paint.js agent-bench/README.md agent-bench/benchmark.py
+fake_provider.py qa_team.py team_process.py team_load.py team_mcp.py paint.ts paint.js agent-bench/README.md agent-bench/benchmark.py
 agent-bench/package-lock.json agent-bench/package.json agent-bench/requirements.in agent-bench/vercel.ts
 """.split()
 WEB_TS = """
@@ -73,6 +73,18 @@ boundless-core/Cargo.toml boundless-core/tests/merge_regression.rs
 boundless-core/src/lib.rs boundless-core/src/main.rs boundless-core/src/server.rs
 boundless-core/src/store.rs boundless-core/src/access.rs
 boundless-core/src/tools.rs boundless-core/src/ai_boundary.rs
+boundless-team/Cargo.toml boundless-team/src/admin.rs boundless-team/src/auth.rs
+boundless-team/src/common.rs boundless-team/src/dispatch.rs boundless-team/src/expired.html
+boundless-team/src/files.rs boundless-team/src/grants.rs boundless-team/src/http.rs
+boundless-team/src/live.rs boundless-team/src/main.rs boundless-team/src/markdown.rs
+boundless-team/src/mcp.rs boundless-team/src/missing.html boundless-team/src/oauth.rs
+boundless-team/src/overlay.rs boundless-team/src/preferences.rs boundless-team/src/projection.rs
+boundless-team/src/reach.rs boundless-team/src/refs.rs boundless-team/src/review.rs
+boundless-team/src/rich.rs boundless-team/src/schema.rs boundless-team/src/schema.sql
+boundless-team/src/scope.rs boundless-team/src/sharing.rs boundless-team/src/site.rs
+boundless-team/src/social.rs boundless-team/src/store.rs boundless-team/src/tool_api.rs
+boundless-team/src/tool_db.rs boundless-team/src/tool_scope.rs boundless-team/src/tool_write.rs
+boundless-team/src/tools.json boundless-team/src/worker.rs boundless-team/src/workspaces.rs
 """.split()
 SOURCE.update({'package-lock.json','ops/team-build.mjs','ops/team-build.ts','ops/engine-build.mjs','ops/engine-build.ts','ops/web-build.ts','tsconfig.json','tsconfig.engine.json','tsconfig.web.json','tsconfig.scripts.json','engine/formula-engine.ts','engine/query.ts','engine/table-interaction.ts','engine/virtual.ts','bench/dataset.ts','bench/run-bench.ts','bench/prototypes-compare.ts','pytest.ini','requirements-team.in',
                'requirements-team.txt','requirements-team-dev.txt','docs/team.md','docs/team-validation.md'})

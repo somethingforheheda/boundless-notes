@@ -299,13 +299,29 @@ class Site:
         # A blank installation needs no secret until its first encrypted write.
         with self.key_lock:
             if self._box is None:
-                key = Fernet.generate_key()
-                with os.fdopen(
-                    os.open(self.keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
-                ) as out:
-                    out.write(key)
-                    out.flush()
-                    os.fsync(out.fileno())
+                # The Rust server may have created the workspace key after
+                # the AI worker started. First writes hold BEGIN IMMEDIATE
+                # in both processes. Never replace an existing vault key.
+                try:
+                    fd = os.open(self.keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    need(self.keyfile.is_file() and not self.keyfile.is_symlink())
+                    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                    with os.fdopen(os.open(self.keyfile, flags), "rb") as src:
+                        key = src.read(45)
+                    need(len(key) == 44, "工作区密钥不可用", 503)
+                else:
+                    with os.fdopen(fd, "wb") as out:
+                        key = Fernet.generate_key()
+                        out.write(key)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    if os.name == "posix":
+                        directory = os.open(self.root, os.O_RDONLY)
+                        try:
+                            os.fsync(directory)
+                        finally:
+                            os.close(directory)
                 self._box = Fernet(key)
             return self._box
 

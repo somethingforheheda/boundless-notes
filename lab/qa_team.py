@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -74,7 +76,10 @@ def main():
     parser.add_argument(
         "--measure", action="store_true", help="Load 1000 pages and show observed frame timings"
     )
+    parser.add_argument("--rust", default=os.environ.get("BOUNDLESS_TEAM_BIN"), help="Native binary")
     args = parser.parse_args()
+    if args.rust and args.measure:
+        parser.error("--measure injects an ASGI-only development route")
     (root / ".local/team-dev").mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="demo-", dir=root / ".local/team-dev") as tmp:
         site = Site(Path(tmp), origin="http://127.0.0.1:" + str(args.port), lab=True)
@@ -82,6 +87,17 @@ def main():
 
         site.mock = Fake(step_delay=0.48)
         sample(site, args.guided, args.measure)
+        if args.rust:
+            from lab.team_process import running
+
+            def finish(*_):
+                raise SystemExit(0)
+
+            signal.signal(signal.SIGTERM, finish)
+            signal.signal(signal.SIGINT, finish)
+            with running(tmp, args.port, binary=args.rust, mock=True) as process:
+                print("Boundless Rust QA ready on 127.0.0.1:" + str(args.port), flush=True)
+                raise SystemExit(process.wait())
         app = app_for(site)
         if args.measure:
             from starlette.responses import FileResponse

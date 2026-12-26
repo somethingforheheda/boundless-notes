@@ -190,9 +190,7 @@ def _federated_actor(site, db, r):
     try:
         with primary.db() as pdb:
             pu = identify(pdb, root_token, "")
-            prow = pdb.execute("SELECT username FROM users WHERE id=?", (pu.id,)).fetchone()
-            puname = prow["username"] if prow else ""
-        return identify_federated(db, pu, puname)
+        return identify_federated(db, pu)
     except Problem:
         return None
 
@@ -976,14 +974,14 @@ async def socket(ws):
     await site.live.connect(ws)
 
 
-def app_for(site):
+def app_for(site, *, live_factory=Live, ai_only=False):
     site.limits = Limits()
-    site.live = Live(site)
+    site.live = live_factory(site)
     site.hashing = asyncio.Semaphore(2)
     site.uploads = asyncio.Semaphore(3)
     site.read_lanes = asyncio.Semaphore(3)
     site.write_lane = asyncio.Lock()
-    WorkspaceManager(site, Live)
+    WorkspaceManager(site, live_factory)
     from . import remote_mcp
     paths = oauth.routes()+remote_mcp.routes() if site.remote_mcp else []
     paths.extend(
@@ -1014,6 +1012,8 @@ def app_for(site):
     )
     from .ai import install
 
+    if ai_only:
+        paths = []
     lifespan = install(site, paths)
     app = Starlette(routes=paths, lifespan=lifespan)
     app.state.site = site
