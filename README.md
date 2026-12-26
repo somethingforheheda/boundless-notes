@@ -9,6 +9,7 @@
     <a href="#复制给-ai一键部署到你的服务器">一键部署</a> ·
     <a href="docs/guide.md">使用指南</a> ·
     <a href="docs/team.md">团队版与 AI</a> ·
+    <a href="#rust-team">运行 Rust 团队版</a> ·
     <a href="#rust-core">试用 Rust 个人版</a> ·
     <a href="docs/remote-mcp.md">远程 MCP</a> ·
     <a href="docs/deploy.md">部署与备份</a> ·
@@ -21,7 +22,9 @@
 
 **无界笔记（Boundless）** 把文档、多维表格和实时协作放在同一个自托管工作区里。笔记和附件由你保管。使用外部 AI 时，所选内容会发送给你配置的模型服务。
 
-多人协作、内置 AI 和远程 MCP 请选**团队版**，可用 [Rust 服务](docs/rust-team.md)或 Python 服务。个人使用可以直接启动 Python 单人版，也可以[试用 Rust 内核](#rust-core)。各版本共用 TypeScript 编辑器。
+**团队版现已支持 Rust。** 日常笔记、权限校验、附件、实时协作和远程 MCP 都由 Rust 服务处理。需要内置 AI 时，再启用独立的 Python 进程。已有 Python 团队版可以沿用工作区数据。
+
+[复制 AI 部署提示词](#复制给-ai一键部署到你的服务器) · [在本机运行](#rust-team) · [从 Python 团队版切换](docs/rust-team.md)
 
 ## 45 秒产品演示
 
@@ -72,7 +75,7 @@
 - **对齐 Notion 的统一设置弹窗**：将账号、外观偏好、通知、设备、成员、团队空间、侧边栏自定义、导入导出、AI 与模型、MCP 连接与活动日志全部收拢在一处，支持设置内实时搜索。
 - **多工作区隔离**：按需创建多个独立工作区并快速切换，每个工作区独立保存偏好与数据边界。
 - **模板中心、回收站与历史版本**：内置开箱即用的个人/团队/研发模板库，支持页面历史快照回溯与精细回收站恢复。
-- **实时协同**：基于浏览器端 Yjs 与服务端 pycrdt 实现并发编辑、实时协作者光标跟随、`@提及` 通知、区块评论与公开只读链接分享。
+- **实时协同**支持协作者光标、`@提及`、区块评论和增量同步。公开链接可设为查看、评论或编辑。
 
 ![统一设置弹窗：偏好、工作空间、成员、AI 与模型及 MCP 连接](docs/assets/shot-settings.png)
 
@@ -112,7 +115,40 @@
 将对应版本的整段提示词发给具备 SSH 操作能力的 AI（如 Codex / Claude Code / Antigravity），即可自动完成检查、部署与验证。**请勿在对话中发送服务器密码、私钥或模型 API Key。**
 
 <details open>
-<summary><strong>团队版部署提示词（推荐：实时协作 · 多工作区 · 内置 AI · 远程 MCP）</strong></summary>
+<summary><strong>Rust 团队版部署提示词（推荐，内置 AI 可选）</strong></summary>
+
+```text
+请通过已有 SSH 连接，在我的 Linux 服务器上部署无界笔记 Rust 团队版并验收。
+仓库 https://github.com/somethingforheheda/boundless-notes
+先读 docs/rust-team.md、docs/team.md、docs/remote-mcp.md 和 SECURITY.md。
+确认目标主机、数据目录、已有版本和专用域名。安装软件、创建凭据、修改安全设置或共享服务前先问我。
+不要索取密码、私钥或模型 Key，不改其他项目，不重启主机。
+
+1. 从 main 取源码，记录提交号。在独立目录检查 Rust 稳定版、Cargo、C 编译器和 Node.js 24。
+   在仓库根目录执行 npm ci、npm run build:engine、npm run build:team，然后执行
+   cargo build --locked --release --manifest-path rust/Cargo.toml -p boundless-team
+   使用 rust/target/release/boundless-team。仓库的 Compose 和 ops/deploy.py 用于单人版。
+2. 用独立的持久化目录存放团队数据。已有数据先备份，在副本上验证恢复，单独保管加密密钥。
+   已有团队版升级时保留原工作区和密钥，切换前停旧服务。单人库先按迁移指南转换。
+   新安装先用 --root <源码绝对路径> --data <团队数据绝对路径> --port 29664 在本机启动，
+   通过 SSH 转发让我在浏览器设置所有者。完成后停止临时进程。
+3. 如需内置 AI，在独立 Python 3.12 虚拟环境安装 requirements-team.txt，
+   给 Rust 加 --ai-python <虚拟环境的 Python 绝对路径>，由它管理 AI 进程。
+4. 保留 --root 和 --data，配置单实例常驻服务。HTTPS 模式使用
+   --origin https://<专用域名> --web-port 29664 --cli-port 29663。
+   只反代本机 Web 端口，CLI 端口保持私有。保留 Host 和认证头，支持 WebSocket、
+   流式响应、4 MiB 上传分片与 MCP OAuth 发现。无域名时继续用本机端口和 SSH 转发。
+5. 核查 /mode.json 就绪和 X-Boundless-Engine: rust 响应头。验证未登录不能读私有笔记，
+   用隔离样例测试双人编辑、附件续传和重启恢复。启用远程 MCP 时验证发现地址与未授权 401，
+   浏览器授权由我完成。说明 AI 是否启用、访问方式、版本、备份与回退步骤，清理测试实例。
+```
+
+[构建、更新与回退](docs/rust-team.md) · [团队版备份与恢复](docs/team.md) · [连接远程 MCP](docs/remote-mcp.md)
+
+</details>
+
+<details>
+<summary><strong>Python 团队版部署提示词（沿用原有 Python 服务）</strong></summary>
 
 ```text
 请通过已有 SSH 连接帮我部署无界笔记团队版，仓库为 https://github.com/somethingforheheda/boundless-notes 。
@@ -180,13 +216,46 @@ python3 -B server.py private
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18644:127.0.0.1:18644 user@your-server
 ```
 
-### 2. 本机运行团队版（Python 3.12 + Node.js 22/24）
+<a id="rust-team"></a>
+
+### 2. 本机运行 Rust 团队版
+
+在 Linux 或 macOS 上准备 Rust 稳定版、Cargo、C 编译器和 Node.js 24。从仓库根目录运行以下命令。
 
 ```sh
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements-team.txt
-npm ci && npm run build:engine && npm run build:team
-.venv/bin/python -m team --data ./team-data --port 29664
+npm ci
+npm run build:engine
+npm run build:team
+cargo build --locked --release --manifest-path rust/Cargo.toml -p boundless-team
+rust/target/release/boundless-team --root "$PWD" --data "$PWD/.local/team-workspace" --port 29664
 ```
+
+打开 [本机工作区](http://127.0.0.1:29664/) 创建所有者账号。现在就可以邀请成员、协作编辑和使用本机 MCP。要通过 HTTPS 连接远程 MCP，请按 [Rust 部署指南](docs/rust-team.md) 配置专用域名。
+
+**启用内置 AI** 时，先按 `Ctrl+C` 停止刚才的进程。用 Python 3.12 安装 AI 依赖，再启动同一个工作区。
+
+```sh
+python3.12 -m venv .local/venv
+.local/venv/bin/python -m pip install -r requirements-team.txt
+rust/target/release/boundless-team --root "$PWD" --data "$PWD/.local/team-workspace" \
+  --port 29664 --ai-python "$PWD/.local/venv/bin/python"
+```
+
+进入「设置 → AI 与模型」配置自己的模型服务。Rust 会启动独立的 AI 进程。中断的生成请求需要手动重试。
+
+<details>
+<summary><strong>使用原有 Python 团队版</strong></summary>
+
+已有 Python 环境的用户也可以沿用 [Python 启动方式](docs/team.md)。两个后端使用相同的团队数据格式，同一目录只运行一个主服务。切换前先备份工作区和密钥。
+
+```sh
+python3.12 -m venv .local/venv
+.local/venv/bin/python -m pip install -r requirements-team.txt
+npm ci && npm run build:engine && npm run build:team
+.local/venv/bin/python -m team --data .local/team-workspace --port 29664
+```
+
+</details>
 
 ### 3. 打包单文件纯前端版本
 
@@ -234,7 +303,7 @@ cargo run --locked --release --manifest-path rust/Cargo.toml -p boundless-core -
 
 - **块编辑与排版**：多级子页面、图标/封面、反向链接、收藏、侧栏滚动保持、两栏/三栏自由分栏、Markdown 快捷输入、富文本配色、行内与块级 KaTeX 数学公式、标注框、折叠列表、代码块、目录、书签、简单表格（合并单元格/配色/一键转数据库）、多块框选批量转换/移动/转为子页。
 - **8 种数据库视图与原生图表**：表格、看板、列表、画廊、日历、时间线、表单、**原生图表（柱状图 / 条形图 / 折线图 / 环形图）**；支持 18 种属性类型（含人员列、日期范围、文件、公式、关联、汇总）、10 万行虚拟滚动、列冻结、拖拽重排、跨格粘贴、三层条件组筛选、子项目层级与列统计。
-- **多工作区、模板与治理**：对齐 Notion 的统一设置弹窗、多工作区创建与隔离切换、模板中心（个人/团队/工程/内容分类）、页面历史版本回溯、升级版回收站、通知中心、`@提及` 与区块评论、公开只读分享链接。
+- **多工作区、模板与治理**：对齐 Notion 的统一设置弹窗、多工作区创建与隔离切换、模板中心（个人/团队/工程/内容分类）、页面历史版本回溯、升级版回收站、通知中心、`@提及` 与区块评论、可设置查看、评论或编辑权限的公开链接。
 - **媒体与开放迁移**：图片灯箱与图注、浏览器原生音视频分段播放、大文件 4 MiB 分片断点续传与内容去重、无单附件体积付费门槛；支持 [Notion Markdown + CSV 导出包迁入](docs/migrate.md)，以及含附件 ZIP、CSV、Markdown、TSV、`.ink` 便携包和服务端 SQLite 快照备份。
 - **AI 与 MCP 生态**：
   - 团队版内置 AI 助手（每账号独立模型与加密 Key、Responses/Chat 自动降级兼容、页面/选区精准上下文、原生页面图表创建、流式预览与撤销、共享自定义代理与定时任务）。
@@ -255,9 +324,9 @@ python3 -B boundless.py --read-only mcp
 ## 技术架构与工程质量
 
 - **全仓库 TypeScript 前端**：编辑器（`web/`）、数据库 v3 虚拟化与查询/公式引擎（`engine/`）及团队协作/AI 客户端（`client/`）统一使用 TypeScript 编写，经 `esbuild` 与独立规范校验产出浏览器 ESM 与单文件 HTML。
-- **轻量可靠后端**：单实例 ASGI 服务（Starlette / Uvicorn）+ SQLite WAL 模式 + 独立分目录媒体存储，内置 SHA-256 附件校验与原子回滚脚本。
-- **实时协作引擎**：浏览器端 Yjs + 服务端 pycrdt 协同富文本，AI / MCP 与人工编辑同页不同区块可并行推进，冲突写入自动暂停等待确认。
-- **测试与验证**覆盖 Node.js、Python 和 Rust。仓库内的 [公式差分测试](tests/formula_parity_check.mjs) 对比前后端计算结果，[端到端测试](tests/rust_core_check.py) 验证备份恢复、登录和 AI 提案。开发流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **Rust 团队服务**使用 Axum、Tokio 和 SQLite WAL。浏览器用 Yjs，Rust 用 Yrs 合并富文本修改。WebSocket 传递协作者状态和同步通知。人工、AI 和 MCP 可以同时编辑不同区块，冲突写入会暂停。
+- **可选 AI 进程**通过本机 Unix 套接字与 Rust 通信，负责 LangGraph、Deep Agents、文档提取、转写和计划任务。AI 进程意外退出后，Rust 会重启它，笔记保存和同步仍可用。
+- **验证**可按 [Rust 团队版指南](docs/rust-team.md) 复跑两种后端的接口和性能对照。[切换测试](tests/rust_team_check.py)覆盖登录状态、令牌刷新、分片上传和回退。[公式差分测试](tests/formula_parity_check.mjs)对比前后端计算结果。
 
 ---
 

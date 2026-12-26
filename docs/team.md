@@ -2,9 +2,9 @@
 
 团队版沿用原编辑器和数据库视图。新增账号、页面授权、实时协作、个人模型与代理。单人服务、离线 HTML 和团队版使用不同的数据入口。单人版的安装、升级和容器脚本仍指向单人版。
 
-Linux 和 macOS 也可以使用 [Rust 团队版](rust-team.md)，与下方 Python 服务共用团队数据格式。
+Linux 和 macOS 推荐使用 [Rust 团队版](rust-team.md)。下面的启动命令面向 Python 团队版。两种服务使用相同的团队数据格式，每份数据只运行一个主服务。
 
-## 从源码运行
+## 从源码运行 Python 团队版
 
 建议使用 Python 3.12、Node.js 22 或 24 和 npm。以下命令在源码根目录执行，使用独立环境。
 
@@ -163,6 +163,8 @@ python -m team.maintenance restore ./team-copy ./recovered-team --vault ./secure
 
 ## 需要 HTTPS 时
 
+Rust 团队版请使用[双端口启动参数](rust-team.md)，只将 Web 端口交给反向代理。下方单端口命令适用于 Python 团队版。
+
 此项仅用于完成验收后准备独立站点。先在本机初始化或认领账号。启用 HTTPS 时可为团队服务加上 `--origin https://notes.example.org`，服务仍只监听 127.0.0.1。反向代理需要保留原 Host，支持 /live 和公开链接下的 WebSocket 升级，并对流式响应关闭缓冲。附件上传接口应支持完整的 4 MiB 分片，大文件会分多次上传。代理缓冲上传请求时，建议按分片大小限制单次请求。同步、转写和导入需分别设置合适的请求体上限和超时。日志中不要记录公开链接、认证信息和正文。启用该参数不会自动配置域名、代理、证书或系统服务。
 
 ## 本地验证
@@ -181,7 +183,7 @@ python lab/qa_team.py --guided --measure --port 29668
 
 [完整本地验证记录](team-validation.md)包含验收范围、实测延迟和已知限制。
 
-[Agent 选型实测](../lab/agent-bench/README.md)使用四个真实框架和统一模拟上游。普通写作直接流式调用。需要工具的任务使用 LangGraph 和 Deep Agents，复用 Python 授权与事务。团队服务按单实例 ASGI、SQLite WAL 设计，用 TypeScript 处理浏览器同步，Yjs 维护光标相对位置，服务端通过 pycrdt 处理并发富文本修改。
+[Agent 选型实测](../lab/agent-bench/README.md)使用四个真实框架和统一模拟上游。需要工具的任务使用 LangGraph 和 Deep Agents。两种团队服务都使用 SQLite WAL，浏览器使用 TypeScript 和 Yjs。Rust 服务通过 Yrs 处理并发富文本修改，Python 服务使用 pycrdt。
 
 ### AI 对话排障
 

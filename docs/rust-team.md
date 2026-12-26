@@ -13,10 +13,11 @@
 
 ## 本机启动
 
-准备稳定版 Rust 和 Cargo、C 编译器、Node.js 与 npm。在源码根目录构建网页和服务。
+准备稳定版 Rust 和 Cargo、C 编译器、Node.js 24 与 npm。在源码根目录构建网页和服务。
 
 ```sh
 npm ci
+npm run build:engine
 npm run build:team
 cargo build --locked --release --manifest-path rust/Cargo.toml -p boundless-team
 rust/target/release/boundless-team --root "$PWD" --data "$PWD/.local/team-workspace" --port 29664

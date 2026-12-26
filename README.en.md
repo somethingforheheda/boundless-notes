@@ -9,7 +9,8 @@
     <a href="#deploy-to-your-server-with-an-ai-agent">Deploy with AI</a> ·
     <a href="docs/guide.md">Guide (ZH)</a> ·
     <a href="docs/team.md">Team &amp; AI (ZH)</a> ·
-    <a href="#rust-core">Try the Rust core</a> ·
+    <a href="#rust-team">Run Rust Team</a> ·
+    <a href="#rust-core">Try Rust for personal notes</a> ·
     <a href="docs/remote-mcp.md">Remote MCP (ZH)</a> ·
     <a href="docs/deploy.md">Deployment</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
@@ -21,7 +22,9 @@
 
 **Boundless** brings documents, databases, and live collaboration into one self-hosted workspace. You control the storage for your notes and attachments. When you use an external AI provider, Boundless sends the selected content to that provider.
 
-Choose **Team Edition** with the [Rust server](docs/rust-team.md) or the Python server for collaboration, built-in AI, and remote MCP. For personal use, start the Python server or [try the Rust core](#rust-core). All editions share the TypeScript editor.
+**Team Edition now runs on Rust.** The Rust server handles notes, access control, attachments, live collaboration and remote MCP. Enable a separate Python worker for built-in AI. Existing Python team workspaces use the same data format.
+
+[Copy an AI deployment prompt](#deploy-to-your-server-with-an-ai-agent) · [Run locally](#rust-team) · [Switch from the Python team server](docs/rust-team.md)
 
 ## 45-Second Product Demo
 
@@ -72,7 +75,7 @@ Every database record is a full page. Share one data source seamlessly across **
 - **Unified Notion-style Settings**: Manage account profile, theme/typography preferences, notifications, devices, members, team spaces, sidebar customization, import/export, AI providers, MCP connections, and activity logs in one searchable modal.
 - **Isolated Multi-Workspaces**: Create and switch between multiple independent workspaces with isolated preferences and access boundaries.
 - **Template Gallery, Trash & Version History**: Browse ready-made templates across personal, team, engineering, and content workflows, restore earlier page versions, and recover items cleanly from Trash.
-- **Real-Time Collaboration**: Powered by Yjs on the client and pycrdt on the server with live collaborator cursors, `@mentions`, block comments, granular page/database ACLs, and read-only public share links.
+- **Real-time collaboration** includes live cursors, `@mentions`, block comments and incremental sync. Choose view, comment or edit permissions for each public link.
 
 ![Unified Notion-style Settings modal](docs/assets/shot-settings.png)
 
@@ -109,10 +112,47 @@ The single-user edition has two backends. The default Python backend includes th
 
 ## Deploy to Your Server with an AI Agent
 
-Copy either prompt below to an AI coding agent with SSH access to your Linux server. **Keep passwords, private keys, and model API keys out of chat.**
+Copy the prompt for your edition below to an AI coding agent with SSH access to your Linux server. **Keep passwords, private keys, and model API keys out of chat.**
 
 <details open>
-<summary><strong>Team Edition Deployment Prompt (Recommended: Live Collab · Multi-Workspace · AI · Remote MCP)</strong></summary>
+<summary><strong>Deploy Rust Team Edition (recommended, optional built-in AI)</strong></summary>
+
+```text
+Deploy and verify Boundless Rust Team Edition on my Linux server over my existing SSH connection.
+Repository https://github.com/somethingforheheda/boundless-notes
+Read docs/rust-team.md, docs/team.md, docs/remote-mcp.md and SECURITY.md.
+Check the host, data path, installed version and dedicated domain. Ask before installing software,
+creating credentials, or changing security settings or shared services. Keep passwords, private keys
+and model keys out of chat. Leave other projects alone and do not reboot the host.
+
+1. Check out main in a separate directory and record the commit. Check for stable Rust, Cargo, a C
+   compiler and Node.js 24. From the repository root run npm ci, npm run build:engine, npm run build:team,
+   then cargo build --locked --release --manifest-path rust/Cargo.toml -p boundless-team
+   Use rust/target/release/boundless-team. Compose and ops/deploy.py target the single-user edition.
+2. Keep team data in a dedicated persistent directory. Back up existing data, test restoration on a
+   copy and keep a separate backup of the encryption key. For a Team upgrade, preserve the original
+   workspace and keys and stop the old server before switching. Migrate single-user data first.
+   For a new install start locally with --root <absolute-source-dir> --data <absolute-team-dir> --port 29664.
+   Let me set up the owner through an SSH tunnel, then stop the temporary process.
+3. For built-in AI, install requirements-team.txt in a Python 3.12 virtual environment. Add
+   --ai-python <absolute-path-to-venv-python> so Rust can start and supervise the worker.
+4. Keep --root and --data and run a single persistent instance. For HTTPS use
+   --origin https://<dedicated-host> --web-port 29664 --cli-port 29663.
+   Proxy only the loopback Web port. Keep the CLI port private. Preserve Host and authorization headers.
+   Support WebSockets, streaming responses, 4 MiB chunks and MCP OAuth discovery.
+   Without a domain, keep loopback mode and use SSH forwarding.
+5. Check readiness at /mode.json and the X-Boundless-Engine: rust header. Check that anonymous users
+   cannot read private notes. Test simultaneous edits, resumable uploads and restarts on disposable data.
+   For remote MCP check discovery and HTTP 401 without credentials. Let me authorize in the browser.
+   Report AI status, access instructions, commit, backups and rollback steps. Clean up test instances.
+```
+
+[Build and rollback](docs/rust-team.md) · [Backups and migration](docs/team.md) · [Remote MCP](docs/remote-mcp.md) (Chinese)
+
+</details>
+
+<details>
+<summary><strong>Deploy the Python team server</strong></summary>
 
 ```text
 Deploy the Boundless team edition over my existing SSH connection.
@@ -185,13 +225,46 @@ Open [http://127.0.0.1:18644/](http://127.0.0.1:18644/). Switch interface langua
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18644:127.0.0.1:18644 user@your-server
 ```
 
-### Team Edition Locally (Python 3.12 + Node.js 22/24)
+<a id="rust-team"></a>
+
+### Run Rust Team Edition locally
+
+On Linux or macOS, install stable Rust, Cargo, a C compiler and Node.js 24. Run these commands from the repository root.
 
 ```sh
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements-team.txt
-npm ci && npm run build:engine && npm run build:team
-.venv/bin/python -m team --data ./team-data --port 29664
+npm ci
+npm run build:engine
+npm run build:team
+cargo build --locked --release --manifest-path rust/Cargo.toml -p boundless-team
+rust/target/release/boundless-team --root "$PWD" --data "$PWD/.local/team-workspace" --port 29664
 ```
+
+Open the [local workspace](http://127.0.0.1:29664/) to set up the owner account. You can now invite members, edit together and use MCP locally. Follow the [Rust deployment guide](docs/rust-team.md) for remote MCP over HTTPS.
+
+**To enable built-in AI**, stop the server with `Ctrl+C`. Install the AI dependencies with Python 3.12 and restart the same workspace.
+
+```sh
+python3.12 -m venv .local/venv
+.local/venv/bin/python -m pip install -r requirements-team.txt
+rust/target/release/boundless-team --root "$PWD" --data "$PWD/.local/team-workspace" \
+  --port 29664 --ai-python "$PWD/.local/venv/bin/python"
+```
+
+Set up your model provider in **Settings → AI & Models**. Rust starts a separate AI worker. Retry any interrupted generation manually.
+
+<details>
+<summary><strong>Run the Python team server</strong></summary>
+
+You can continue using the [Python server](docs/team.md). Both backends share the Team data format. Run only one server per directory and back up the workspace and encryption key before switching.
+
+```sh
+python3.12 -m venv .local/venv
+.local/venv/bin/python -m pip install -r requirements-team.txt
+npm ci && npm run build:engine && npm run build:team
+.local/venv/bin/python -m team --data .local/team-workspace --port 29664
+```
+
+</details>
 
 ### Standalone Single-File HTML
 
@@ -262,9 +335,10 @@ Remove `--read-only` only when granting write access. All mutations check optimi
 ## Backup, Migration & Architecture
 
 - **Migration**: Import Notion Markdown + CSV export ZIPs or folders cleanly ([migration guide](docs/migrate.md)); export portable Markdown + CSV + media ZIPs or full `.ink` workspace archives anytime.
-- **Server Snapshots**: `python3 -B server.py backup` creates verified snapshots under `data/backups/` with SQLite history and SHA-256 checked media files; restore with `python3 -B ops/backup.py restore <snapshot> <target>`.
-- **Architecture**: Full-repository TypeScript frontend (`web/`, `engine/`, `client/`) with 100k-row virtualized database tables, Python ASGI + SQLite WAL backend (`team/`), and Yjs + pycrdt real-time collaborative editing.
-- **Verification** covers Node.js, Python, and Rust. The [formula parity suite](tests/formula_parity_check.mjs) compares frontend and backend results. The [end-to-end suite](tests/rust_core_check.py) checks restores, login, and AI approvals.
+- **Backups** for Team Edition use [the team maintenance tools](docs/team.md). Keep a separate backup of the encryption key. For single-user Python notebooks, run `python3 -B server.py backup` and restore with `python3 -B ops/backup.py restore <snapshot> <target>`.
+- **Rust Team** uses Axum, Tokio and SQLite WAL. The TypeScript client uses Yjs and the Rust server uses Yrs for rich text. WebSockets carry presence and sync notifications. People, agents and MCP clients can edit different blocks at the same time. Conflicting writes pause for review.
+- **Optional AI worker** runs LangGraph, Deep Agents, document extraction, transcription and scheduled tasks over a private Unix socket. Rust restarts a failed worker while editing and sync stay available.
+- **Verification** includes [shared backend tests and benchmarks](docs/rust-team.md), [session, token and upload continuity across a rollback](tests/rust_team_check.py) and [formula parity](tests/formula_parity_check.mjs).
 - **Security & Scope**: Read [SECURITY.md](SECURITY.md) before public deployment and [CONTRIBUTING.md](CONTRIBUTING.md) for testing and release packaging. Third-party external calendar sync is not included; formulas support a documented subset; media playback depends on browser codecs.
 
 Licensed under the [MIT License](LICENSE).
